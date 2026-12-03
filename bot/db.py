@@ -1,0 +1,279 @@
+"""Хранилище на SQLite (aiosqlite)."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from pathlib import Path
+
+import aiosqlite
+
+from .utils import overlaps, utc_now_iso
+
+ACTIVE = ("pending", "confirmed")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    user_id     INTEGER PRIMARY KEY,
+    username    TEXT,
+    full_name   TEXT,
+    name        TEXT,
+    phone       TEXT,
+    created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bookings (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL,          -- 0 = демонстрационная запись
+    username      TEXT,
+    client_name   TEXT NOT NULL,
+    phone         TEXT NOT NULL,
+    service_id    TEXT NOT NULL,
+    service_title TEXT NOT NULL,
+    price         INTEGER NOT NULL,
+    duration      INTEGER NOT NULL,
+    day           TEXT NOT NULL,             -- YYYY-MM-DD (местное время мастера)
+    start_min     INTEGER NOT NULL,
+    end_min       INTEGER NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'pending',  -- pending/confirmed/declined/cancelled
+    cancelled_by  TEXT,
+    client_answer TEXT,                      -- 'coming' после «Приду»
+    reminded      INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    confirmed_at  TEXT,
+    updated_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_bookings_day ON bookings(day, status);
+CREATE INDEX IF NOT EXISTS ix_bookings_user ON bookings(user_id, status);
+
+-- карточки заявок, отправленные мастеру: чтобы обновлять их при смене статуса
+CREATE TABLE IF NOT EXISTS master_cards (
+    booking_id  INTEGER NOT NULL,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    is_demo     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (booking_id, chat_id, message_id)
+);
+
+CREATE TABLE IF NOT EXISTS seeded_days (
+    day TEXT PRIMARY KEY
+);
+"""
+
+
+@dataclass(frozen=True)
+class Booking:
+    id: int
+    user_id: int
+    username: str | None
+    client_name: str
+    phone: str
+    service_id: str
+    service_title: str
+    price: int
+    duration: int
+    day: str
+    start_min: int
+    end_min: int
+    status: str
+    cancelled_by: str | None
+    client_answer: str | None
+    reminded: int
+    created_at: str
+    confirmed_at: str | None
+    updated_at: str | None
+
+    @property
+    def is_demo_sample(self) -> bool:
+        return self.user_id == 0
+
+
+@dataclass(frozen=True)
+class User:
+    user_id: int
+    username: str | None
+    full_name: str | None
+    name: str | None
+    phone: str | None
+
+
+class SlotTaken(Exception):
+    pass
+
+
+class Database:
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self._conn: aiosqlite.Connection | None = None
+        self._booking_lock = asyncio.Lock()
+
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            raise RuntimeError("База не открыта: вызовите await db.connect()")
+        return self._conn
+
+    async def connect(self) -> None:
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = await aiosqlite.connect(self.path, isolation_level=None)
+        self._conn.row_factory = aiosqlite.Row
+        await self._conn.execute("PRAGMA journal_mode=WAL")
+        await self._conn.execute("PRAGMA foreign_keys=ON")
+        await self._conn.executescript(SCHEMA)
+
+    async def close(self) -> None:
+        if self._conn is not None:
+            await self._conn.close()
+            self._conn = None
+
+    # ── пользователи ─────────────────────────────────────────────────────
+
+    async def upsert_user(self, user_id: int, username: str | None, full_name: str | None) -> None:
+        await self.conn.execute(
+            """INSERT INTO users(user_id, username, full_name, created_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET username=excluded.username, full_name=excluded.full_name""",
+            (user_id, username, full_name, utc_now_iso()),
+        )
+
+    async def get_user(self, user_id: int) -> User | None:
+        async with self.conn.execute(
+            "SELECT user_id, username, full_name, name, phone FROM users WHERE user_id=?", (user_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return User(**dict(row)) if row else None
+
+    async def save_contacts(self, user_id: int, name: str, phone: str) -> None:
+        await self.conn.execute(
+            """INSERT INTO users(user_id, name, phone, created_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, phone=excluded.phone""",
+            (user_id, name, phone, utc_now_iso()),
+        )
+
+    # ── записи ───────────────────────────────────────────────────────────
+
+    async def busy_intervals(self, day: str) -> list[tuple[int, int]]:
+        async with self.conn.execute(
+            "SELECT start_min, end_min FROM bookings WHERE day=? AND status IN ('pending','confirmed')",
+            (day,),
+        ) as cur:
+            return [(r[0], r[1]) async for r in cur]
+
+    async def create_booking(
+        self,
+        *,
+        user_id: int,
+        username: str | None,
+        client_name: str,
+        phone: str,
+        service_id: str,
+        service_title: str,
+        price: int,
+        duration: int,
+        day: str,
+        start_min: int,
+        status: str = "pending",
+    ) -> int:
+        """Создаёт запись. Если время пересекается с другой активной записью — SlotTaken."""
+        end_min = start_min + duration
+        now = utc_now_iso()
+        # Бот работает одним процессом, поэтому asyncio-блокировки достаточно:
+        # проверка пересечения и вставка выполняются без вклинивания других записей.
+        async with self._booking_lock:
+            for s, e in await self.busy_intervals(day):
+                if overlaps(start_min, end_min, s, e):
+                    raise SlotTaken
+            cur = await self.conn.execute(
+                """INSERT INTO bookings(user_id, username, client_name, phone, service_id, service_title,
+                                        price, duration, day, start_min, end_min, status, created_at,
+                                        confirmed_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (user_id, username, client_name, phone, service_id, service_title, price, duration,
+                 day, start_min, end_min, status, now, now if status == "confirmed" else None, now),
+            )
+            booking_id = cur.lastrowid
+        return int(booking_id)
+
+    async def get_booking(self, booking_id: int) -> Booking | None:
+        async with self.conn.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)) as cur:
+            row = await cur.fetchone()
+        return Booking(**dict(row)) if row else None
+
+    async def set_status(
+        self, booking_id: int, status: str, *, from_statuses: tuple[str, ...], cancelled_by: str | None = None
+    ) -> bool:
+        """Меняет статус, только если текущий — из from_statuses. Возвращает True, если изменили."""
+        now = utc_now_iso()
+        placeholders = ",".join("?" * len(from_statuses))
+        cur = await self.conn.execute(
+            f"""UPDATE bookings SET status=?, updated_at=?,
+                    confirmed_at = CASE WHEN ?='confirmed' THEN ? ELSE confirmed_at END,
+                    cancelled_by = COALESCE(?, cancelled_by)
+                WHERE id=? AND status IN ({placeholders})""",
+            (status, now, status, now, cancelled_by, booking_id, *from_statuses),
+        )
+        return cur.rowcount > 0
+
+    async def set_client_answer(self, booking_id: int, answer: str) -> None:
+        await self.conn.execute(
+            "UPDATE bookings SET client_answer=?, updated_at=? WHERE id=?", (answer, utc_now_iso(), booking_id)
+        )
+
+    async def mark_reminded(self, booking_id: int) -> None:
+        await self.conn.execute("UPDATE bookings SET reminded=1 WHERE id=?", (booking_id,))
+
+    async def _select(self, where: str, params: tuple, order: str = "day, start_min") -> list[Booking]:
+        async with self.conn.execute(f"SELECT * FROM bookings WHERE {where} ORDER BY {order}", params) as cur:
+            return [Booking(**dict(r)) for r in await cur.fetchall()]
+
+    @staticmethod
+    def _scope(scope_user: int | None) -> tuple[str, tuple]:
+        if scope_user is None:
+            return "1=1", ()
+        return "user_id IN (?, 0)", (scope_user,)
+
+    async def user_upcoming(self, user_id: int, today: str, now_min: int) -> list[Booking]:
+        return await self._select(
+            "user_id=? AND status IN ('pending','confirmed') AND (day>? OR (day=? AND end_min>?))",
+            (user_id, today, today, now_min),
+        )
+
+    async def bookings_between(
+        self, day_from: str, day_to: str, scope_user: int | None = None, statuses: tuple[str, ...] = ACTIVE
+    ) -> list[Booking]:
+        scope_sql, scope_params = self._scope(scope_user)
+        placeholders = ",".join("?" * len(statuses))
+        return await self._select(
+            f"day BETWEEN ? AND ? AND status IN ({placeholders}) AND {scope_sql}",
+            (day_from, day_to, *statuses, *scope_params),
+        )
+
+    async def pending(self, today: str, scope_user: int | None = None) -> list[Booking]:
+        scope_sql, scope_params = self._scope(scope_user)
+        return await self._select(f"status='pending' AND day>=? AND {scope_sql}", (today, *scope_params))
+
+    async def reminder_candidates(self, today: str) -> list[Booking]:
+        return await self._select("status='confirmed' AND reminded=0 AND user_id<>0 AND day>=?", (today,))
+
+    # ── карточки для мастера ─────────────────────────────────────────────
+
+    async def add_master_card(self, booking_id: int, chat_id: int, message_id: int, is_demo: bool) -> None:
+        await self.conn.execute(
+            "INSERT OR IGNORE INTO master_cards(booking_id, chat_id, message_id, is_demo) VALUES (?, ?, ?, ?)",
+            (booking_id, chat_id, message_id, int(is_demo)),
+        )
+
+    async def master_cards(self, booking_id: int) -> list[tuple[int, int, bool]]:
+        async with self.conn.execute(
+            "SELECT chat_id, message_id, is_demo FROM master_cards WHERE booking_id=?", (booking_id,)
+        ) as cur:
+            return [(r[0], r[1], bool(r[2])) for r in await cur.fetchall()]
+
+    # ── демо-данные ──────────────────────────────────────────────────────
+
+    async def is_seeded(self, day: str) -> bool:
+        async with self.conn.execute("SELECT 1 FROM seeded_days WHERE day=?", (day,)) as cur:
+            return await cur.fetchone() is not None
+
+    async def mark_seeded(self, day: str) -> None:
+        await self.conn.execute("INSERT OR IGNORE INTO seeded_days(day) VALUES (?)", (day,))

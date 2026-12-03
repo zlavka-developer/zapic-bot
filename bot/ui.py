@@ -1,0 +1,98 @@
+"""Помощники для показа экранов и рассылки уведомлений."""
+
+from __future__ import annotations
+
+import logging
+from datetime import date
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message, ReplyKeyboardRemove
+
+from . import keyboards as K
+from . import texts as T
+from .config import Settings
+from .db import Booking, Database
+from .emoji import E
+from .utils import now_local
+
+log = logging.getLogger(__name__)
+
+
+def today(settings: Settings) -> date:
+    return now_local(settings.tz).date()
+
+
+async def show(event: CallbackQuery | Message, text: str, markup: InlineKeyboardMarkup | None = None) -> Message | None:
+    """Показывает экран: у callback — редактирует сообщение, иначе присылает новое."""
+    if isinstance(event, Message):
+        return await event.answer(text, reply_markup=markup)
+    msg = event.message
+    if isinstance(msg, Message) and msg.text is not None:
+        try:
+            edited = await msg.edit_text(text, reply_markup=markup)
+            return edited if isinstance(edited, Message) else msg
+        except TelegramBadRequest as e:
+            if "not modified" in str(e).lower():
+                return msg
+            log.debug("Не удалось отредактировать сообщение: %s", e)
+    return await event.bot.send_message(event.from_user.id, text, reply_markup=markup)
+
+
+async def remove_reply_keyboard(bot: Bot, chat_id: int) -> None:
+    """Убирает нижнюю клавиатуру (после ввода телефона) без лишних сообщений в чате."""
+    try:
+        tmp = await bot.send_message(chat_id, "⌛", reply_markup=ReplyKeyboardRemove())
+        await bot.delete_message(chat_id, tmp.message_id)
+    except TelegramAPIError as e:
+        log.debug("Не удалось убрать клавиатуру: %s", e)
+
+
+async def safe_send(bot: Bot, chat_id: int, text: str, markup=None) -> Message | None:
+    try:
+        return await bot.send_message(chat_id, text, reply_markup=markup)
+    except TelegramAPIError as e:
+        log.warning("Не удалось отправить сообщение в %s: %s", chat_id, e)
+        return None
+
+
+def master_recipients(settings: Settings, booking: Booking) -> list[tuple[int, bool]]:
+    """Кому уходят уведомления «как мастеру»: (chat_id, демо-копия?)."""
+    result = [(admin_id, False) for admin_id in sorted(settings.admin_ids)]
+    if settings.demo_mode and booking.user_id > 0 and booking.user_id not in settings.admin_ids:
+        result.append((booking.user_id, True))
+    return result
+
+
+async def send_master_cards(bot: Bot, db: Database, settings: Settings, booking: Booking) -> None:
+    d = today(settings)
+    for chat_id, is_demo in master_recipients(settings, booking):
+        msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo), K.master_card_kb(booking.id))
+        if msg is not None:
+            await db.add_master_card(booking.id, chat_id, msg.message_id, is_demo)
+    if not settings.admin_ids and not settings.demo_mode:
+        log.warning("ADMIN_IDS не задан — заявку #%s некому отправить", booking.id)
+
+
+async def refresh_master_cards(bot: Bot, db: Database, settings: Settings, booking_id: int) -> None:
+    """Обновляет у мастера карточку заявки после смены статуса."""
+    booking = await db.get_booking(booking_id)
+    if booking is None:
+        return
+    d = today(settings)
+    markup = K.master_card_kb(booking.id) if booking.status == "pending" else None
+    for chat_id, message_id, is_demo in await db.master_cards(booking_id):
+        try:
+            await bot.edit_message_text(
+                T.master_card(booking, d, demo_copy=is_demo),
+                chat_id=chat_id, message_id=message_id, reply_markup=markup,
+            )
+        except TelegramAPIError as e:
+            if "not modified" not in str(e).lower():
+                log.debug("Карточка #%s в %s не обновлена: %s", booking_id, chat_id, e)
+
+
+async def notify_masters(bot: Bot, settings: Settings, booking: Booking, text: str) -> None:
+    for chat_id, is_demo in master_recipients(settings, booking):
+        prefix = f"{E.robot} <i>Демо: такое уведомление получит мастер.</i>\n\n" if is_demo else ""
+        await safe_send(bot, chat_id, prefix + text)

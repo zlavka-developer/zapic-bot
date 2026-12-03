@@ -1,0 +1,17 @@
+from aiogram import Router
+
+from . import booking, common, fallback, master, my_bookings, reminders
+
+
+def build_router() -> Router:
+    root = Router(name="root")
+    # Порядок важен: команды раньше, чем обработчики ввода имени/телефона, «прочее» — последним.
+    root.include_routers(
+        common.router,
+        my_bookings.router,
+        master.router,
+        reminders.router,
+        booking.router,
+        fallback.router,
+    )
+    return root

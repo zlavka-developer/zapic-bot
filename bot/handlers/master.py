@@ -19,7 +19,7 @@ from ..roles import MASTER, switch_role
 from ..salon import Salon
 from ..schedule import Schedule, schedule_for
 from ..ui import remove_reply_keyboard, safe_send, show, today
-from ..utils import esc, fmt_date, fmt_price, free_windows, hm, now_local, plural, start_dt
+from ..utils import esc, fmt_date, fmt_price, fmt_ranges, free_windows, hm, now_local, plural, start_dt
 from .states import BookingForm
 
 router = Router(name="master")
@@ -121,8 +121,10 @@ async def on_today(cb: CallbackQuery, db: Database, settings: Settings, salon: S
     bookings = await db.bookings_between(d0.isoformat(), d0.isoformat(), scope)
     # «Свободно» считаем по всем активным записям дня, а не только видимым в демо
     schedule = await schedule_for(db, settings, salon, cb.from_user.id)
-    all_busy = await db.busy_intervals(d0.isoformat()) + schedule.blocked(d0)
+    all_busy = await db.busy_intervals(d0.isoformat()) + schedule.closed(d0)
     text = f"{E.sun} <b>Расписание на сегодня</b>\n\n" + _day_block(schedule, d0, bookings, d0)
+    if breaks := schedule.breaks_on(d0):
+        text += f"\n☕ {'Перерыв' if len(breaks) == 1 else 'Перерывы'}: {fmt_ranges(breaks)}"
     if schedule.hours(d0) is not None:
         windows = free_windows(schedule.hours(d0), all_busy)
         text += "\n\n" + (f"{E.eye} Свободно: " + ", ".join(f"{hm(s)}–{hm(e)}" for s, e in windows)

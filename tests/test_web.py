@@ -209,6 +209,52 @@ async def test_schedule_editing_from_mini_app(env, web):
     await master.post("/schedule/reset", status=400)   # у настоящего мастера нет «демо-копии»
 
 
+async def test_breaks_from_mini_app(env, web):
+    settings, token = env["settings"], env["settings"].bot_token
+    master = Api(await web(), token, MASTER_ID)
+    client = Api(await web(), token, 555)
+    d = working_day(settings)
+    while d.weekday() > 4:
+        d += timedelta(days=1)
+    iso, wd = d.isoformat(), d.weekday()
+
+    sched = await master.post("/schedule/breaks", {"wd": wd, "start": 13 * 60, "end": 14 * 60})
+    assert sched["breaks"][wd] == [[780, 840]] and sched["applied"] == [wd]
+    sched = await master.post("/schedule/breaks", {"wd": wd, "start": 16 * 60, "end": 16 * 60 + 30})
+    assert sched["breaks"][wd] == [[780, 840], [960, 990]]
+    entry = next(x for x in sched["days"] if x["day"] == iso)
+    assert entry["break_chunks"] == [780] and entry["breaks"] == [[780, 840], [960, 990]]
+
+    day = (await master.get(f"/days?from={iso}&count=1"))["days"][0]
+    assert day["breaks"] == [[780, 840], [960, 990]]
+    assert all(not (s < 840 and e > 780) for s, e in day["free"])
+    slots = await client.get("/client/slots?services=mani")
+    starts = next(x for x in slots["days"] if x["day"] == iso)["starts"]
+    assert 720 in starts and 840 in starts and not {750, 780, 810, 960} & set(starts)
+
+    # нельзя: вне часов, не по сетке 30 минут, на весь день, закрыть час внутри перерыва
+    await master.post("/schedule/breaks", {"wd": wd, "start": 21 * 60, "end": 22 * 60}, status=400)
+    await master.post("/schedule/breaks", {"wd": wd, "start": 13 * 60 + 10, "end": 14 * 60}, status=400)
+    await master.post("/schedule/breaks", {"wd": wd, "start": 10 * 60, "end": 20 * 60}, status=400)
+    await master.post("/schedule/breaks", {"wd": 6, "start": 13 * 60, "end": 14 * 60}, status=400)  # вс — выходной
+    await master.put("/schedule/hour", {"day": iso, "start": 13 * 60, "closed": True}, status=400)
+
+    # во все рабочие дни (суббота 11–18 тоже), воскресенье пропускается
+    sched = await master.post("/schedule/breaks", {"wd": wd, "start": 13 * 60, "end": 14 * 60, "all": True})
+    assert sched["applied"] == [0, 1, 2, 3, 4, 5]
+    assert all(sched["breaks"][x][0] == [780, 840] for x in range(6)) and sched["breaks"][6] == []
+
+    sched = await master.post("/schedule/breaks/remove", {"wd": wd, "start": 13 * 60, "end": 14 * 60})
+    assert sched["breaks"][wd] == [[960, 990]]
+    salon = (await client.get("/bootstrap"))["salon"]
+    assert any("перерыв 13:00–14:00" in line for line in salon["schedule"])
+
+    # демо: тестер меняет только свою копию графика
+    sched = await client.post("/schedule/breaks", {"wd": wd, "start": 600, "end": 660})
+    assert sched["sandbox"] and [600, 660] in sched["breaks"][wd]
+    assert [600, 660] not in (await master.get("/schedule"))["breaks"][wd]
+
+
 async def test_demo_tester_sandbox_and_scope(env, client, web):
     s, settings, token = env["session"], env["settings"], env["settings"].bot_token
     http = await web()

@@ -1,4 +1,4 @@
-"""«Мой график»: мастер сам задаёт часы работы, закрывает дни и отдельные часы."""
+"""«Мой график»: мастер сам задаёт часы работы и перерывы, закрывает дни и отдельные часы."""
 
 from __future__ import annotations
 
@@ -12,9 +12,10 @@ from ..config import Settings
 from ..db import Database
 from ..emoji import E
 from ..salon import Salon
-from ..schedule import MASTER, Schedule, load_schedule, owner_for
+from ..schedule import (BREAK_STEP, MASTER, Schedule, ScheduleError, add_break, load_schedule, owner_for,
+                        remove_break, set_hours)
 from ..ui import show, today
-from ..utils import WEEKDAYS_FULL, esc, fmt_date, hm, overlaps
+from ..utils import WEEKDAYS_FULL, WEEKDAYS_SHORT, esc, fmt_date, fmt_ranges, hm, overlaps
 
 router = Router(name="schedule_edit")
 
@@ -102,13 +103,14 @@ async def on_reset(cb: CallbackQuery, db: Database, settings: Settings, salon: S
     await cb.answer()
 
 
-# ── часы по дням недели ──────────────────────────────────────────────────
+# ── часы и перерывы по дням недели ───────────────────────────────────────
 
 
 async def render_week(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon, prefix: str = "") -> None:
     _, schedule = await _context(cb, db, settings, salon)
-    text = f"{E.clock} <b>Часы по дням недели</b>\n\nНажмите на день, чтобы изменить часы работы или сделать его выходным."
-    await show(cb, (prefix + "\n\n" + text) if prefix else text, K.schedule_week_kb(schedule.weekly))
+    text = (f"{E.clock} <b>Часы по дням недели</b>\n\n"
+            f"Нажмите на день, чтобы изменить часы работы, добавить перерывы или сделать его выходным.")
+    await show(cb, (prefix + "\n\n" + text) if prefix else text, K.schedule_week_kb(schedule.weekly, schedule.all_breaks()))
 
 
 @router.callback_query(K.Sch.filter(F.action == "week"))
@@ -117,8 +119,44 @@ async def on_week(cb: CallbackQuery, db: Database, settings: Settings, salon: Sa
     await cb.answer()
 
 
+def weekday_text(schedule: Schedule, wd: int) -> str:
+    hours = schedule.weekly.get(wd)
+    head = f"{E.calendar} <b>{WEEKDAYS_FULL[wd].capitalize()}</b>"
+    if not hours:
+        return f"{head}\n\n{E.moon} Выходной — клиенты не могут записаться на этот день недели."
+    breaks = schedule.weekday_breaks(wd)
+    lines = [head, "", f"{E.clock} Работаю {hm(hours[0])}–{hm(hours[1])}"]
+    if breaks:
+        lines.append(f"☕ {'Перерыв' if len(breaks) == 1 else 'Перерывы'}: {fmt_ranges(breaks)}")
+        lines.append("\nНа время перерыва клиенты не могут записаться. Перерыв повторяется каждую неделю.")
+    else:
+        lines.append("☕ Перерывов нет")
+        lines.append("\nДобавьте перерыв, если в какие-то часы не хотите принимать клиентов — например, обед. "
+                     "Можно несколько перерывов в день.")
+    lines.append("Закрыть время только в одну дату — в «Закрыть день или часы».")
+    return "\n".join(lines)
+
+
+async def render_weekday(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon, wd: int,
+                         prefix: str = "", offer_all: tuple[int, int] | None = None) -> None:
+    _, schedule = await _context(cb, db, settings, salon)
+    text = weekday_text(schedule, wd)
+    if offer_all and sum(1 for d in range(7) if schedule.weekly.get(d)) < 2:
+        offer_all = None
+    markup = K.schedule_weekday_kb(wd, schedule.weekly.get(wd), schedule.weekday_breaks(wd), offer_all)
+    await show(cb, (prefix + "\n\n" + text) if prefix else text, markup)
+
+
 @router.callback_query(K.Sch.filter(F.action == "wd"))
 async def on_weekday(cb: CallbackQuery, callback_data: K.Sch, db: Database, settings: Settings, salon: Salon) -> None:
+    if not 0 <= callback_data.wd <= 6:
+        return await cb.answer()
+    await render_weekday(cb, db, settings, salon, callback_data.wd)
+    await cb.answer()
+
+
+@router.callback_query(K.Sch.filter(F.action == "hours"))
+async def on_hours(cb: CallbackQuery, callback_data: K.Sch, db: Database, settings: Settings, salon: Salon) -> None:
     if not 0 <= callback_data.wd <= 6:
         return await cb.answer()
     _, schedule = await _context(cb, db, settings, salon)
@@ -129,7 +167,7 @@ async def on_weekday(cb: CallbackQuery, callback_data: K.Sch, db: Database, sett
         f"{E.calendar} <b>{WEEKDAYS_FULL[wd].capitalize()}</b> · сейчас {now}\n\n"
         f"Во сколько начинаете работу?"
     )
-    await show(cb, text, K.schedule_start_kb(wd, working=hours is not None))
+    await show(cb, text, K.schedule_start_kb(wd))
     await cb.answer()
 
 
@@ -151,10 +189,10 @@ async def on_end_hour(cb: CallbackQuery, callback_data: K.Sch, db: Database, set
     wd, start, end = callback_data.wd, callback_data.s, callback_data.m
     if not (0 <= wd <= 6 and 0 <= start < end <= 24 * 60):
         return await cb.answer()
-    owner = owner_for(settings, cb.from_user.id)
-    await db.set_work_hours(owner, wd, (start, end))
-    await render_week(cb, db, settings, salon,
-                      prefix=f"{E.check_circle} {WEEKDAYS_FULL[wd].capitalize()}: {hm(start)}–{hm(end)} — сохранено.")
+    owner, schedule = await _context(cb, db, settings, salon)
+    await set_hours(db, owner, schedule, wd, (start, end))
+    await render_weekday(cb, db, settings, salon, wd,
+                         prefix=f"{E.check_circle} {WEEKDAYS_FULL[wd].capitalize()}: {hm(start)}–{hm(end)} — сохранено.")
     await cb.answer("Сохранено")
 
 
@@ -162,11 +200,118 @@ async def on_end_hour(cb: CallbackQuery, callback_data: K.Sch, db: Database, set
 async def on_weekday_off(cb: CallbackQuery, callback_data: K.Sch, db: Database, settings: Settings, salon: Salon) -> None:
     if not 0 <= callback_data.wd <= 6:
         return await cb.answer()
-    owner = owner_for(settings, cb.from_user.id)
-    await db.set_work_hours(owner, callback_data.wd, None)
+    owner, schedule = await _context(cb, db, settings, salon)
+    await set_hours(db, owner, schedule, callback_data.wd, None)
     await render_week(cb, db, settings, salon,
                       prefix=f"{E.moon} {WEEKDAYS_FULL[callback_data.wd].capitalize()} теперь выходной.")
     await cb.answer("Сохранено")
+
+
+# перерыв: начало → конец → сохранить
+
+
+def break_starts(schedule: Schedule, wd: int) -> list[int]:
+    """Когда может начаться новый перерыв: рабочее время вне уже заданных перерывов."""
+    hours = schedule.weekly.get(wd)
+    if not hours:
+        return []
+    breaks = schedule.weekday_breaks(wd)
+    return [m for m in range(hours[0], hours[1], BREAK_STEP) if not any(s <= m < e for s, e in breaks)]
+
+
+def break_ends(schedule: Schedule, wd: int, start: int) -> list[int]:
+    """До скольки может длиться перерыв: до следующего перерыва или до конца дня (но не весь день)."""
+    hours = schedule.weekly.get(wd)
+    if not hours or start not in break_starts(schedule, wd):
+        return []
+    limit = min([s for s, _ in schedule.weekday_breaks(wd) if s > start] + [hours[1]])
+    ends = list(range(start + BREAK_STEP, limit + 1, BREAK_STEP))
+    if start == hours[0]:
+        ends = [m for m in ends if m < hours[1]]
+    return ends
+
+
+@router.callback_query(K.Sch.filter(F.action == "brk"))
+async def on_break_start(cb: CallbackQuery, callback_data: K.Sch, db: Database, settings: Settings, salon: Salon) -> None:
+    if not 0 <= callback_data.wd <= 6:
+        return await cb.answer()
+    _, schedule = await _context(cb, db, settings, salon)
+    wd = callback_data.wd
+    starts = break_starts(schedule, wd)
+    if not starts:
+        return await cb.answer("В этот день нет свободного рабочего времени для перерыва", show_alert=True)
+    hours = schedule.weekly[wd]
+    text = (f"☕ <b>Перерыв · {WEEKDAYS_FULL[wd]}</b> ({hm(hours[0])}–{hm(hours[1])})\n\n"
+            f"Во сколько начинается перерыв?")
+    await show(cb, text, K.schedule_break_start_kb(wd, starts))
+    await cb.answer()
+
+
+@router.callback_query(K.Sch.filter(F.action == "brke"))
+async def on_break_end(cb: CallbackQuery, callback_data: K.Sch, db: Database, settings: Settings, salon: Salon) -> None:
+    if not 0 <= callback_data.wd <= 6:
+        return await cb.answer()
+    _, schedule = await _context(cb, db, settings, salon)
+    wd, start = callback_data.wd, callback_data.s
+    ends = break_ends(schedule, wd, start)
+    if not ends:
+        return await cb.answer("Перерыв не может начаться в это время", show_alert=True)
+    text = (f"☕ <b>Перерыв · {WEEKDAYS_FULL[wd]}</b> · с {hm(start)}\n\n"
+            f"До скольки перерыв?")
+    await show(cb, text, K.schedule_break_end_kb(wd, start, ends))
+    await cb.answer()
+
+
+@router.callback_query(K.Sch.filter(F.action == "brks"))
+async def on_break_save(cb: CallbackQuery, callback_data: K.Sch, db: Database, settings: Settings, salon: Salon) -> None:
+    wd, start, end = callback_data.wd, callback_data.s, callback_data.m
+    if not 0 <= wd <= 6:
+        return await cb.answer()
+    owner, schedule = await _context(cb, db, settings, salon)
+    if end not in break_ends(schedule, wd, start):
+        return await cb.answer("Это время уже занято другим перерывом", show_alert=True)
+    try:
+        await add_break(db, owner, schedule, wd, start, end)
+    except ScheduleError as e:
+        return await cb.answer(str(e), show_alert=True)
+    await render_weekday(
+        cb, db, settings, salon, wd,
+        prefix=f"{E.check_circle} Перерыв {hm(start)}–{hm(end)} добавлен: клиенты больше не видят это время "
+               f"({WEEKDAYS_SHORT[wd]}). Уже сделанные записи остаются в силе.",
+        offer_all=(start, end),
+    )
+    await cb.answer("Перерыв добавлен")
+
+
+@router.callback_query(K.Sch.filter(F.action == "brkall"))
+async def on_break_everywhere(cb: CallbackQuery, callback_data: K.Sch, db: Database, settings: Settings,
+                              salon: Salon) -> None:
+    wd, start, end = callback_data.wd, callback_data.s, callback_data.m
+    if not 0 <= wd <= 6:
+        return await cb.answer()
+    owner, schedule = await _context(cb, db, settings, salon)
+    try:
+        days = await add_break(db, owner, schedule, wd, start, end, everywhere=True)
+    except ScheduleError as e:
+        return await cb.answer(str(e), show_alert=True)
+    names = ", ".join(WEEKDAYS_SHORT[d].capitalize() for d in days)
+    await render_week(cb, db, settings, salon,
+                      prefix=f"{E.check_circle} Перерыв {hm(start)}–{hm(end)} теперь каждый рабочий день: {names}.")
+    await cb.answer("Готово")
+
+
+@router.callback_query(K.Sch.filter(F.action == "brkdel"))
+async def on_break_delete(cb: CallbackQuery, callback_data: K.Sch, db: Database, settings: Settings,
+                          salon: Salon) -> None:
+    wd, start, end = callback_data.wd, callback_data.s, callback_data.m
+    owner, schedule = await _context(cb, db, settings, salon)
+    try:
+        await remove_break(db, owner, schedule, wd, start, end)
+    except ScheduleError:
+        return await cb.answer()
+    await render_weekday(cb, db, settings, salon, wd,
+                         prefix=f"{E.check_circle} Перерыв {hm(start)}–{hm(end)} убран — это время снова открыто для записи.")
+    await cb.answer("Перерыв убран")
 
 
 # ── закрыть день или часы ────────────────────────────────────────────────
@@ -216,6 +361,9 @@ async def render_day(cb: CallbackQuery, db: Database, settings: Settings, salon:
             f"{head} · {hm(hours[0])}–{hm(hours[1])}\n\n"
             f"Нажмите на час, чтобы закрыть его для записи — он станет красным. Нажмите ещё раз, чтобы открыть."
         )
+        if breaks := schedule.weekday_breaks(d.weekday()):
+            text += (f"\n☕ {'Перерыв' if len(breaks) == 1 else 'Перерывы'} по графику: {fmt_ranges(breaks)} — "
+                     f"меняются в «Часы по дням недели».")
     if bookings:
         text += (f"\n\n{E.users} Записей на этот день: {len(bookings)}. Часы с записями отмечены {E.person}. "
                  f"Закрытие не отменяет уже сделанные записи.")
@@ -223,7 +371,7 @@ async def render_day(cb: CallbackQuery, db: Database, settings: Settings, salon:
     chunks = schedule.hour_chunks(d)
     booked = {c for c in chunks for b in bookings if overlaps(c, c + 60, b.start_min, b.end_min)}
     markup = K.schedule_day_kb(day, chunks, schedule.blocks.get(day, set()), booked,
-                               closed=closed, weekend=hours is None)
+                               closed=closed, weekend=hours is None, on_break=schedule.break_chunks(d))
     await show(cb, text, markup)
 
 
@@ -249,8 +397,12 @@ async def on_toggle_hour(cb: CallbackQuery, callback_data: K.Sch, db: Database, 
     if not _valid_day(settings, callback_data.day):
         return await cb.answer()
     owner, schedule = await _context(cb, db, settings, salon)
-    if callback_data.m not in schedule.hour_chunks(date.fromisoformat(callback_data.day)):
+    d = date.fromisoformat(callback_data.day)
+    if callback_data.m not in schedule.hour_chunks(d):
         return await cb.answer()
+    if callback_data.m in schedule.break_chunks(d):
+        return await cb.answer(f"{hm(callback_data.m)} — перерыв по графику. Его можно поменять в «Часы по дням недели».",
+                               show_alert=True)
     now_closed = await db.toggle_blocked_hour(owner, callback_data.day, callback_data.m)
     await render_day(cb, db, settings, salon, callback_data.day)
     await cb.answer(f"{hm(callback_data.m)} закрыто" if now_closed else f"{hm(callback_data.m)} открыто")

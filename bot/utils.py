@@ -97,6 +97,40 @@ def free_windows(hours: tuple[int, int] | None, busy: list[tuple[int, int]]) -> 
     return [(s, e) for s, e in windows if e - s > 0]
 
 
+def merge_ranges(ranges) -> list[tuple[int, int]]:
+    """Сортирует промежутки и склеивает пересекающиеся и соседние: [(13:00,14:00),(14:00,15:00)] -> [(13:00,15:00)]."""
+    out: list[tuple[int, int]] = []
+    for s, e in sorted((s, e) for s, e in ranges if e > s):
+        if out and s <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], e))
+        else:
+            out.append((s, e))
+    return out
+
+
+def clip_ranges(ranges, hours: tuple[int, int] | None) -> list[tuple[int, int]]:
+    """Обрезает промежутки по рабочим часам дня; то, что целиком вне часов, пропадает."""
+    if not hours:
+        return []
+    return merge_ranges((max(s, hours[0]), min(e, hours[1])) for s, e in ranges)
+
+
+def subtract_range(ranges, cut_start: int, cut_end: int) -> list[tuple[int, int]]:
+    """Вырезает из промежутков отрезок [cut_start, cut_end)."""
+    out: list[tuple[int, int]] = []
+    for s, e in merge_ranges(ranges):
+        if s < cut_start:
+            out.append((s, min(e, cut_start)))
+        if e > cut_end:
+            out.append((max(s, cut_end), e))
+    return merge_ranges(out)
+
+
+def fmt_ranges(ranges) -> str:
+    """[(780, 840), (960, 990)] -> '13:00–14:00, 16:00–16:30'."""
+    return ", ".join(f"{hm(s)}–{hm(e)}" for s, e in ranges)
+
+
 # ── форматирование ───────────────────────────────────────────────────────
 
 def esc(value: object) -> str:
@@ -156,19 +190,31 @@ def plural(n: int, one: str, few: str, many: str) -> str:
     return f"{n} {word}"
 
 
-def schedule_lines(weekly: dict[int, tuple[int, int] | None]) -> list[str]:
-    """Сжимает график: 'Пн–Пт: 10:00–20:00', 'Сб: 11:00–18:00', 'Вс: выходной'."""
+def day_hours_text(hours: tuple[int, int] | None, breaks=()) -> str:
+    """'10:00–20:00, перерыв 13:00–14:00' / 'выходной'."""
+    if not hours:
+        return "выходной"
+    text = f"{hm(hours[0])}–{hm(hours[1])}"
+    if breaks:
+        text += (", перерыв " if len(breaks) == 1 else ", перерывы ") + fmt_ranges(breaks)
+    return text
+
+
+def schedule_lines(weekly: dict[int, tuple[int, int] | None],
+                   breaks: dict[int, list[tuple[int, int]]] | None = None) -> list[str]:
+    """Сжимает график: 'Пн–Пт: 10:00–20:00, перерыв 13:00–14:00', 'Сб: 11:00–18:00', 'Вс: выходной'."""
+    breaks = breaks or {}
+    texts = [day_hours_text(weekly.get(wd), breaks.get(wd, ())) for wd in range(7)]
     lines: list[str] = []
     i = 0
     while i < 7:
         j = i
-        while j + 1 < 7 and weekly.get(j + 1) == weekly.get(i):
+        while j + 1 < 7 and texts[j + 1] == texts[i]:
             j += 1
         label = WEEKDAYS_SHORT[i].capitalize()
         if j > i:
             label += "–" + WEEKDAYS_SHORT[j].capitalize()
-        hours = weekly.get(i)
-        lines.append(f"{label}: {hm(hours[0])}–{hm(hours[1])}" if hours else f"{label}: выходной")
+        lines.append(f"{label}: {texts[i]}")
         i = j + 1
     return lines
 

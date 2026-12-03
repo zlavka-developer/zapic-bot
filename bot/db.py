@@ -80,6 +80,13 @@ CREATE TABLE IF NOT EXISTS blocked_hours (
     start_min INTEGER NOT NULL,
     PRIMARY KEY (owner_id, day, start_min)
 );
+-- перерывы по дням недели: "780-840,960-990"; пустая строка — перерывов нет (перекрывает нижний слой)
+CREATE TABLE IF NOT EXISTS weekly_breaks (
+    owner_id INTEGER NOT NULL,
+    weekday  INTEGER NOT NULL,
+    breaks   TEXT NOT NULL,
+    PRIMARY KEY (owner_id, weekday)
+);
 """
 
 
@@ -401,6 +408,28 @@ class Database:
                 "DELETE FROM blocked_hours WHERE owner_id=? AND day=? AND start_min=?", (owner_id, day, start_min)
             )
 
+    async def weekly_breaks(self, owner_id: int) -> dict[int, list[tuple[int, int]]]:
+        """Перерывы по дням недели. Есть ключ — этот слой задаёт перерывы дня (возможно, пустые)."""
+        result: dict[int, list[tuple[int, int]]] = {}
+        async with self.conn.execute(
+            "SELECT weekday, breaks FROM weekly_breaks WHERE owner_id=?", (owner_id,)
+        ) as cur:
+            for wd, text in await cur.fetchall():
+                ranges = []
+                for part in filter(None, text.split(",")):
+                    a, b = part.split("-")
+                    ranges.append((int(a), int(b)))
+                result[wd] = ranges
+        return result
+
+    async def set_weekly_breaks(self, owner_id: int, weekday: int, breaks: list[tuple[int, int]]) -> None:
+        text = ",".join(f"{a}-{b}" for a, b in breaks)
+        await self.conn.execute(
+            """INSERT INTO weekly_breaks(owner_id, weekday, breaks) VALUES (?, ?, ?)
+               ON CONFLICT(owner_id, weekday) DO UPDATE SET breaks=excluded.breaks""",
+            (owner_id, weekday, text),
+        )
+
     async def reset_schedule(self, owner_id: int) -> None:
-        for table in ("work_hours", "days_off", "blocked_hours"):
+        for table in ("work_hours", "days_off", "blocked_hours", "weekly_breaks"):
             await self.conn.execute(f"DELETE FROM {table} WHERE owner_id=?", (owner_id,))

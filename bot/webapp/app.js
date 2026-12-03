@@ -98,6 +98,7 @@
     repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
     route: '<path d="M3 11 22 2l-9 19-2-8z"/>',
     insta: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5h.01"/>',
+    coffee: '<path d="M10 2v2M14 2v2M6 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/>',
   };
   const icon = (name, cls = '') =>
     `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name] || ''}</svg>`;
@@ -232,8 +233,14 @@
     S.clients = data.clients;
     for (const c of S.clients) remember(c.history);
   }
+  // график поменялся — обновляем и строки графика во вкладке «Салон»
+  function setSchedule(sc) {
+    S.schedule = sc;
+    if (sc.lines && S.boot.salon) S.boot.salon.schedule = sc.lines;
+  }
+
   async function loadSchedule() {
-    S.schedule = await api('/schedule');
+    setSchedule(await api('/schedule'));
   }
   async function loadMy() {
     S.my = await api('/client/bookings');
@@ -489,6 +496,7 @@
     for (const b of d.bookings) items.push({ s: b.start, kind: 'bk', b });
     for (const [s, e] of d.free) items.push({ s, e, kind: 'free' });
     for (const [s, e] of mergeRanges(d.blocked)) items.push({ s, e, kind: 'closed' });
+    for (const [s, e] of d.breaks || []) items.push({ s, e, kind: 'break' });
     for (const [s, e] of mergeRanges(d.busy_other)) items.push({ s, e, kind: 'busy' });
     items.sort((a, b) => a.s - b.s || (a.kind === 'bk' ? -1 : 1));
 
@@ -527,6 +535,9 @@
     }
     if (it.kind === 'closed') {
       return `<button class="closed press" data-act="edit-day" data-day="${d.day}">${icon('lock', 'ic-sm')}Закрыто ${hm(it.s)}–${hm(it.e)}</button>`;
+    }
+    if (it.kind === 'break') {
+      return `<button class="closed brk press" data-act="goto-tab" data-tab="schedule">${icon('coffee', 'ic-sm')}Перерыв ${hm(it.s)}–${hm(it.e)}</button>`;
     }
     const who = S.boot.demo && !S.boot.is_admin ? 'запись другого тестера' : 'занято';
     return `<div class="busy">${icon('user', 'ic-sm')}${hm(it.s)}–${hm(it.e)} · ${who}</div>`;
@@ -648,16 +659,21 @@
             <span class="sel-wrap"><select data-change="wk-close" data-wd="${wd}" aria-label="Конец">${timeOptions(h[0] + 60, 1440, h[1])}</select></span>
           </div>`
         : '<span class="wk-off">Выходной</span>';
-      return `<div class="wk-row">
+      const breaks = h ? (sc.breaks[wd] || []).map(([s, e]) => `<button class="brk-chip press" data-act="brk-remove" data-wd="${wd}" data-s="${s}" data-e="${e}" aria-label="Убрать перерыв ${hm(s)}–${hm(e)}">
+          ${icon('coffee', 'ic-xs')}<span class="num">${hm(s)}–${hm(e)}</span>${icon('x', 'ic-xs x')}</button>`).join('') : '';
+      const add = h && breakStarts(wd).length && (sc.breaks[wd] || []).length < 6
+        ? `<button class="brk-add press" data-act="brk-new" data-wd="${wd}">${icon('plus', 'ic-xs')}Перерыв</button>` : '';
+      return `<div class="wk-item"><div class="wk-row">
         <div class="wk-name ${h ? '' : 'off'}">${WD_FULL[wd]}</div>
         ${controls}
         <label class="switch" aria-label="Рабочий день"><input type="checkbox" data-change="wk-toggle" data-wd="${wd}" ${h ? 'checked' : ''}><span></span></label>
-      </div>`;
+      </div>${h ? `<div class="wk-breaks">${breaks}${add}</div>` : ''}</div>`;
     }).join('');
 
     return `<section class="page">${head}${sandbox}
-      <div class="sec-title">Рабочие часы</div>
+      <div class="sec-title">Рабочие часы и перерывы</div>
       <div class="group">${weekly}</div>
+      <p class="sec-note">${icon('coffee', 'ic-xs')}В перерыв клиенты не могут записаться. Он повторяется каждую неделю; нажмите на перерыв, чтобы убрать его.</p>
       <div class="sec-title">Закрыть дни и часы <span class="hint">нажмите на дату</span></div>
       <div class="card cal">${calendar(sc.days)}</div>
       <div class="legend">
@@ -893,12 +909,16 @@
       </div></div>`;
     if (open) {
       html += `<div class="sec-title">Закрыть часы <span class="hint">нажмите на час</span></div>
+        ${d.breaks.length ? `<div class="note note-warn" style="margin-bottom:10px">${icon('coffee', 'ic-sm')}<div>${d.breaks.length === 1 ? 'Перерыв' : 'Перерывы'} по графику: <b class="num">${d.breaks.map(([s, e]) => `${hm(s)}–${hm(e)}`).join(', ')}</b>. Меняются во вкладке «График».</div></div>` : ''}
         <div class="hours-grid">${d.chunks.map((m) => {
+          if (d.break_chunks.includes(m)) {
+            return `<button class="hour brk" data-act="brk-hour" aria-label="${hm(m)} — перерыв">${icon('coffee', 'ic-xs')}<span>${hm(m)}</span></button>`;
+          }
           const closed = d.blocked.includes(m), booked = d.booked.includes(m);
           return `<button class="hour ${closed ? 'closed' : ''}" data-act="toggle-hour" data-day="${day}" data-start="${m}" aria-pressed="${closed}">
             ${closed ? icon('lock', 'ic-xs') : ''}<span>${hm(m)}</span>${booked ? '<i class="booked-dot"></i>' : ''}</button>`;
         }).join('')}</div>
-        <div class="legend"><span><i style="background:var(--red)"></i>закрыто для записи</span><span><i style="background:var(--accent);border-radius:50%"></i>есть запись — она останется в силе</span></div>`;
+        <div class="legend"><span><i style="background:var(--red)"></i>закрыто для записи</span>${d.break_chunks.length ? '<span><i style="background:var(--amber-soft);box-shadow:inset 0 0 0 1.5px var(--amber)"></i>перерыв</span>' : ''}<span><i style="background:var(--accent);border-radius:50%"></i>есть запись — она останется в силе</span></div>`;
     }
     if (d.day_off && d.bookings) {
       html += `<div class="note note-warn" style="margin-top:12px">${icon('info', 'ic-sm')}<div>На этот день уже есть записи — закрытие их не отменяет.</div></div>`;
@@ -913,7 +933,7 @@
 
   async function scheduleCall(path, body, { method = 'PUT', okText = '' } = {}) {
     try {
-      S.schedule = await api(path, { method, body });
+      setSchedule(await api(path, { method, body }));
       S.daysStale = true;
       if (okText) toast(okText);
       haptic.ok();
@@ -927,6 +947,88 @@
       if (S.tab === 'schedule') render();
       return false;
     }
+  }
+
+  // ── перерывы ──────────────────────────────────────────────────────────
+
+  // Когда может начаться перерыв: рабочее время дня недели вне уже заданных перерывов (шаг 30 минут)
+  function breakStarts(wd) {
+    const h = S.schedule.weekly[wd];
+    if (!h) return [];
+    const br = S.schedule.breaks[wd] || [];
+    const out = [];
+    for (let m = h[0]; m < h[1]; m += 30) if (!br.some(([s, e]) => s <= m && m < e)) out.push(m);
+    return out;
+  }
+
+  // До скольки: до следующего перерыва или конца дня; перерыв на весь день не даём — это выходной
+  function breakEnds(wd, start) {
+    const h = S.schedule.weekly[wd];
+    const next = (S.schedule.breaks[wd] || []).map(([s]) => s).filter((s) => s > start);
+    const limit = Math.min(h[1], ...next);
+    const out = [];
+    for (let m = start + 30; m <= limit; m += 30) if (!(start === h[0] && m === h[1])) out.push(m);
+    return out;
+  }
+
+  function openBreakSheet(wd) {
+    haptic.tap();
+    const starts = breakStarts(wd);
+    if (!starts.length) return;
+    const start = starts.includes(780) ? 780 : (starts.find((m) => m >= 720) ?? starts[0]);
+    const h = S.schedule.weekly[wd];
+    const working = S.schedule.weekly.map((x, i) => (x ? WD[i] : null)).filter(Boolean);
+    const body = `
+      <p class="hero-sub" style="margin:0 4px 12px">${WD_FULL[wd]}: работаете ${hm(h[0])}–${hm(h[1])}. На время перерыва клиенты не смогут записаться — например, обед.</p>
+      <div class="group">
+        <div class="row"><div class="row-main"><div class="row-title">Начало</div></div>
+          <span class="sel-wrap"><select id="brk-s" data-change="brk-s" data-wd="${wd}" aria-label="Начало перерыва">${starts.map((m) => `<option value="${m}" ${m === start ? 'selected' : ''}>${hm(m)}</option>`).join('')}</select></span></div>
+        <div class="row"><div class="row-main"><div class="row-title">Конец</div></div>
+          <span class="sel-wrap"><select id="brk-e" data-change="brk-e" aria-label="Конец перерыва"></select></span></div>
+      </div>
+      ${working.length > 1 ? `<div class="group" style="margin-top:12px"><div class="row">
+        <div class="row-main"><div class="row-title">Во все рабочие дни</div><div class="row-sub">${working.join(', ')}</div></div>
+        <label class="switch"><input type="checkbox" id="brk-all"><span></span></label></div></div>` : ''}`;
+    const sheet = openSheet({ title: 'Новый перерыв', body, foot: `<button class="btn primary" id="brk-save" data-act="brk-save" data-wd="${wd}">Добавить</button>` });
+    breakFillEnds(wd, start, start + 60);
+    return sheet;
+  }
+
+  function breakFillEnds(wd, start, want) {
+    const ends = breakEnds(wd, start);
+    const pick = ends.includes(want) ? want : ends[0];
+    $('#brk-e').innerHTML = ends.map((m) => `<option value="${m}" ${m === pick ? 'selected' : ''}>${hm(m)}</option>`).join('');
+    breakUpdateFoot();
+  }
+
+  function breakUpdateFoot() {
+    const s = Number($('#brk-s').value), e = Number($('#brk-e').value);
+    $('#brk-save').textContent = `Добавить перерыв ${hm(s)}–${hm(e)}`;
+  }
+
+  async function breakSave(el) {
+    const wd = Number(el.dataset.wd);
+    const start = Number($('#brk-s').value), end = Number($('#brk-e').value);
+    const all = !!($('#brk-all') || {}).checked;
+    el.classList.add('loading');
+    try {
+      setSchedule(await api('/schedule/breaks', { method: 'POST', body: { wd, start, end, all } }));
+      S.daysStale = true;
+      haptic.ok();
+      toast(all ? `Перерыв ${hm(start)}–${hm(end)} — во все рабочие дни` : `Перерыв ${hm(start)}–${hm(end)} добавлен`);
+      closeSheet();
+      if (S.tab === 'schedule') render();
+    } catch (e) {
+      el.classList.remove('loading');
+      handleError(e);
+    }
+  }
+
+  async function breakRemove(el) {
+    const wd = Number(el.dataset.wd), start = Number(el.dataset.s), end = Number(el.dataset.e);
+    haptic.tap();
+    if (!(await confirmDialog(`Убрать перерыв ${hm(start)}–${hm(end)} (${WD_FULL[wd].toLowerCase()})? Это время снова станет доступно для записи.`))) return;
+    scheduleCall('/schedule/breaks/remove', { wd, start, end }, { method: 'POST', okText: 'Перерыв убран' });
   }
 
   // ── новая запись ──────────────────────────────────────────────────────
@@ -1432,8 +1534,9 @@
         </div>
         <div class="sec-title">График работы</div>
         <div class="group">${s.schedule.map((line) => {
-          const [days, hours] = line.split(': ');
-          return `<div class="row"><div class="row-main"><div class="row-title">${esc(days)}</div></div>
+          const [days, rest] = line.split(': ');
+          const [, hours, brk] = rest.match(/^(.*?)(?:, (перерывы? .*))?$/);
+          return `<div class="row"><div class="row-main"><div class="row-title">${esc(days)}</div>${brk ? `<div class="row-note">${esc(brk[0].toUpperCase() + brk.slice(1))}</div>` : ''}</div>
             <span class="row-value ${hours === 'выходной' ? '' : 'strong'} num">${esc(hours)}</span></div>`;
         }).join('')}</div>
         <div class="sec-title">Услуги и цены <span class="hint">нажмите, чтобы записаться</span></div>
@@ -1534,6 +1637,10 @@
       haptic.select();
       scheduleCall('/schedule/hour', { day: el.dataset.day, start: Number(el.dataset.start), closed });
     },
+    'brk-new': (el) => openBreakSheet(Number(el.dataset.wd)),
+    'brk-save': (el) => breakSave(el),
+    'brk-remove': (el) => breakRemove(el),
+    'brk-hour': () => { haptic.select(); toast('Это перерыв по графику — он меняется во вкладке «График»'); },
     'wk-enable': (el) => scheduleCall('/schedule/weekly', { wd: Number(el.dataset.wd), hours: [600, 1140] }, { okText: 'Готово: 10:00–19:00, время можно поменять в «Графике»' }),
     'sched-reset': async () => {
       if (!(await confirmDialog('Вернуть исходный график? Ваши изменения в демо-копии пропадут.'))) return;
@@ -1542,6 +1649,8 @@
   };
 
   const CHANGES = {
+    'brk-s': (el) => breakFillEnds(Number(el.dataset.wd), Number(el.value), Number(el.value) + 60),
+    'brk-e': () => breakUpdateFoot(),
     'wk-toggle': (el) => {
       const wd = Number(el.dataset.wd);
       scheduleCall('/schedule/weekly', { wd, hours: el.checked ? [600, 1140] : null }, { okText: el.checked ? `${WD_FULL[wd]} — рабочий день` : `${WD_FULL[wd]} — выходной` });

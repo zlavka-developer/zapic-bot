@@ -63,10 +63,12 @@ class Master(CallbackData, prefix="ms"):
 class Sch(CallbackData, prefix="sc"):
     """Редактор графика мастера."""
 
-    action: str  # menu | week | wd | start | end | off | dates | day | hour | close | open | reset
+    # menu | week | wd | hours | start | end | off | brk | brke | brks | brkdel | brkall
+    # | dates | day | hour | close | open | reset
+    action: str
     wd: int = -1     # день недели
     day: str = ""    # дата YYYY-MM-DD
-    m: int = -1      # минуты: начало/конец рабочего дня или начало часа
+    m: int = -1      # минуты: начало/конец рабочего дня, начало часа или конец перерыва
     s: int = -1      # выбранное начало (на шаге выбора конца)
 
 
@@ -354,22 +356,45 @@ def schedule_menu_kb(sandbox: bool) -> InlineKeyboardMarkup:
     return kb(*rows)
 
 
-def schedule_week_kb(weekly: dict[int, tuple[int, int] | None]) -> InlineKeyboardMarkup:
+def schedule_week_kb(weekly: dict[int, tuple[int, int] | None],
+                     breaks: dict[int, list[tuple[int, int]]]) -> InlineKeyboardMarkup:
     rows: list = []
     for wd in range(7):
         hours = weekly.get(wd)
         label = WEEKDAYS_SHORT[wd].capitalize() + " · " + (f"{hm(hours[0])}–{hm(hours[1])}" if hours else "выходной")
+        day_breaks = breaks.get(wd) if hours else None
+        if day_breaks:
+            label += (f" · ☕ {hm(day_breaks[0][0])}–{hm(day_breaks[0][1])}" if len(day_breaks) == 1
+                      else f" · ☕ {len(day_breaks)} перерыва" if len(day_breaks) < 5
+                      else f" · ☕ {len(day_breaks)} перерывов")
         rows.append([ib(label, E.calendar if hours else E.moon, cb=Sch(action="wd", wd=wd))])
     rows.append([ib("Мой график", E.back, cb=Sch(action="menu"))])
     return kb(*rows)
 
 
-def schedule_start_kb(wd: int, working: bool) -> InlineKeyboardMarkup:
+def schedule_weekday_kb(wd: int, hours: tuple[int, int] | None, breaks: list[tuple[int, int]],
+                        offer_all: tuple[int, int] | None = None) -> InlineKeyboardMarkup:
+    rows: list = []
+    if offer_all:
+        s, e = offer_all
+        rows.append([ib(f"☕ {hm(s)}–{hm(e)} — во все рабочие дни", cb=Sch(action="brkall", wd=wd, s=s, m=e),
+                        style="primary")])
+    if hours:
+        rows.append([ib("Изменить часы работы", E.clock, cb=Sch(action="hours", wd=wd))])
+        rows.append([ib("☕ Добавить перерыв", cb=Sch(action="brk", wd=wd), style="success")])
+        rows += [[ib(f"Убрать перерыв {hm(s)}–{hm(e)}", E.cross, cb=Sch(action="brkdel", wd=wd, s=s, m=e))]
+                 for s, e in breaks]
+        rows.append([ib("Сделать выходным", E.moon, cb=Sch(action="off", wd=wd), style="danger")])
+    else:
+        rows.append([ib("Сделать рабочим днём", E.check, cb=Sch(action="hours", wd=wd), style="success")])
+    rows.append([ib("К дням недели", E.back, cb=Sch(action="week"))])
+    return kb(*rows)
+
+
+def schedule_start_kb(wd: int) -> InlineKeyboardMarkup:
     starts = [ib(hm(h * 60), cb=Sch(action="start", wd=wd, m=h * 60)) for h in range(6, 17)]
     rows: list = chunk(starts, 4)
-    if working:
-        rows.append([ib("Сделать выходным", E.moon, cb=Sch(action="off", wd=wd), style="danger")])
-    rows.append([ib("К дням недели", E.back, cb=Sch(action="week"))])
+    rows.append([ib("Назад", E.back, cb=Sch(action="wd", wd=wd))])
     return kb(*rows)
 
 
@@ -377,7 +402,19 @@ def schedule_end_kb(wd: int, start: int) -> InlineKeyboardMarkup:
     ends = [ib(hm(h * 60), cb=Sch(action="end", wd=wd, s=start, m=h * 60))
             for h in range(start // 60 + 2, 24)]
     rows: list = chunk(ends, 4)
-    rows.append([ib("Другое начало", E.back, cb=Sch(action="wd", wd=wd))])
+    rows.append([ib("Другое начало", E.back, cb=Sch(action="hours", wd=wd))])
+    return kb(*rows)
+
+
+def schedule_break_start_kb(wd: int, starts: list[int]) -> InlineKeyboardMarkup:
+    rows: list = chunk([ib(hm(m), cb=Sch(action="brke", wd=wd, s=m)) for m in starts], 4)
+    rows.append([ib("Назад", E.back, cb=Sch(action="wd", wd=wd))])
+    return kb(*rows)
+
+
+def schedule_break_end_kb(wd: int, start: int, ends: list[int]) -> InlineKeyboardMarkup:
+    rows: list = chunk([ib(hm(m), cb=Sch(action="brks", wd=wd, s=start, m=m)) for m in ends], 4)
+    rows.append([ib("Другое начало", E.back, cb=Sch(action="brk", wd=wd))])
     return kb(*rows)
 
 
@@ -395,14 +432,16 @@ def schedule_dates_kb(days: list[tuple[date, str]], today: date) -> InlineKeyboa
 
 
 def schedule_day_kb(day: str, chunks: list[int], blocked: set[int], booked: set[int],
-                    closed: bool, weekend: bool) -> InlineKeyboardMarkup:
+                    closed: bool, weekend: bool, on_break: set[int] = frozenset()) -> InlineKeyboardMarkup:
     rows: list = []
     if closed:
         rows.append([ib("Открыть день для записи", E.check, cb=Sch(action="open", day=day), style="success")])
     elif not weekend:
         hours = []
         for start in chunks:
-            if start in blocked:
+            if start in on_break:
+                hours.append(ib(f"☕ {hm(start)}", cb=Sch(action="hour", day=day, m=start)))
+            elif start in blocked:
                 hours.append(ib(hm(start), E.lock, cb=Sch(action="hour", day=day, m=start), style="danger"))
             else:
                 hours.append(ib(hm(start), E.person if start in booked else None,

@@ -36,7 +36,7 @@ async def available_starts(db: Database, settings: Settings, salon: Salon, combo
                            user_id: int, schedule: Schedule | None = None) -> list[int]:
     """Свободные времена начала: график мастера минус записи и закрытые часы."""
     schedule = schedule or await schedule_for(db, settings, salon, user_id)
-    busy = await db.busy_intervals(d.isoformat()) + schedule.blocked(d)
+    busy = await db.busy_intervals(d.isoformat()) + schedule.closed(d)
     return free_starts(
         schedule.hours(d), d, combo.duration, busy, now_local(settings.tz),
         step=settings.slot_step, lead_minutes=settings.min_lead_minutes,
@@ -140,7 +140,7 @@ async def master_free_starts(db: Database, settings: Settings, salon: Salon, use
                              combo: Combo, d: date) -> list[int]:
     """Свободное время для записи, которую мастер добавляет сам: без запаса «за час», но не в прошлом."""
     schedule = await load_schedule(db, salon, owner_for(settings, user_id))
-    busy = await db.busy_intervals(d.isoformat()) + schedule.blocked(d)
+    busy = await db.busy_intervals(d.isoformat()) + schedule.closed(d)
     return free_starts(schedule.hours(d), d, combo.duration, busy, now_local(settings.tz),
                        step=settings.slot_step, lead_minutes=0)
 

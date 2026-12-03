@@ -27,7 +27,8 @@ from .db import ACTIVE, Booking, Database, SlotTaken
 from .emoji import by_name
 from .roles import resolve_role, switch_role
 from .salon import Salon
-from .schedule import MASTER, Schedule, load_schedule, owner_for, schedule_for
+from .schedule import (MASTER, Schedule, ScheduleError, add_break, load_schedule, owner_for, remove_break,
+                       schedule_for, set_hours)
 from .ui import today
 from .utils import clean_name, free_windows, minutes_of, normalize_phone, now_local, overlaps
 
@@ -159,6 +160,8 @@ def _schedule_day(schedule: Schedule, d: date, bookings: list[Booking]) -> dict:
         "hours": list(weekly) if weekly else None,
         "chunks": chunks,
         "blocked": sorted(schedule.blocks.get(d.isoformat(), ())),
+        "breaks": [list(x) for x in schedule.weekday_breaks(d.weekday())],
+        "break_chunks": sorted(schedule.break_chunks(d)),
         "booked": [c for c in chunks if any(overlaps(c, c + 60, b.start_min, b.end_min) for b in day_bookings)],
         "bookings": len(day_bookings),
     }
@@ -172,6 +175,8 @@ async def _schedule_json(ctx: Ctx) -> dict:
     return {
         "sandbox": ctx.sandbox,
         "weekly": [list(schedule.weekly[wd]) if schedule.weekly.get(wd) else None for wd in range(7)],
+        "breaks": [[list(x) for x in schedule.weekday_breaks(wd)] for wd in range(7)],
+        "lines": schedule.lines(),
         "days": [_schedule_day(schedule, d, bookings) for d in days],
     }
 
@@ -372,9 +377,10 @@ async def api_days(request: web.Request) -> web.Response:
         iso = d.isoformat()
         hours = schedule.hours(d)
         blocked = schedule.blocked(d) if hours else []
+        breaks = schedule.breaks_on(d)
         mine = [b for b in visible if b.day == iso]
         others = [(b.start_min, b.end_min) for b in everyone if b.day == iso and b.id not in visible_ids]
-        busy = [(b.start_min, b.end_min) for b in everyone if b.day == iso] + blocked
+        busy = [(b.start_min, b.end_min) for b in everyone if b.day == iso] + blocked + breaks
         free = free_windows(hours, busy) if hours else []
         if d == now.date():  # сегодня: свободное — только то, что ещё впереди
             cut = -(-minutes_of(now) // step) * step
@@ -389,6 +395,7 @@ async def api_days(request: web.Request) -> web.Response:
             "bookings": [booking_json(b, ctx) for b in mine],
             "busy_other": [list(x) for x in others],
             "blocked": [list(x) for x in blocked],
+            "breaks": [list(x) for x in breaks],
             "free": [list(x) for x in free],
             "revenue": sum(b.price for b in mine),
         })
@@ -508,7 +515,8 @@ async def api_schedule_weekly(request: web.Request) -> web.Response:
                 or hours[0] % 30 or hours[1] % 30):
             raise ApiError(400, "Рабочий день — минимум 1 час, начало раньше конца")
         hours = (hours[0], hours[1])
-    await ctx.db.set_work_hours(ctx.owner, wd, hours)
+    schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
+    await set_hours(ctx.db, ctx.owner, schedule, wd, hours)
     return _json(await _schedule_json(ctx))
 
 
@@ -528,7 +536,42 @@ async def api_schedule_hour(request: web.Request) -> web.Response:
     schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
     if start not in schedule.hour_chunks(d):
         raise ApiError(400, "Этот час вне рабочего времени")
+    if start in schedule.break_chunks(d):
+        raise ApiError(400, "Это время — перерыв по графику")
     await ctx.db.set_blocked_hour(ctx.owner, d.isoformat(), start, bool(body.get("closed")))
+    return _json(await _schedule_json(ctx))
+
+
+def _break_body(body: dict) -> tuple[int, int, int]:
+    wd, start, end = body.get("wd"), body.get("start"), body.get("end")
+    if not isinstance(wd, int) or not 0 <= wd <= 6:
+        raise ApiError(400, "Неверный день недели")
+    if not isinstance(start, int) or not isinstance(end, int):
+        raise ApiError(400, "Неверное время перерыва")
+    return wd, start, end
+
+
+async def api_break_add(request: web.Request) -> web.Response:
+    """Новый перерыв в дне недели или сразу во всех рабочих днях (all: true)."""
+    ctx = _ctx(request)
+    body = await _body(request)
+    wd, start, end = _break_body(body)
+    schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
+    try:
+        days = await add_break(ctx.db, ctx.owner, schedule, wd, start, end, everywhere=bool(body.get("all")))
+    except ScheduleError as e:
+        raise ApiError(400, str(e)) from None
+    return _json({**await _schedule_json(ctx), "applied": days})
+
+
+async def api_break_remove(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    wd, start, end = _break_body(await _body(request))
+    schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
+    try:
+        await remove_break(ctx.db, ctx.owner, schedule, wd, start, end)
+    except ScheduleError as e:
+        raise ApiError(400, str(e)) from None
     return _json(await _schedule_json(ctx))
 
 
@@ -587,6 +630,8 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_put("/api/schedule/weekly", master_only(api_schedule_weekly))
     r.add_put("/api/schedule/day", master_only(api_schedule_day))
     r.add_put("/api/schedule/hour", master_only(api_schedule_hour))
+    r.add_post("/api/schedule/breaks", master_only(api_break_add))
+    r.add_post("/api/schedule/breaks/remove", master_only(api_break_remove))
     r.add_post("/api/schedule/reset", master_only(api_schedule_reset))
     return app
 

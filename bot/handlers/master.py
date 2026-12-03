@@ -210,7 +210,7 @@ async def on_decide(cb: CallbackQuery, callback_data: K.Master, db: Database, se
         if accept:
             await safe_send(cb.bot, booking.user_id, T.client_confirmed(booking, salon, d0), K.confirmed_kb())
         else:
-            await safe_send(cb.bot, booking.user_id, T.client_declined(booking, d0), K.declined_kb(booking.service_id))
+            await safe_send(cb.bot, booking.user_id, T.client_declined(booking, d0), K.declined_kb(booking.id))
 
 
 # ── демо: напоминание прямо сейчас ───────────────────────────────────────

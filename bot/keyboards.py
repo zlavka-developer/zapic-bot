@@ -25,7 +25,11 @@ class Menu(CallbackData, prefix="m"):
 
 
 class Svc(CallbackData, prefix="s"):
-    id: str
+    id: str  # нажатие отмечает услугу или снимает отметку
+
+
+class Rebook(CallbackData, prefix="rb"):
+    id: int  # запись, услуги которой нужно выбрать заново (после отказа мастера)
 
 
 class Day(CallbackData, prefix="d"):
@@ -111,11 +115,16 @@ def main_menu(show_panel: bool, demo: bool) -> InlineKeyboardMarkup:
     return kb(*rows)
 
 
-def services_kb(salon: Salon) -> InlineKeyboardMarkup:
-    rows = [
-        [ib(f"{s.title} — {fmt_price(s.price)}", by_name(s.icon), cb=Svc(id=s.id))]
-        for s in salon.services
-    ]
+def services_kb(salon: Salon, selected: list[str] | tuple[str, ...] = ()) -> InlineKeyboardMarkup:
+    """Список услуг-переключателей: выбранные — зелёные с галочкой."""
+    rows = []
+    for s in salon.services:
+        on = s.id in selected
+        rows.append([ib(f"{s.title} — {fmt_price(s.price)}", E.check if on else by_name(s.icon),
+                        cb=Svc(id=s.id), style="success" if on else None)])
+    combo = salon.combo(selected)
+    if combo:
+        rows.append([ib(f"Далее · {fmt_price(combo.price)}", E.forward, cb=Flow(action="days"), style="primary")])
     rows.append([ib("Назад", E.back, cb=Menu(action="home"))])
     return kb(*rows)
 
@@ -221,9 +230,9 @@ def about_kb(show_panel: bool) -> InlineKeyboardMarkup:
     return kb(*rows)
 
 
-def declined_kb(service_id: str) -> InlineKeyboardMarkup:
+def declined_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb(
-        [ib("Выбрать другое время", E.calendar, cb=Svc(id=service_id), style="primary")],
+        [ib("Выбрать другое время", E.calendar, cb=Rebook(id=booking_id), style="primary")],
         [home_btn()],
     )
 

@@ -6,7 +6,7 @@ from datetime import date
 
 from .db import Booking
 from .emoji import E, by_name
-from .salon import Salon, Service
+from .salon import Combo, Salon, Service
 from .utils import (
     esc,
     fmt_date,
@@ -58,7 +58,7 @@ def about() -> str:
         f"{E.users} <b>Для кого:</b> мастера маникюра, барберы, бровисты, массажисты, косметологи "
         f"и все, кто сейчас записывает клиентов вручную.\n\n"
         f"<b>Возможности:</b>\n"
-        f"{E.calendar} Клиент сам выбирает услугу, день и свободное время, оставляет имя и телефон.\n"
+        f"{E.calendar} Клиент сам выбирает одну или несколько услуг, день и свободное время, оставляет имя и телефон.\n"
         f"{E.megaphone} Мастеру сразу приходит готовая запись с кнопками «Подтвердить» и «Отклонить».\n"
         f"{E.chat_ok} Клиент получает уведомление о том, что запись подтверждена или отклонена.\n"
         f"{E.remind} За 24 часа до визита бот напоминает клиенту, и тот отвечает «Приду» или «Отменить».\n"
@@ -105,24 +105,36 @@ def contacts(salon: Salon) -> str:
 # ── запись ───────────────────────────────────────────────────────────────
 
 
-def step_service() -> str:
-    return f"{E.brush} <b>Шаг 1 из 4 · Услуга</b>\n\nВыберите услугу:"
+def step_service(combo: Combo | None = None) -> str:
+    text = f"{E.brush} <b>Шаг 1 из 4 · Услуги</b>\n\nОтметьте одну или несколько услуг:"
+    if combo:
+        text += (
+            f"\n\n{E.check} <b>Выбрано:</b> {esc(', '.join(s.title for s in combo.services))}\n"
+            f"{E.wallet} {fmt_price(combo.price)} · {E.stopwatch} {fmt_duration(combo.duration)}\n\n"
+            f"Нажмите «Далее», чтобы выбрать день."
+        )
+    return text
 
 
-def service_head(s: Service) -> str:
+def too_long_visit() -> str:
+    return "Столько услуг не поместится в один визит — уберите что-нибудь"
+
+
+def service_head(s: Service | Combo) -> str:
     return f"{by_name(s.icon)} <b>{esc(s.title)}</b> · {fmt_price(s.price)} · {fmt_duration(s.duration)}"
 
 
-def step_day(s: Service, has_days: bool) -> str:
+def step_day(s: Service | Combo, has_days: bool) -> str:
     text = f"{E.calendar} <b>Шаг 2 из 4 · День</b>\n\n{service_head(s)}\n\n"
     if has_days:
         text += "Выберите удобный день. Показаны только дни, где есть свободное время:"
     else:
-        text += f"{E.warning} В ближайшие дни нет свободного времени на эту услугу. Попробуйте другую услугу или загляните позже."
+        text += (f"{E.warning} В ближайшие дни нет свободного окна такой длины. "
+                 f"Уберите одну из услуг или загляните позже.")
     return text
 
 
-def step_time(s: Service, day: date, today: date, has_times: bool) -> str:
+def step_time(s: Service | Combo, day: date, today: date, has_times: bool) -> str:
     text = (
         f"{E.clock} <b>Шаг 3 из 4 · Время</b>\n\n"
         f"{service_head(s)}\n"

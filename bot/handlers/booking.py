@@ -1,4 +1,4 @@
-"""Запись: услуга → день → время → имя и телефон → подтверждение."""
+"""Запись: услуги (можно несколько) → день → время → имя и телефон → подтверждение."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .. import keyboards as K
 from .. import texts as T
 from ..config import Settings
 from ..db import Database, SlotTaken
-from ..salon import Salon, Service
+from ..salon import Combo, Salon
 from ..ui import remove_reply_keyboard, send_master_cards, show, today
 from ..utils import clean_name, free_starts, minutes_of, normalize_phone, now_local
 from .states import BookingForm
@@ -24,20 +24,20 @@ router = Router(name="booking")
 # ── вычисление свободного времени ────────────────────────────────────────
 
 
-async def available_starts(db: Database, settings: Settings, salon: Salon, service: Service, d: date) -> list[int]:
+async def available_starts(db: Database, settings: Settings, salon: Salon, combo: Combo, d: date) -> list[int]:
     busy = await db.busy_intervals(d.isoformat())
     return free_starts(
-        salon, d, service.duration, busy, now_local(settings.tz),
+        salon, d, combo.duration, busy, now_local(settings.tz),
         step=settings.slot_step, lead_minutes=settings.min_lead_minutes,
     )
 
 
-async def available_days(db: Database, settings: Settings, salon: Salon, service: Service) -> list[date]:
+async def available_days(db: Database, settings: Settings, salon: Salon, combo: Combo) -> list[date]:
     start = today(settings)
     days = []
     for i in range(settings.booking_days):
         d = start + timedelta(days=i)
-        if await available_starts(db, settings, salon, service, d):
+        if await available_starts(db, settings, salon, combo, d):
             days.append(d)
     return days
 
@@ -45,27 +45,34 @@ async def available_days(db: Database, settings: Settings, salon: Salon, service
 # ── экраны ───────────────────────────────────────────────────────────────
 
 
-async def show_days(event, state: FSMContext, db: Database, settings: Settings, salon: Salon, service: Service) -> None:
+async def show_services(event, state: FSMContext, salon: Salon) -> None:
     await state.set_state(None)
-    await state.update_data(service_id=service.id)
-    days = await available_days(db, settings, salon, service)
-    await show(event, T.step_day(service, bool(days)), K.days_kb(days, today(settings)))
+    selected = (await state.get_data()).get("service_ids", [])
+    combo = salon.combo(selected)
+    await show(event, T.step_service(combo), K.services_kb(salon, combo.ids if combo else []))
+
+
+async def show_days(event, state: FSMContext, db: Database, settings: Settings, salon: Salon, combo: Combo) -> None:
+    await state.set_state(None)
+    await state.update_data(service_ids=combo.ids)
+    days = await available_days(db, settings, salon, combo)
+    await show(event, T.step_day(combo, bool(days)), K.days_kb(days, today(settings)))
 
 
 async def show_times(event, state: FSMContext, db: Database, settings: Settings, salon: Salon,
-                     service: Service, d: date, prefix: str = "") -> None:
+                     combo: Combo, d: date, prefix: str = "") -> None:
     await state.set_state(None)
-    await state.update_data(service_id=service.id, day=d.isoformat())
-    starts = await available_starts(db, settings, salon, service, d)
-    text = T.step_time(service, d, today(settings), bool(starts))
+    await state.update_data(service_ids=combo.ids, day=d.isoformat())
+    starts = await available_starts(db, settings, salon, combo, d)
+    text = T.step_time(combo, d, today(settings), bool(starts))
     await show(event, (prefix + "\n\n" + text) if prefix else text, K.times_kb(starts))
 
 
 async def show_summary(event, state: FSMContext, settings: Settings, salon: Salon) -> None:
     data = await state.get_data()
-    service = salon.service(data.get("service_id", ""))
+    combo = salon.combo(data.get("service_ids", []))
     details = T.booking_details(
-        service.title, service.price, service.duration, data["day"], data["start"],
+        combo.title, combo.price, combo.duration, data["day"], data["start"],
         today(settings), data["name"], data["phone"],
     )
     await show(event, T.summary(details), K.summary_kb())
@@ -73,27 +80,33 @@ async def show_summary(event, state: FSMContext, settings: Settings, salon: Salo
 
 async def expired(cb: CallbackQuery, state: FSMContext, salon: Salon) -> None:
     await state.clear()
-    await show(cb, T.session_expired(), K.services_kb(salon))
+    await show(cb, T.session_expired() + "\n\n" + T.step_service(), K.services_kb(salon))
     await cb.answer()
 
 
-async def _context(state: FSMContext, salon: Salon, *keys: str) -> tuple[dict, Service | None]:
+async def _context(state: FSMContext, salon: Salon, *keys: str) -> tuple[dict, Combo | None]:
     data = await state.get_data()
-    service = salon.service(data.get("service_id", ""))
-    if service is None or any(k not in data for k in keys):
+    combo = salon.combo(data.get("service_ids", []))
+    if combo is None or any(k not in data for k in keys):
         return data, None
-    return data, service
+    return data, combo
 
 
-# ── шаг 1: услуга ────────────────────────────────────────────────────────
+# ── шаг 1: услуги ────────────────────────────────────────────────────────
 
 
 @router.callback_query(K.Menu.filter(F.action == "book"))
-@router.callback_query(K.Flow.filter(F.action == "services"))
 async def on_book(cb: CallbackQuery, state: FSMContext, salon: Salon) -> None:
-    await state.set_state(None)
     await state.set_data({})
-    await show(cb, T.step_service(), K.services_kb(salon))
+    await show_services(cb, state, salon)
+    await cb.answer()
+
+
+@router.callback_query(K.Flow.filter(F.action == "services"))
+async def on_back_to_services(cb: CallbackQuery, state: FSMContext, salon: Salon) -> None:
+    data = await state.get_data()
+    await state.set_data({"service_ids": data.get("service_ids", [])})  # выбор услуг сохраняем
+    await show_services(cb, state, salon)
     await cb.answer()
 
 
@@ -105,26 +118,49 @@ async def cmd_book(message: Message, state: FSMContext, salon: Salon) -> None:
     await message.answer(T.step_service(), reply_markup=K.services_kb(salon))
 
 
-# ── шаг 2: день ──────────────────────────────────────────────────────────
-
-
 @router.callback_query(K.Svc.filter())
-async def on_service(cb: CallbackQuery, callback_data: K.Svc, state: FSMContext,
-                     db: Database, settings: Settings, salon: Salon) -> None:
+async def on_toggle_service(cb: CallbackQuery, callback_data: K.Svc, state: FSMContext, salon: Salon) -> None:
     service = salon.service(callback_data.id)
     if service is None:
         return await expired(cb, state, salon)
-    await state.set_data({})
-    await show_days(cb, state, db, settings, salon, service)
+    data = await state.get_data()
+    selected = [i for i in data.get("service_ids", []) if salon.service(i)]
+    if service.id in selected:
+        selected.remove(service.id)
+    else:
+        combo = salon.combo([*selected, service.id])
+        if combo.duration > salon.longest_day:
+            return await cb.answer(T.too_long_visit(), show_alert=True)
+        selected.append(service.id)
+    await state.set_data({"service_ids": selected})
+    await show_services(cb, state, salon)
     await cb.answer()
 
 
+@router.callback_query(K.Rebook.filter())
+async def on_rebook(cb: CallbackQuery, callback_data: K.Rebook, state: FSMContext,
+                    db: Database, settings: Settings, salon: Salon) -> None:
+    """После отказа мастера — те же услуги, выбрать другое время."""
+    booking = await db.get_booking(callback_data.id)
+    combo = salon.combo(booking.service_id.split(",")) if booking and booking.user_id == cb.from_user.id else None
+    await state.clear()
+    if combo is None:
+        await show_services(cb, state, salon)
+    else:
+        await show_days(cb, state, db, settings, salon, combo)
+    await cb.answer()
+
+
+# ── шаг 2: день ──────────────────────────────────────────────────────────
+
+
 @router.callback_query(K.Flow.filter(F.action == "days"))
-async def on_back_to_days(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
-    _, service = await _context(state, salon)
-    if service is None:
-        return await expired(cb, state, salon)
-    await show_days(cb, state, db, settings, salon, service)
+async def on_days(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
+    _, combo = await _context(state, salon)
+    if combo is None:
+        await show_services(cb, state, salon)
+        return await cb.answer("Отметьте хотя бы одну услугу")
+    await show_days(cb, state, db, settings, salon, combo)
     await cb.answer()
 
 
@@ -134,19 +170,19 @@ async def on_back_to_days(cb: CallbackQuery, state: FSMContext, db: Database, se
 @router.callback_query(K.Day.filter())
 async def on_day(cb: CallbackQuery, callback_data: K.Day, state: FSMContext,
                  db: Database, settings: Settings, salon: Salon) -> None:
-    _, service = await _context(state, salon)
-    if service is None:
+    _, combo = await _context(state, salon)
+    if combo is None:
         return await expired(cb, state, salon)
-    await show_times(cb, state, db, settings, salon, service, date.fromisoformat(callback_data.day))
+    await show_times(cb, state, db, settings, salon, combo, date.fromisoformat(callback_data.day))
     await cb.answer()
 
 
 @router.callback_query(K.Flow.filter(F.action == "times"))
 async def on_back_to_times(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
-    data, service = await _context(state, salon, "day")
-    if service is None:
+    data, combo = await _context(state, salon, "day")
+    if combo is None:
         return await expired(cb, state, salon)
-    await show_times(cb, state, db, settings, salon, service, date.fromisoformat(data["day"]))
+    await show_times(cb, state, db, settings, salon, combo, date.fromisoformat(data["day"]))
     await cb.answer()
 
 
@@ -156,12 +192,12 @@ async def on_back_to_times(cb: CallbackQuery, state: FSMContext, db: Database, s
 @router.callback_query(K.Slot.filter())
 async def on_slot(cb: CallbackQuery, callback_data: K.Slot, state: FSMContext,
                   db: Database, settings: Settings, salon: Salon) -> None:
-    data, service = await _context(state, salon, "day")
-    if service is None:
+    data, combo = await _context(state, salon, "day")
+    if combo is None:
         return await expired(cb, state, salon)
     d = date.fromisoformat(data["day"])
-    if callback_data.minute not in await available_starts(db, settings, salon, service, d):
-        await show_times(cb, state, db, settings, salon, service, d, prefix=T.slot_taken())
+    if callback_data.minute not in await available_starts(db, settings, salon, combo, d):
+        await show_times(cb, state, db, settings, salon, combo, d, prefix=T.slot_taken())
         return await cb.answer()
     await state.update_data(start=callback_data.minute)
 
@@ -176,9 +212,9 @@ async def on_slot(cb: CallbackQuery, callback_data: K.Slot, state: FSMContext,
 
 @router.callback_query(K.Flow.filter(F.action == "me"))
 async def on_use_saved(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
-    _, service = await _context(state, salon, "day", "start")
+    _, combo = await _context(state, salon, "day", "start")
     user = await db.get_user(cb.from_user.id)
-    if service is None or not (user and user.name and user.phone):
+    if combo is None or not (user and user.name and user.phone):
         return await expired(cb, state, salon)
     await state.update_data(name=user.name, phone=user.phone)
     await show_summary(cb, state, settings, salon)
@@ -187,8 +223,8 @@ async def on_use_saved(cb: CallbackQuery, state: FSMContext, db: Database, setti
 
 @router.callback_query(K.Flow.filter(F.action == "other"))
 async def on_other_contacts(cb: CallbackQuery, state: FSMContext, salon: Salon) -> None:
-    _, service = await _context(state, salon, "day", "start")
-    if service is None:
+    _, combo = await _context(state, salon, "day", "start")
+    if combo is None:
         return await expired(cb, state, salon)
     await state.set_state(BookingForm.name)
     await show(cb, T.step_name(), K.ask_name_kb())
@@ -233,8 +269,8 @@ async def on_phone(message: Message, state: FSMContext, db: Database, settings: 
     if phone is None:
         await message.answer(T.bad_phone())
         return
-    data, service = await _context(state, salon, "day", "start", "name")
-    if service is None:
+    data, combo = await _context(state, salon, "day", "start", "name")
+    if combo is None:
         await state.clear()
         await remove_reply_keyboard(message.bot, message.chat.id)
         await message.answer(T.session_expired(), reply_markup=K.services_kb(salon))
@@ -256,8 +292,8 @@ async def on_phone_other(message: Message) -> None:
 
 @router.callback_query(K.Flow.filter(F.action == "confirm"))
 async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
-    data, service = await _context(state, salon, "day", "start", "name", "phone")
-    if service is None:
+    data, combo = await _context(state, salon, "day", "start", "name", "phone")
+    if combo is None:
         return await expired(cb, state, salon)
 
     now = now_local(settings.tz)
@@ -268,8 +304,8 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
         return await cb.answer()
 
     d = date.fromisoformat(data["day"])
-    if data["start"] not in await available_starts(db, settings, salon, service, d):
-        await show_times(cb, state, db, settings, salon, service, d, prefix=T.slot_taken())
+    if data["start"] not in await available_starts(db, settings, salon, combo, d):
+        await show_times(cb, state, db, settings, salon, combo, d, prefix=T.slot_taken())
         return await cb.answer()
     try:
         booking_id = await db.create_booking(
@@ -277,15 +313,15 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
             username=cb.from_user.username,
             client_name=data["name"],
             phone=data["phone"],
-            service_id=service.id,
-            service_title=service.title,
-            price=service.price,
-            duration=service.duration,
+            service_id=combo.id,
+            service_title=combo.title,
+            price=combo.price,
+            duration=combo.duration,
             day=data["day"],
             start_min=data["start"],
         )
     except SlotTaken:
-        await show_times(cb, state, db, settings, salon, service, d, prefix=T.slot_taken())
+        await show_times(cb, state, db, settings, salon, combo, d, prefix=T.slot_taken())
         return await cb.answer()
 
     await state.clear()

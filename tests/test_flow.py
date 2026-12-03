@@ -11,12 +11,14 @@ from bot.utils import start_dt
 from tests.conftest import MASTER_ID
 
 
-async def book(client, service="Маникюр + гель-лак", phone="89001234567"):
-    """Проходит весь сценарий записи и возвращает текст итогового сообщения."""
+async def book(client, service="Маникюр + гель-лак", phone="89001234567", extra=()):
+    """Проходит весь сценарий записи и возвращает (день, время начала)."""
     s = client.session
     await client.send("/start")
     await client.press("Записаться")
-    await client.press(service)
+    for title in (service, *extra):
+        await client.press(title)
+    await client.press("Далее")
     day_buttons = [b for b in client.buttons() if b.callback_data.startswith("d:")]
     assert day_buttons, "нет свободных дней"
     await client.press_data(day_buttons[0].callback_data)
@@ -87,6 +89,7 @@ async def test_busy_slot_hidden_for_other_clients(env, client):
     await other.send("/start")
     await other.press("Записаться")
     await other.press("Маникюр + гель-лак")
+    await other.press("Далее")
     await other.press_data(f"d:{day}")
     starts = [int(b.callback_data[2:]) for b in other.buttons() if b.callback_data.startswith("t:")]
     assert start not in starts
@@ -163,6 +166,7 @@ async def test_demo_samples_block_slots_and_show_in_panel(env, client):
     service = salon.service(sample.service_id)
     await client.send("/book")
     await client.press(service.title)
+    await client.press("Далее")
     await client.press_data(f"d:{sample.day}")
     starts = [int(b.callback_data[2:]) for b in client.buttons() if b.callback_data.startswith("t:")]
     assert sample.start_min not in starts
@@ -266,3 +270,59 @@ async def test_startup_sets_profile_and_runs_background(env):
     await on_shutdown(dp, db)
     assert dp.workflow_data["bg_task"].cancelled()
     dp.workflow_data.pop("bg_task")
+
+
+async def test_multiple_services_in_one_visit(env, client, master):
+    db, s = env["db"], env["session"]
+    salon = env["dp"]["salon"]
+    await client.send("/book")
+    assert "Далее" not in [b.text.split(" ·")[0] for b in client.buttons()], "пока ничего не выбрано — кнопки «Далее» нет"
+
+    await client.press("Маникюр + гель-лак")
+    on = next(b for b in client.buttons() if b.text.startswith("Маникюр + гель-лак"))
+    assert on.style == "success" and on.icon_custom_emoji_id == E.check.id
+    await client.press("Коррекция и окрашивание бровей")
+    await client.press("Педикюр с покрытием")
+    await client.press("Педикюр с покрытием")  # передумали — сняли отметку
+    text = s.texts_to(42)[-1]
+    assert "Выбрано:" in text and "Педикюр" not in text
+    assert "3\u00a0700\u00a0₽" in text and "3\u00a0ч" in text
+    nxt = next(b for b in client.buttons() if b.text.startswith("Далее"))
+    assert nxt.style == "primary" and "3\u00a0700" in nxt.text
+
+    await client.press("Далее")
+    await client.press("К услугам")  # возврат не сбрасывает выбор
+    assert "Выбрано:" in s.texts_to(42)[-1]
+    await client.press("Далее")
+    day = next(b for b in client.buttons() if b.callback_data.startswith("d:")).callback_data[2:]
+    await client.press_data(f"d:{day}")
+    starts = [int(b.callback_data[2:]) for b in client.buttons() if b.callback_data.startswith("t:")]
+    close = salon.schedule[datetime.fromisoformat(day).weekday()][1]
+    assert max(starts) + 180 <= int(close[:2]) * 60, "время подбирается под общую длительность 3 ч"
+    await client.press_data(f"t:{starts[0]}")
+    await client.send("Анна")
+    await client.send(contact_phone="79001234567")
+    await client.press("Подтвердить запись")
+
+    b = (await db.user_upcoming(42, "2000-01-01", 0))[0]
+    assert b.service_id == "mani_gel,brows"
+    assert b.service_title == "Маникюр + гель-лак + Коррекция и окрашивание бровей"
+    assert (b.price, b.duration, b.end_min - b.start_min) == (3700, 180, 180)
+    assert "Маникюр + гель-лак + Коррекция и окрашивание бровей" in s.texts_to(MASTER_ID)[-1]
+
+    # мастер отклонил → «Выбрать другое время» открывает дни для тех же услуг
+    await master.press("Отклонить", s.last_with_buttons(MASTER_ID))
+    await client.press("Выбрать другое время")
+    assert "Маникюр + гель-лак + Коррекция и окрашивание бровей" in s.texts_to(42)[-1]
+
+
+async def test_too_many_services_rejected(env, client):
+    s = env["session"]
+    await client.send("/book")
+    for title in ("Наращивание ногтей", "Маникюр + гель-лак", "Педикюр с покрытием", "Ламинирование бровей"):
+        await client.press(title)  # 3 + 2 + 2 + 1.5 = 8.5 ч — помещается в 10-часовой день
+    await client.press("Маникюр без покрытия")   # 9.5 ч — ещё помещается
+    s.reset()
+    await client.press("Коррекция и окрашивание бровей")  # 10.5 ч — уже нет
+    alert = next(c for c in s.calls if type(c).__name__ == "AnswerCallbackQuery")
+    assert alert.show_alert and "не поместится" in alert.text

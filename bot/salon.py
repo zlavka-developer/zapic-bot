@@ -37,6 +37,51 @@ class Salon:
     def service(self, service_id: str) -> Service | None:
         return next((s for s in self.services if s.id == service_id), None)
 
+    def combo(self, ids) -> Combo | None:
+        """Набор выбранных услуг (в порядке прайса). None, если ничего не выбрано."""
+        wanted = set(ids)
+        chosen = tuple(s for s in self.services if s.id in wanted)
+        return Combo(chosen) if chosen else None
+
+    @property
+    def longest_day(self) -> int:
+        """Самый длинный рабочий день в минутах — больше услуг за визит не поместится."""
+        def minutes(hm: str) -> int:
+            h, m = hm.split(":")
+            return int(h) * 60 + int(m)
+        return max((minutes(h[1]) - minutes(h[0]) for h in self.schedule.values() if h), default=0)
+
+
+@dataclass(frozen=True)
+class Combo:
+    """Одна или несколько услуг за один визит: цена и длительность складываются."""
+
+    services: tuple[Service, ...]
+
+    @property
+    def id(self) -> str:
+        return ",".join(s.id for s in self.services)
+
+    @property
+    def ids(self) -> list[str]:
+        return [s.id for s in self.services]
+
+    @property
+    def title(self) -> str:
+        return " + ".join(s.title for s in self.services)
+
+    @property
+    def price(self) -> int:
+        return sum(s.price for s in self.services)
+
+    @property
+    def duration(self) -> int:
+        return sum(s.duration for s in self.services)
+
+    @property
+    def icon(self) -> str:
+        return self.services[0].icon if len(self.services) == 1 else "brush"
+
 
 SALON = Salon(
     name="Nail & Brow Studio",

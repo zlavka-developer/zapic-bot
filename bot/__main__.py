@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sys
 
 from .app import create_bot, create_dispatcher
 from .config import get_settings
@@ -10,7 +11,11 @@ from .salon import SALON
 
 
 async def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        stream=sys.stdout,  # Railway помечает stderr как ошибки
+    )
     settings = get_settings()
     db = Database(settings.db_path)
     await db.connect()

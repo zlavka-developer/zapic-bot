@@ -11,7 +11,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 
 from .config import Settings
 from .db import Database
@@ -78,6 +78,22 @@ async def setup_profile(bot: Bot) -> None:
         log.warning("Не удалось обновить профиль бота: %s", e)
 
 
+async def setup_menu_button(bot: Bot, settings: Settings) -> None:
+    """Кнопка «Кабинет» слева от поля ввода. В демо — у всех, иначе только у мастеров."""
+    try:
+        if not settings.webapp_url:
+            return
+        button = MenuButtonWebApp(text="Кабинет", web_app=WebAppInfo(url=settings.webapp_url))
+        if settings.demo_mode:
+            await bot.set_chat_menu_button(menu_button=button)
+            return
+        await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
+        for admin_id in settings.admin_ids:
+            await bot.set_chat_menu_button(chat_id=admin_id, menu_button=button)
+    except TelegramAPIError as e:
+        log.warning("Не удалось поставить кнопку кабинета: %s", e)
+
+
 async def on_startup(bot: Bot, dispatcher: Dispatcher, db: Database, settings: Settings, salon: Salon) -> None:
     me = await bot.get_me()
     log.info("Бот @%s запущен. Демо-режим: %s. Мастера (ADMIN_IDS): %s",
@@ -87,6 +103,7 @@ async def on_startup(bot: Bot, dispatcher: Dispatcher, db: Database, settings: S
                     "Узнайте свой ID командой /id и впишите в .env")
     if settings.setup_bot_profile:
         await setup_profile(bot)
+        await setup_menu_button(bot, settings)
     dispatcher["bg_task"] = asyncio.create_task(background_loop(bot, db, settings, salon))
 
 

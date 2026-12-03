@@ -1,0 +1,467 @@
+"""Кабинет мастера — Telegram Mini App: статика и JSON API на aiohttp.
+
+Каждый запрос к /api подписан Telegram (initData): проверяем подпись токеном бота,
+поэтому открыть кабинет можно только из Telegram и только тем, кому он положен.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import time
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+
+from aiogram import Bot
+from aiogram.utils.web_app import safe_parse_webapp_init_data
+from aiohttp import web
+
+from . import actions
+from .config import Settings
+from .db import ACTIVE, Booking, Database, SlotTaken
+from .salon import Salon
+from .schedule import MASTER, Schedule, load_schedule, owner_for
+from .ui import today
+from .utils import clean_name, free_windows, minutes_of, normalize_phone, now_local, overlaps
+
+log = logging.getLogger(__name__)
+
+WEBAPP_DIR = Path(__file__).parent / "webapp"
+INIT_DATA_MAX_AGE = 24 * 3600
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+ALL_STATUSES = ("pending", "confirmed", "declined", "cancelled")
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+@dataclass
+class Ctx:
+    """Кто открыл кабинет и что ему положено видеть."""
+
+    uid: int
+    first_name: str
+    scope: int | None   # None — все записи (мастер); иначе демо-тестер
+    owner: int          # чей график редактируем
+    settings: Settings
+    db: Database
+    salon: Salon
+    bot: Bot
+
+    @property
+    def sandbox(self) -> bool:
+        return self.owner != MASTER
+
+    @property
+    def today(self) -> date:
+        return today(self.settings)
+
+
+BOT = web.AppKey("bot", Bot)
+DB = web.AppKey("db", Database)
+SETTINGS = web.AppKey("settings", Settings)
+SALON = web.AppKey("salon", Salon)
+ASSET_VERSION = web.AppKey("asset_version", str)
+CTX = web.RequestKey("ctx", Ctx)
+
+
+# ── вспомогательное ──────────────────────────────────────────────────────
+
+
+def _json(data, status: int = 200) -> web.Response:
+    return web.json_response(data, status=status, dumps=lambda x: json.dumps(x, ensure_ascii=False))
+
+
+def _ctx(request: web.Request) -> Ctx:
+    return request[CTX]
+
+
+def _parse_day(value: object, ctx: Ctx, *, past_ok: bool = False, ahead: int = 90) -> date:
+    if not isinstance(value, str) or not DAY_RE.match(value):
+        raise ApiError(400, "Неверная дата")
+    try:
+        d = date.fromisoformat(value)
+    except ValueError:
+        raise ApiError(400, "Неверная дата") from None
+    if (not past_ok and d < ctx.today) or d > ctx.today + timedelta(days=ahead):
+        raise ApiError(400, "Эта дата недоступна")
+    return d
+
+
+async def _body(request: web.Request) -> dict:
+    try:
+        data = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise ApiError(400, "Неверный запрос") from None
+    if not isinstance(data, dict):
+        raise ApiError(400, "Неверный запрос")
+    return data
+
+
+def booking_json(b: Booking, ctx: Ctx) -> dict:
+    return {
+        "id": b.id,
+        "day": b.day,
+        "start": b.start_min,
+        "end": b.end_min,
+        "title": b.service_title,
+        "services": b.service_id.split(","),
+        "price": b.price,
+        "duration": b.duration,
+        "status": b.status,
+        "cancelled_by": b.cancelled_by,
+        "answer": b.client_answer,
+        "name": b.client_name,
+        "phone": b.phone,
+        "username": b.username,
+        "telegram": b.user_id > 0,
+        "sample": b.is_demo_sample,
+        "manual": b.is_manual,
+        "can_manage": actions.can_manage(ctx.settings, ctx.uid, b),
+        "created_at": b.created_at,
+    }
+
+
+async def _stats(ctx: Ctx) -> dict:
+    d0 = ctx.today
+    week = await ctx.db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), ctx.scope)
+    pending = await ctx.db.pending(d0.isoformat(), ctx.scope)
+    return {
+        "today": sum(1 for b in week if b.day == d0.isoformat()),
+        "week": len(week),
+        "week_revenue": sum(b.price for b in week),
+        "pending": len(pending),
+    }
+
+
+def _schedule_day(schedule: Schedule, d: date, bookings: list[Booking]) -> dict:
+    """Один день для редактора графика: часы, закрытые часы и часы с записями."""
+    weekly = schedule.weekly.get(d.weekday())
+    chunks = schedule.hour_chunks(d)
+    day_bookings = [b for b in bookings if b.day == d.isoformat()]
+    return {
+        "day": d.isoformat(),
+        "weekend": weekly is None,
+        "day_off": d.isoformat() in schedule.days_off,
+        "hours": list(weekly) if weekly else None,
+        "chunks": chunks,
+        "blocked": sorted(schedule.blocks.get(d.isoformat(), ())),
+        "booked": [c for c in chunks if any(overlaps(c, c + 60, b.start_min, b.end_min) for b in day_bookings)],
+        "bookings": len(day_bookings),
+    }
+
+
+async def _schedule_json(ctx: Ctx) -> dict:
+    schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
+    d0 = ctx.today
+    days = [d0 + timedelta(days=i) for i in range(ctx.settings.booking_days)]
+    bookings = await ctx.db.bookings_between(days[0].isoformat(), days[-1].isoformat())
+    return {
+        "sandbox": ctx.sandbox,
+        "weekly": [list(schedule.weekly[wd]) if schedule.weekly.get(wd) else None for wd in range(7)],
+        "days": [_schedule_day(schedule, d, bookings) for d in days],
+    }
+
+
+# ── авторизация ──────────────────────────────────────────────────────────
+
+
+@web.middleware
+async def api_middleware(request: web.Request, handler):
+    if not request.path.startswith("/api/"):
+        return await handler(request)
+    app = request.app
+    settings = app[SETTINGS]
+    init_data = request.headers.get("X-Telegram-Init-Data", "")
+    try:
+        data = safe_parse_webapp_init_data(settings.bot_token, init_data)
+    except ValueError:
+        return _json({"error": "Откройте кабинет из Telegram", "code": "auth"}, 401)
+    if data.user is None or time.time() - data.auth_date.timestamp() > INIT_DATA_MAX_AGE:
+        return _json({"error": "Сессия устарела — закройте и снова откройте кабинет", "code": "auth"}, 401)
+    uid = data.user.id
+    if not settings.can_open_panel(uid):
+        return _json({"error": "Кабинет доступен только мастеру", "code": "forbidden"}, 403)
+    request[CTX] = Ctx(
+        uid=uid, first_name=data.user.first_name, scope=actions.scope_for(settings, uid),
+        owner=owner_for(settings, uid), settings=settings, db=app[DB], salon=app[SALON], bot=app[BOT],
+    )
+    try:
+        return await handler(request)
+    except ApiError as e:
+        return _json({"error": e.message}, e.status)
+    except Exception:
+        log.exception("Ошибка API %s %s", request.method, request.path)
+        return _json({"error": "Что-то пошло не так. Попробуйте ещё раз."}, 500)
+
+
+# ── API ──────────────────────────────────────────────────────────────────
+
+
+async def api_bootstrap(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    s, salon = ctx.settings, ctx.salon
+    now = now_local(s.tz)
+    return _json({
+        "user": {"id": ctx.uid, "first_name": ctx.first_name},
+        "is_admin": s.is_admin(ctx.uid),
+        "demo": s.demo_mode,
+        "sandbox": ctx.sandbox,
+        "today": ctx.today.isoformat(),
+        "now_min": minutes_of(now),
+        "booking_days": s.booking_days,
+        "slot_step": s.slot_step,
+        "salon": {"name": salon.name, "master": salon.master, "address": salon.address},
+        "services": [
+            {"id": x.id, "title": x.title, "price": x.price, "duration": x.duration} for x in salon.services
+        ],
+        "stats": await _stats(ctx),
+    })
+
+
+async def api_days(request: web.Request) -> web.Response:
+    """Расписание по дням: записи, свободные окна, закрытое время."""
+    ctx = _ctx(request)
+    d_from = _parse_day(request.query.get("from", ctx.today.isoformat()), ctx, past_ok=True)
+    try:
+        count = max(1, min(int(request.query.get("count", ctx.settings.booking_days)), 31))
+    except ValueError:
+        raise ApiError(400, "Неверный запрос") from None
+    d_to = d_from + timedelta(days=count - 1)
+    schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
+    everyone = await ctx.db.bookings_between(d_from.isoformat(), d_to.isoformat())
+    visible = await ctx.db.bookings_between(d_from.isoformat(), d_to.isoformat(), ctx.scope)
+    visible_ids = {b.id for b in visible}
+    now = now_local(ctx.settings.tz)
+    step = ctx.settings.slot_step
+
+    days = []
+    for i in range(count):
+        d = d_from + timedelta(days=i)
+        iso = d.isoformat()
+        hours = schedule.hours(d)
+        blocked = schedule.blocked(d) if hours else []
+        mine = [b for b in visible if b.day == iso]
+        others = [(b.start_min, b.end_min) for b in everyone if b.day == iso and b.id not in visible_ids]
+        busy = [(b.start_min, b.end_min) for b in everyone if b.day == iso] + blocked
+        free = free_windows(hours, busy) if hours else []
+        if d == now.date():  # сегодня: свободное — только то, что ещё впереди
+            cut = -(-minutes_of(now) // step) * step
+            free = [(max(s, cut), e) for s, e in free if e - max(s, cut) >= step]
+        elif d < now.date():
+            free = []
+        days.append({
+            "day": iso,
+            "hours": list(hours) if hours else None,
+            "weekend": schedule.weekly.get(d.weekday()) is None,
+            "day_off": iso in schedule.days_off,
+            "bookings": [booking_json(b, ctx) for b in mine],
+            "busy_other": [list(x) for x in others],
+            "blocked": [list(x) for x in blocked],
+            "free": [list(x) for x in free],
+            "revenue": sum(b.price for b in mine),
+        })
+    return _json({"days": days, "stats": await _stats(ctx)})
+
+
+async def api_pending(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    pending = await ctx.db.pending(ctx.today.isoformat(), ctx.scope)
+    return _json({"bookings": [booking_json(b, ctx) for b in pending]})
+
+
+async def api_booking_action(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    action = request.match_info["action"]
+    booking = await ctx.db.get_booking(int(request.match_info["id"]))
+    if booking is None:
+        raise ApiError(404, "Запись не найдена")
+    if not actions.can_manage(ctx.settings, ctx.uid, booking):
+        raise ApiError(403, "Это пример записи — им управлять нельзя")
+    if action in ("confirm", "decline"):
+        changed = await actions.decide(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking, action == "confirm")
+    elif action == "cancel":
+        changed = await actions.cancel_by_master(ctx.bot, ctx.db, ctx.settings, booking)
+    else:
+        raise ApiError(404, "Неизвестное действие")
+    booking = await ctx.db.get_booking(booking.id)
+    if not changed:
+        raise ApiError(409, "Запись уже изменилась — обновите экран")
+    return _json({"booking": booking_json(booking, ctx), "stats": await _stats(ctx)})
+
+
+def _combo(ctx: Ctx, ids: object):
+    if isinstance(ids, str):
+        ids = [x for x in ids.split(",") if x]
+    if not isinstance(ids, list) or not ids:
+        raise ApiError(400, "Выберите хотя бы одну услугу")
+    combo = ctx.salon.combo(ids)
+    if combo is None or len(combo.services) != len(set(ids)):
+        raise ApiError(400, "Такой услуги нет")
+    return combo
+
+
+async def api_slots(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    combo = _combo(ctx, request.query.get("services", ""))
+    d = _parse_day(request.query.get("day"), ctx)
+    starts = await actions.master_free_starts(ctx.db, ctx.settings, ctx.salon, ctx.uid, combo, d)
+    return _json({"starts": starts, "duration": combo.duration, "price": combo.price, "title": combo.title})
+
+
+async def api_create_booking(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    body = await _body(request)
+    combo = _combo(ctx, body.get("services"))
+    d = _parse_day(body.get("day"), ctx)
+    start = body.get("start")
+    if not isinstance(start, int):
+        raise ApiError(400, "Выберите время")
+    name = clean_name(str(body.get("name", "")))
+    if not name:
+        raise ApiError(400, "Укажите имя клиента")
+    raw_phone = str(body.get("phone", "")).strip()
+    phone = normalize_phone(raw_phone) if raw_phone else ""
+    if phone is None:
+        raise ApiError(400, "Проверьте номер телефона")
+    try:
+        booking = await actions.create_manual(ctx.db, ctx.settings, ctx.salon, ctx.uid, combo, d, start, name, phone)
+    except SlotTaken:
+        raise ApiError(409, "Это время уже занято — выберите другое") from None
+    return _json({"booking": booking_json(booking, ctx), "stats": await _stats(ctx)})
+
+
+async def api_clients(request: web.Request) -> web.Response:
+    """Клиенты из истории записей: контакты, число визитов, сумма, ближайший визит."""
+    ctx = _ctx(request)
+    d0 = ctx.today.isoformat()
+    clients: dict[str, dict] = {}
+    for b in await ctx.db.bookings_in_scope(ctx.scope, ALL_STATUSES):
+        digits = re.sub(r"\D", "", b.phone)
+        key = f"p{digits}" if digits and not b.is_demo_sample else f"n{b.client_name.lower()}"
+        c = clients.setdefault(key, {
+            "key": key, "name": b.client_name, "phone": b.phone, "username": b.username,
+            "telegram": False, "visits": 0, "spent": 0, "last": None, "next": None, "sample": b.is_demo_sample,
+            "history": [],
+        })
+        c["username"] = c["username"] or b.username
+        c["telegram"] = c["telegram"] or b.user_id > 0
+        if b.status in ACTIVE:
+            c["visits"] += 1
+            c["spent"] += b.price
+            if b.day >= d0:
+                if c["next"] is None or (b.day, b.start_min) < (c["next"]["day"], c["next"]["start"]):
+                    c["next"] = {"day": b.day, "start": b.start_min, "id": b.id}
+            elif c["last"] is None:
+                c["last"] = b.day
+        if len(c["history"]) < 20:
+            c["history"].append(booking_json(b, ctx))
+    result = sorted(clients.values(), key=lambda c: (c["next"] is None, c["name"].lower()))
+    return _json({"clients": result})
+
+
+async def api_schedule(request: web.Request) -> web.Response:
+    return _json(await _schedule_json(_ctx(request)))
+
+
+async def api_schedule_weekly(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    body = await _body(request)
+    wd = body.get("wd")
+    hours = body.get("hours")
+    if not isinstance(wd, int) or not 0 <= wd <= 6:
+        raise ApiError(400, "Неверный день недели")
+    if hours is not None:
+        if (not isinstance(hours, list) or len(hours) != 2 or not all(isinstance(x, int) for x in hours)
+                or not 0 <= hours[0] < hours[1] <= 24 * 60 or hours[1] - hours[0] < 60
+                or hours[0] % 30 or hours[1] % 30):
+            raise ApiError(400, "Рабочий день — минимум 1 час, начало раньше конца")
+        hours = (hours[0], hours[1])
+    await ctx.db.set_work_hours(ctx.owner, wd, hours)
+    return _json(await _schedule_json(ctx))
+
+
+async def api_schedule_day(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    body = await _body(request)
+    d = _parse_day(body.get("day"), ctx)
+    await ctx.db.set_day_off(ctx.owner, d.isoformat(), bool(body.get("off")))
+    return _json(await _schedule_json(ctx))
+
+
+async def api_schedule_hour(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    body = await _body(request)
+    d = _parse_day(body.get("day"), ctx)
+    start = body.get("start")
+    schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
+    if start not in schedule.hour_chunks(d):
+        raise ApiError(400, "Этот час вне рабочего времени")
+    await ctx.db.set_blocked_hour(ctx.owner, d.isoformat(), start, bool(body.get("closed")))
+    return _json(await _schedule_json(ctx))
+
+
+async def api_schedule_reset(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    if not ctx.sandbox:
+        raise ApiError(400, "Сбросить можно только демо-копию графика")
+    await ctx.db.reset_schedule(ctx.owner)
+    return _json(await _schedule_json(ctx))
+
+
+# ── статика ──────────────────────────────────────────────────────────────
+
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+def _asset_version() -> str:
+    """Меняется при каждом изменении app.js / app.css — Telegram не покажет старую версию из кэша."""
+    digest = hashlib.sha1()
+    for name in ("app.js", "app.css"):
+        digest.update((WEBAPP_DIR / name).read_bytes())
+    return digest.hexdigest()[:10]
+
+
+async def index(request: web.Request) -> web.Response:
+    html = (WEBAPP_DIR / "index.html").read_text(encoding="utf-8").replace("{{v}}", request.app[ASSET_VERSION])
+    return web.Response(text=html, content_type="text/html", headers=NO_CACHE)
+
+
+async def health(request: web.Request) -> web.Response:
+    return web.Response(text="ok")
+
+
+def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> web.Application:
+    app = web.Application(middlewares=[api_middleware], client_max_size=64 * 1024)
+    app[BOT], app[DB], app[SETTINGS], app[SALON], app[ASSET_VERSION] = bot, db, settings, salon, _asset_version()
+    r = app.router
+    r.add_get("/", index)
+    r.add_get("/health", health)
+    r.add_static("/static", WEBAPP_DIR, append_version=False)
+    r.add_get("/api/bootstrap", api_bootstrap)
+    r.add_get("/api/days", api_days)
+    r.add_get("/api/pending", api_pending)
+    r.add_post(r"/api/bookings/{id:\d+}/{action}", api_booking_action)
+    r.add_get("/api/slots", api_slots)
+    r.add_post("/api/bookings", api_create_booking)
+    r.add_get("/api/clients", api_clients)
+    r.add_get("/api/schedule", api_schedule)
+    r.add_put("/api/schedule/weekly", api_schedule_weekly)
+    r.add_put("/api/schedule/day", api_schedule_day)
+    r.add_put("/api/schedule/hour", api_schedule_hour)
+    r.add_post("/api/schedule/reset", api_schedule_reset)
+    return app
+
+
+async def start_web(bot: Bot, db: Database, settings: Settings, salon: Salon) -> web.AppRunner:
+    runner = web.AppRunner(create_web_app(bot, db, settings, salon), access_log=None)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", settings.web_port).start()
+    log.info("Кабинет мастера: порт %s, адрес %s", settings.web_port, settings.webapp_url or "не задан")
+    return runner

@@ -2,6 +2,8 @@ services:
   bot:
     build: .
     env_file: .env
+    ports:
+      - "8080:8080"   # кабинет мастера; снаружи нужен https (например, через обратный прокси)
     volumes:
       - ./data:/app/data
     restart: unless-stopped

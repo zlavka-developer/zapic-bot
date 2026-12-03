@@ -49,12 +49,25 @@ class Settings:
     min_lead_minutes: int = 60
     max_active_per_user: int = 3
     remind_before_hours: int = 24
+    # Кабинет мастера (Telegram Mini App): веб-сервер в том же процессе и его публичный https-адрес
+    web_enabled: bool = True
+    web_port: int = 8080
+    webapp_url: str | None = None
 
     def is_admin(self, user_id: int) -> bool:
         return user_id in self.admin_ids
 
     def can_open_panel(self, user_id: int) -> bool:
         return self.demo_mode or self.is_admin(user_id)
+
+
+def _webapp_url() -> str | None:
+    """Адрес кабинета: WEBAPP_URL или домен, который Railway выдал сервису."""
+    url = os.getenv("WEBAPP_URL", "").strip()
+    if not url and os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip():
+        url = "https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"].strip()
+    url = url.rstrip("/")
+    return url if url.startswith("https://") else None  # Telegram открывает Mini App только по https
 
 
 def get_settings() -> Settings:
@@ -79,4 +92,7 @@ def get_settings() -> Settings:
         min_lead_minutes=_int("MIN_LEAD_MINUTES", 60),
         max_active_per_user=_int("MAX_ACTIVE_PER_USER", 3),
         remind_before_hours=_int("REMIND_BEFORE_HOURS", 24),
+        web_enabled=_bool("WEB_ENABLED", True),
+        web_port=_int("PORT", 8080),
+        webapp_url=_webapp_url(),
     )

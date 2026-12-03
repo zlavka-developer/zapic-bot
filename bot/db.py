@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS bookings (
     reminded      INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL,
     confirmed_at  TEXT,
-    updated_at    TEXT
+    updated_at    TEXT,
+    created_by    INTEGER                    -- кто добавил вручную в кабинете мастера (NULL — клиент через бота)
 );
 CREATE INDEX IF NOT EXISTS ix_bookings_day ON bookings(day, status);
 CREATE INDEX IF NOT EXISTS ix_bookings_user ON bookings(user_id, status);
@@ -102,10 +103,16 @@ class Booking:
     created_at: str
     confirmed_at: str | None
     updated_at: str | None
+    created_by: int | None = None
+
+    @property
+    def is_manual(self) -> bool:
+        """Мастер добавил запись сам (клиент позвонил или написал в директ)."""
+        return self.created_by is not None
 
     @property
     def is_demo_sample(self) -> bool:
-        return self.user_id == 0
+        return self.user_id == 0 and not self.is_manual
 
 
 @dataclass(frozen=True)
@@ -141,6 +148,14 @@ class Database:
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute("PRAGMA foreign_keys=ON")
         await self._conn.executescript(SCHEMA)
+        await self._migrate()
+
+    async def _migrate(self) -> None:
+        """Добавляет новые колонки в базу, созданную прошлой версией бота."""
+        async with self.conn.execute("PRAGMA table_info(bookings)") as cur:
+            columns = {row[1] for row in await cur.fetchall()}
+        if "created_by" not in columns:
+            await self.conn.execute("ALTER TABLE bookings ADD COLUMN created_by INTEGER")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -193,6 +208,7 @@ class Database:
         day: str,
         start_min: int,
         status: str = "pending",
+        created_by: int | None = None,
     ) -> int:
         """Создаёт запись. Если время пересекается с другой активной записью — SlotTaken."""
         end_min = start_min + duration
@@ -206,10 +222,10 @@ class Database:
             cur = await self.conn.execute(
                 """INSERT INTO bookings(user_id, username, client_name, phone, service_id, service_title,
                                         price, duration, day, start_min, end_min, status, created_at,
-                                        confirmed_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        confirmed_at, updated_at, created_by)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (user_id, username, client_name, phone, service_id, service_title, price, duration,
-                 day, start_min, end_min, status, now, now if status == "confirmed" else None, now),
+                 day, start_min, end_min, status, now, now if status == "confirmed" else None, now, created_by),
             )
             booking_id = cur.lastrowid
         return int(booking_id)
@@ -248,9 +264,10 @@ class Database:
 
     @staticmethod
     def _scope(scope_user: int | None) -> tuple[str, tuple]:
+        """None — все записи. Иначе (демо): свои, примеры и добавленные этим тестером вручную."""
         if scope_user is None:
             return "1=1", ()
-        return "user_id IN (?, 0)", (scope_user,)
+        return "(user_id = ? OR (user_id = 0 AND (created_by IS NULL OR created_by = ?)))", (scope_user, scope_user)
 
     async def user_upcoming(self, user_id: int, today: str, now_min: int) -> list[Booking]:
         return await self._select(
@@ -271,6 +288,13 @@ class Database:
     async def pending(self, today: str, scope_user: int | None = None) -> list[Booking]:
         scope_sql, scope_params = self._scope(scope_user)
         return await self._select(f"status='pending' AND day>=? AND {scope_sql}", (today, *scope_params))
+
+    async def bookings_in_scope(self, scope_user: int | None, statuses: tuple[str, ...]) -> list[Booking]:
+        """Все записи (для списка клиентов), новые сверху."""
+        scope_sql, scope_params = self._scope(scope_user)
+        placeholders = ",".join("?" * len(statuses))
+        return await self._select(f"status IN ({placeholders}) AND {scope_sql}", (*statuses, *scope_params),
+                                  order="day DESC, start_min DESC")
 
     async def reminder_candidates(self, today: str) -> list[Booking]:
         return await self._select("status='confirmed' AND reminded=0 AND user_id<>0 AND day>=?", (today,))
@@ -344,6 +368,17 @@ class Database:
             "INSERT INTO blocked_hours(owner_id, day, start_min) VALUES (?, ?, ?)", (owner_id, day, start_min)
         )
         return True
+
+    async def set_blocked_hour(self, owner_id: int, day: str, start_min: int, blocked: bool) -> None:
+        if blocked:
+            await self.conn.execute(
+                "INSERT OR IGNORE INTO blocked_hours(owner_id, day, start_min) VALUES (?, ?, ?)",
+                (owner_id, day, start_min),
+            )
+        else:
+            await self.conn.execute(
+                "DELETE FROM blocked_hours WHERE owner_id=? AND day=? AND start_min=?", (owner_id, day, start_min)
+            )
 
     async def reset_schedule(self, owner_id: int) -> None:
         for table in ("work_hours", "days_off", "blocked_hours"):

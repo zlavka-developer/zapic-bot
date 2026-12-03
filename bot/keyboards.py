@@ -10,6 +10,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     KeyboardButton,
     ReplyKeyboardMarkup,
+    WebAppInfo,
 )
 
 from .db import Booking
@@ -78,6 +79,7 @@ def ib(
     *,
     cb: CallbackData | str | None = None,
     url: str | None = None,
+    web_app: str | None = None,
     style: str | None = None,
 ) -> InlineKeyboardButton:
     """Inline-кнопка с премиум-иконкой. Без Premium — обычный эмодзи в начале текста."""
@@ -89,7 +91,9 @@ def ib(
             text = f"{icon.fb} {text}"
     if style and runtime.styles:
         kwargs["style"] = style
-    if url:
+    if web_app:
+        kwargs["web_app"] = WebAppInfo(url=web_app)
+    elif url:
         kwargs["url"] = url
     else:
         kwargs["callback_data"] = cb.pack() if isinstance(cb, CallbackData) else cb
@@ -271,8 +275,9 @@ def master_card_kb(booking_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def master_panel_kb(pending_count: int, demo: bool) -> InlineKeyboardMarkup:
-    rows: list = [
+def master_panel_kb(pending_count: int, demo: bool, webapp_url: str | None = None) -> InlineKeyboardMarkup:
+    rows: list = [[ib("Открыть кабинет мастера", E.diamond, web_app=webapp_url, style="primary")]] if webapp_url else []
+    rows += [
         [ib("Сегодня", E.sun, cb=Master(action="today")),
          ib("Неделя", E.calendar, cb=Master(action="week"))],
         [ib(f"Ждут подтверждения · {pending_count}", E.pending, cb=Master(action="pending"))],

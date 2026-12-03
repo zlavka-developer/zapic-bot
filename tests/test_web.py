@@ -1,0 +1,264 @@
+"""Кабинет мастера (Mini App): подпись Telegram, заявки, ручная запись, график, клиенты."""
+
+import hashlib
+import hmac
+import json
+import time
+from dataclasses import replace
+from datetime import timedelta
+from urllib.parse import urlencode
+
+import pytest_asyncio
+from aiogram.methods import EditMessageText
+from aiohttp.test_utils import TestClient, TestServer
+
+from bot.salon import SALON
+from bot.ui import today
+from bot.web import create_web_app
+from tests.conftest import MASTER_ID
+from tests.test_flow import book
+
+
+def init_data(token: str, user_id: int, first_name: str = "Анна", auth_date: int | None = None) -> str:
+    """initData так, как его подписывает Telegram."""
+    fields = {
+        "auth_date": str(auth_date or int(time.time())),
+        "query_id": "AAHdF6IQAAAAAN0XohDhrOrc",
+        "user": json.dumps({"id": user_id, "first_name": first_name}, separators=(",", ":"), ensure_ascii=False),
+    }
+    check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    fields["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    return urlencode(fields)
+
+
+class Api:
+    def __init__(self, http: TestClient, token: str, user_id: int) -> None:
+        self.http, self.headers = http, {"X-Telegram-Init-Data": init_data(token, user_id)}
+
+    async def call(self, method: str, path: str, body=None, status: int = 200) -> dict:
+        resp = await self.http.request(method, "/api" + path, headers=self.headers, json=body)
+        data = await resp.json()
+        assert resp.status == status, (resp.status, data)
+        return data
+
+    async def get(self, path, **kw):
+        return await self.call("GET", path, **kw)
+
+    async def post(self, path, body=None, **kw):
+        return await self.call("POST", path, body, **kw)
+
+    async def put(self, path, body=None, **kw):
+        return await self.call("PUT", path, body, **kw)
+
+
+@pytest_asyncio.fixture
+async def web(env):
+    async def make(settings=None):
+        app = create_web_app(env["bot"], env["db"], settings or env["settings"], SALON)
+        http = TestClient(TestServer(app))
+        await http.start_server()
+        clients.append(http)
+        return http
+
+    clients: list[TestClient] = []
+    yield make
+    for http in clients:
+        await http.close()
+
+
+def working_day(settings, offset=2):
+    d = today(settings) + timedelta(days=offset)
+    while d.weekday() == 6:
+        d += timedelta(days=1)
+    return d
+
+
+async def test_auth_is_required(env, web):
+    http = await web()
+    token = env["settings"].bot_token
+    assert (await http.get("/api/bootstrap")).status == 401
+    forged = init_data("1:OTHER", MASTER_ID)
+    assert (await http.get("/api/bootstrap", headers={"X-Telegram-Init-Data": forged})).status == 401
+    stale = init_data(token, MASTER_ID, auth_date=int(time.time()) - 3 * 24 * 3600)
+    assert (await http.get("/api/bootstrap", headers={"X-Telegram-Init-Data": stale})).status == 401
+
+    boot = await Api(http, token, MASTER_ID).get("/bootstrap")
+    assert boot["is_admin"] and not boot["sandbox"] and boot["user"]["first_name"] == "Анна"
+    assert len(boot["services"]) == len(SALON.services)
+
+    # без демо-режима посторонний не попадёт в кабинет
+    private = await web(replace(env["settings"], demo_mode=False))
+    await Api(private, token, 42).get("/bootstrap", status=403)
+
+
+async def test_static_page(web):
+    http = await web()
+    page = await http.get("/")
+    html = await page.text()
+    assert page.status == 200 and "telegram-web-app.js" in html and "{{v}}" not in html
+    assert (await http.get("/static/app.js")).status == 200
+    assert (await http.get("/health")).status == 200
+
+
+async def test_confirm_from_mini_app_notifies_client(env, client, web):
+    s, token = env["session"], env["settings"].bot_token
+    await book(client)
+    master = Api(await web(), token, MASTER_ID)
+
+    pending = (await master.get("/pending"))["bookings"]
+    assert len(pending) == 1 and pending[0]["can_manage"] and pending[0]["name"] == "Анна"
+    booking_id = pending[0]["id"]
+
+    data = await master.post(f"/bookings/{booking_id}/confirm")
+    assert data["booking"]["status"] == "confirmed" and data["stats"]["pending"] == 0
+    assert "Запись подтверждена" in s.texts_to(42)[-1]
+    # карточка заявки в чате мастера обновилась и потеряла кнопки
+    edits = [c for c in s.calls if isinstance(c, EditMessageText) and c.chat_id == MASTER_ID]
+    assert edits and edits[-1].reply_markup is None
+
+    await master.post(f"/bookings/{booking_id}/confirm", status=409)   # второй раз — уже обработана
+    assert (await master.get("/pending"))["bookings"] == []
+
+
+async def test_decline_and_cancel_from_mini_app(env, client, web):
+    s, token = env["session"], env["settings"].bot_token
+    master = Api(await web(), token, MASTER_ID)
+
+    await book(client)
+    first = (await master.get("/pending"))["bookings"][0]["id"]
+    await master.post(f"/bookings/{first}/decline")
+    assert "не сможет принять" in s.texts_to(42)[-1]
+
+    day, start = await book(client)
+    second = (await master.get("/pending"))["bookings"][0]["id"]
+    await master.post(f"/bookings/{second}/confirm")
+    data = await master.post(f"/bookings/{second}/cancel")
+    assert data["booking"]["status"] == "cancelled" and data["booking"]["cancelled_by"] == "master"
+    assert "Мастер отменил вашу запись" in s.texts_to(42)[-1]
+    assert "Выбрать другое время" in [b.text for b in client.buttons()]
+
+    days = (await master.get(f"/days?from={day}&count=1"))["days"][0]
+    assert days["bookings"] == [] and any(a <= start < b for a, b in days["free"]), "время снова свободно"
+
+
+async def test_manual_booking(env, client, web):
+    settings, token = env["settings"], env["settings"].bot_token
+    master = Api(await web(), token, MASTER_ID)
+    d = working_day(settings)
+
+    slots = await master.get(f"/slots?day={d.isoformat()}&services=mani,brows")
+    assert slots["duration"] == 120 and slots["price"] == 2700 and 12 * 60 in slots["starts"]
+
+    body = {"services": ["mani", "brows"], "day": d.isoformat(), "start": 12 * 60, "name": "Ольга", "phone": "89005553535"}
+    created = (await master.post("/bookings", body))["booking"]
+    assert created["status"] == "confirmed" and created["manual"] and created["phone"] == "+7 900 555-35-35"
+    await master.post("/bookings", body, status=409)                                   # то же время занято
+    await master.post("/bookings", {**body, "start": 15 * 60, "name": ""}, status=400)  # без имени нельзя
+    await master.post("/bookings", {**body, "start": 15 * 60, "phone": "12"}, status=400)
+
+    day = (await master.get(f"/days?from={d.isoformat()}&count=1"))["days"][0]
+    assert [b["id"] for b in day["bookings"]] == [created["id"]]
+
+    # клиент в боте это время больше не видит
+    await client.send("/start")
+    await client.press("Записаться")
+    await client.press("Маникюр без покрытия")
+    await client.press("Далее")
+    await client.press_data(f"d:{d.isoformat()}")
+    starts = [int(b.callback_data[2:]) for b in client.buttons() if b.callback_data.startswith("t:")]
+    assert all(t + 60 <= 12 * 60 or t >= 14 * 60 for t in starts)
+
+    clients = (await master.get("/clients"))["clients"]
+    olga = next(c for c in clients if c["name"] == "Ольга")
+    assert olga["visits"] == 1 and olga["spent"] == 2700 and olga["next"]["start"] == 12 * 60
+
+
+async def test_schedule_editing_from_mini_app(env, web):
+    settings, token = env["settings"], env["settings"].bot_token
+    master = Api(await web(), token, MASTER_ID)
+    d = working_day(settings)
+    iso, wd = d.isoformat(), d.weekday()
+
+    sched = await master.put("/schedule/weekly", {"wd": wd, "hours": [9 * 60, 15 * 60]})
+    assert sched["weekly"][wd] == [540, 900]
+    day = (await master.get(f"/days?from={iso}&count=1"))["days"][0]
+    assert day["hours"] == [540, 900]
+
+    sched = await master.put("/schedule/hour", {"day": iso, "start": 11 * 60, "closed": True})
+    entry = next(x for x in sched["days"] if x["day"] == iso)
+    assert entry["blocked"] == [660]
+    day = (await master.get(f"/days?from={iso}&count=1"))["days"][0]
+    assert day["blocked"] == [[660, 720]] and all(not (s < 720 and e > 660) for s, e in day["free"])
+    slots = await master.get(f"/slots?day={iso}&services=mani")
+    assert 660 not in slots["starts"] and 600 in slots["starts"]
+
+    await master.put("/schedule/hour", {"day": iso, "start": 11 * 60 + 15, "closed": True}, status=400)
+    await master.put("/schedule/weekly", {"wd": wd, "hours": [900, 600]}, status=400)
+
+    sched = await master.put("/schedule/day", {"day": iso, "off": True})
+    assert next(x for x in sched["days"] if x["day"] == iso)["day_off"]
+    assert (await master.get(f"/slots?day={iso}&services=mani"))["starts"] == []
+
+    await master.post("/schedule/reset", status=400)   # у настоящего мастера нет «демо-копии»
+
+
+async def test_demo_tester_sandbox_and_scope(env, client, web):
+    s, settings, token = env["session"], env["settings"], env["settings"].bot_token
+    http = await web()
+    tester = Api(http, token, 42)
+    other = Api(http, token, 77)
+    master = Api(http, token, MASTER_ID)
+
+    boot = await tester.get("/bootstrap")
+    assert boot["demo"] and boot["sandbox"] and not boot["is_admin"]
+
+    await book(client)
+    mine = (await tester.get("/pending"))["bookings"]
+    assert len(mine) == 1 and mine[0]["can_manage"]
+    assert (await other.get("/pending"))["bookings"] == [], "чужие тестовые записи не видны"
+    assert len((await master.get("/pending"))["bookings"]) == 1
+
+    await other.post(f"/bookings/{mine[0]['id']}/confirm", status=403)
+    await tester.post(f"/bookings/{mine[0]['id']}/confirm")
+    assert "Запись подтверждена" in s.texts_to(42)[-1]
+
+    # демо-копия графика: тестер закрывает день — у остальных он открыт
+    d = working_day(settings)
+    await tester.put("/schedule/day", {"day": d.isoformat(), "off": True})
+    assert (await tester.get(f"/slots?day={d.isoformat()}&services=mani"))["starts"] == []
+    assert (await other.get(f"/slots?day={d.isoformat()}&services=mani"))["starts"]
+    sched = await tester.post("/schedule/reset")
+    assert not next(x for x in sched["days"] if x["day"] == d.isoformat())["day_off"]
+
+    # ручная запись тестера видна только ему, но занимает время для всех
+    body = {"services": ["mani"], "day": d.isoformat(), "start": 16 * 60, "name": "Ирина"}
+    created = (await tester.post("/bookings", body))["booking"]
+    other_day = (await other.get(f"/days?from={d.isoformat()}&count=1"))["days"][0]
+    assert created["id"] not in [b["id"] for b in other_day["bookings"]]
+    assert [16 * 60, 17 * 60] in other_day["busy_other"]
+
+
+async def test_bot_offers_mini_app_when_url_is_set(env, client):
+    from aiogram.methods import SetChatMenuButton
+
+    from bot.app import setup_menu_button
+
+    settings = replace(env["settings"], webapp_url="https://cabinet.example.com")
+    env["dp"]["settings"] = settings
+    await client.send("/master")
+    button = next(b for b in client.buttons() if b.web_app)
+    assert button.text == "Открыть кабинет мастера" and button.web_app.url == "https://cabinet.example.com"
+
+    await setup_menu_button(env["bot"], settings)                       # демо: кнопка «Кабинет» у всех
+    call = [c for c in env["session"].calls if isinstance(c, SetChatMenuButton)][-1]
+    assert call.chat_id is None and call.menu_button.web_app.url == "https://cabinet.example.com"
+
+    await setup_menu_button(env["bot"], replace(settings, demo_mode=False))  # иначе — только мастеру
+    calls = [c for c in env["session"].calls if isinstance(c, SetChatMenuButton)]
+    assert calls[-1].chat_id == MASTER_ID and calls[-2].menu_button.type == "default"
+
+
+async def test_no_mini_app_button_without_url(env, client):
+    await client.send("/master")
+    assert not any(b.web_app for b in client.buttons())

@@ -11,25 +11,17 @@ from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as K
 from .. import texts as T
+from ..actions import can_manage, decide, scope_for
 from ..config import Settings
 from ..db import Booking, Database
 from ..emoji import E
 from ..salon import Salon
 from ..schedule import Schedule, schedule_for
-from ..ui import refresh_master_cards, remove_reply_keyboard, safe_send, show, today
+from ..ui import remove_reply_keyboard, safe_send, show, today
 from ..utils import esc, fmt_date, fmt_price, free_windows, hm, now_local, plural, start_dt
 from .states import BookingForm
 
 router = Router(name="master")
-
-
-def scope_for(settings: Settings, user_id: int) -> int | None:
-    """Мастер видит всё. В демо остальные видят свои записи и демонстрационные примеры."""
-    return None if settings.is_admin(user_id) else user_id
-
-
-def can_manage(settings: Settings, user_id: int, booking: Booking) -> bool:
-    return settings.is_admin(user_id) or (settings.demo_mode and booking.user_id == user_id)
 
 
 def _status_icon(b: Booking) -> str:
@@ -65,13 +57,15 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
             f"\n{E.robot} <i>Демо-режим: вы видите свои тестовые записи и несколько примеров. "
             f"Настоящий мастер видит здесь всех клиентов.</i>\n"
         )
+    if settings.webapp_url:
+        text += f"\n{E.diamond} Всё то же самое — удобнее в <b>кабинете мастера</b>: кнопка ниже.\n"
     text += (
         f"\n{E.sun} Сегодня: <b>{plural(len(today_list), 'запись', 'записи', 'записей')}</b>"
         f"\n{E.calendar} На 7 дней: <b>{plural(len(week), 'запись', 'записи', 'записей')}</b>"
         f"\n{E.pending} Ждут подтверждения: <b>{len(pending)}</b>"
         f"\n{E.growth} Ожидаемая выручка за 7 дней: <b>{fmt_price(revenue)}</b>"
     )
-    await show(event, text, K.master_panel_kb(len(pending), settings.demo_mode))
+    await show(event, text, K.master_panel_kb(len(pending), settings.demo_mode, settings.webapp_url))
 
 
 async def _guard(cb: CallbackQuery, settings: Settings) -> bool:
@@ -188,32 +182,21 @@ async def on_decide(cb: CallbackQuery, callback_data: K.Master, db: Database, se
         return await cb.answer("Недостаточно прав для этой заявки", show_alert=True)
 
     accept = callback_data.action == "accept"
-    changed = await db.set_status(booking.id, "confirmed" if accept else "declined", from_statuses=("pending",))
     cards = await db.master_cards(booking.id)
     is_card = any(chat == cb.message.chat.id and mid == cb.message.message_id for chat, mid, _ in cards) \
         if cb.message else False
+    changed = await decide(cb.bot, db, settings, salon, booking, accept)
 
     if not changed:
         await cb.answer("Заявка уже обработана", show_alert=True)
     else:
         await cb.answer("Запись подтверждена" if accept else "Запись отклонена")
-    await refresh_master_cards(cb.bot, db, settings, booking.id)
     if not is_card:
         prefix = ""
         if changed:
             prefix = (f"{E.verified} Запись #{booking.id} подтверждена" if accept
                       else f"{E.cross} Запись #{booking.id} отклонена")
         await render_pending(cb, db, settings, prefix=prefix)
-    if not changed:
-        return
-
-    booking = await db.get_booking(booking.id)
-    if booking.user_id > 0:
-        d0 = today(settings)
-        if accept:
-            await safe_send(cb.bot, booking.user_id, T.client_confirmed(booking, salon, d0), K.confirmed_kb())
-        else:
-            await safe_send(cb.bot, booking.user_id, T.client_declined(booking, d0), K.declined_kb(booking.id))
 
 
 # ── демо: напоминание прямо сейчас ───────────────────────────────────────

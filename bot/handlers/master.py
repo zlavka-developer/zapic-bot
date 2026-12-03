@@ -15,8 +15,9 @@ from ..config import Settings
 from ..db import Booking, Database
 from ..emoji import E
 from ..salon import Salon
+from ..schedule import Schedule, schedule_for
 from ..ui import refresh_master_cards, remove_reply_keyboard, safe_send, show, today
-from ..utils import esc, fmt_date, fmt_price, free_windows, hm, now_local, plural, start_dt, working_hours
+from ..utils import esc, fmt_date, fmt_price, free_windows, hm, now_local, plural, start_dt
 from .states import BookingForm
 
 router = Router(name="master")
@@ -103,9 +104,9 @@ async def on_panel(cb: CallbackQuery, state: FSMContext, db: Database, settings:
 # ── расписание ───────────────────────────────────────────────────────────
 
 
-def _day_block(salon: Salon, d: date, bookings: list[Booking], d0: date, compact: bool = False) -> str:
+def _day_block(schedule: Schedule, d: date, bookings: list[Booking], d0: date, compact: bool = False) -> str:
     head = f"<b>{fmt_date(d, d0).capitalize()}</b>"
-    if working_hours(salon, d) is None:
+    if schedule.hours(d) is None and not bookings:
         return f"{head} — выходной"
     if not bookings:
         return f"{head} — записей нет"
@@ -122,10 +123,11 @@ async def on_today(cb: CallbackQuery, db: Database, settings: Settings, salon: S
     scope = scope_for(settings, cb.from_user.id)
     bookings = await db.bookings_between(d0.isoformat(), d0.isoformat(), scope)
     # «Свободно» считаем по всем активным записям дня, а не только видимым в демо
-    all_busy = await db.busy_intervals(d0.isoformat())
-    text = f"{E.sun} <b>Расписание на сегодня</b>\n\n" + _day_block(salon, d0, bookings, d0)
-    if working_hours(salon, d0) is not None:
-        windows = free_windows(salon, d0, all_busy)
+    schedule = await schedule_for(db, settings, salon, cb.from_user.id)
+    all_busy = await db.busy_intervals(d0.isoformat()) + schedule.blocked(d0)
+    text = f"{E.sun} <b>Расписание на сегодня</b>\n\n" + _day_block(schedule, d0, bookings, d0)
+    if schedule.hours(d0) is not None:
+        windows = free_windows(schedule.hours(d0), all_busy)
         text += "\n\n" + (f"{E.eye} Свободно: " + ", ".join(f"{hm(s)}–{hm(e)}" for s, e in windows)
                           if windows else f"{E.lock} Свободных окон нет")
     await show(cb, text, K.master_back_kb())
@@ -139,10 +141,11 @@ async def on_week(cb: CallbackQuery, db: Database, settings: Settings, salon: Sa
     d0 = today(settings)
     scope = scope_for(settings, cb.from_user.id)
     bookings = await db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), scope)
+    schedule = await schedule_for(db, settings, salon, cb.from_user.id)
     blocks = []
     for i in range(7):
         d = d0 + timedelta(days=i)
-        blocks.append(_day_block(salon, d, [b for b in bookings if b.day == d.isoformat()], d0, compact=True))
+        blocks.append(_day_block(schedule, d, [b for b in bookings if b.day == d.isoformat()], d0, compact=True))
     text = f"{E.calendar} <b>Расписание на неделю</b>\n\n" + "\n\n".join(blocks)
     await show(cb, text, K.master_back_kb())
     await cb.answer()

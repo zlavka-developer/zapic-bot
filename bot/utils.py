@@ -7,7 +7,6 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .salon import Salon
 
 WEEKDAYS_SHORT = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 WEEKDAYS_FULL = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
@@ -48,19 +47,12 @@ def start_dt(day: str | date, start_min: int, tz: ZoneInfo) -> datetime:
 
 # ── слоты ────────────────────────────────────────────────────────────────
 
-def working_hours(salon: Salon, d: date) -> tuple[int, int] | None:
-    hours = salon.schedule.get(d.weekday())
-    if not hours:
-        return None
-    return parse_hm(hours[0]), parse_hm(hours[1])
-
-
 def overlaps(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
     return a_start < b_end and b_start < a_end
 
 
 def free_starts(
-    salon: Salon,
+    hours: tuple[int, int] | None,
     d: date,
     duration: int,
     busy: list[tuple[int, int]],
@@ -70,9 +62,9 @@ def free_starts(
 ) -> list[int]:
     """Свободные времена начала для услуги длительностью `duration` минут.
 
-    Учитывает график, занятые интервалы и минимальный запас времени до визита.
+    hours — рабочие часы этого дня в минутах (None — выходной). Учитывает занятые интервалы
+    и минимальный запас времени до визита.
     """
-    hours = working_hours(salon, d)
     if hours is None:
         return []
     open_m, close_m = hours
@@ -89,9 +81,8 @@ def free_starts(
     return result
 
 
-def free_windows(salon: Salon, d: date, busy: list[tuple[int, int]]) -> list[tuple[int, int]]:
+def free_windows(hours: tuple[int, int] | None, busy: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Свободные промежутки рабочего дня (для расписания мастера)."""
-    hours = working_hours(salon, d)
     if hours is None:
         return []
     open_m, close_m = hours
@@ -165,20 +156,19 @@ def plural(n: int, one: str, few: str, many: str) -> str:
     return f"{n} {word}"
 
 
-def schedule_lines(salon: Salon) -> list[str]:
+def schedule_lines(weekly: dict[int, tuple[int, int] | None]) -> list[str]:
     """Сжимает график: 'Пн–Пт: 10:00–20:00', 'Сб: 11:00–18:00', 'Вс: выходной'."""
     lines: list[str] = []
-    days = list(range(7))
     i = 0
     while i < 7:
         j = i
-        while j + 1 < 7 and salon.schedule.get(days[j + 1]) == salon.schedule.get(days[i]):
+        while j + 1 < 7 and weekly.get(j + 1) == weekly.get(i):
             j += 1
         label = WEEKDAYS_SHORT[i].capitalize()
         if j > i:
             label += "–" + WEEKDAYS_SHORT[j].capitalize()
-        hours = salon.schedule.get(i)
-        lines.append(f"{label}: {hours[0]}–{hours[1]}" if hours else f"{label}: выходной")
+        hours = weekly.get(i)
+        lines.append(f"{label}: {hm(hours[0])}–{hm(hours[1])}" if hours else f"{label}: выходной")
         i = j + 1
     return lines
 

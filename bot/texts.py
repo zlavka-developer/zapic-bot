@@ -13,7 +13,6 @@ from .utils import (
     fmt_duration,
     fmt_price,
     hm,
-    schedule_lines,
 )
 
 def status_line(b: Booking) -> str:
@@ -65,7 +64,9 @@ def about() -> str:
         f"{E.lock} Занятое время скрыто, поэтому двойных записей не бывает.\n"
         f"{E.checkbox} Клиент может посмотреть и отменить свои записи.\n"
         f"{E.pin} В разделах «Услуги и цены» и «Как нас найти» есть адрес, график и контакты.\n"
-        f"{E.briefcase} У мастера есть панель с расписанием на сегодня и на неделю.\n\n"
+        f"{E.briefcase} У мастера есть панель с расписанием на сегодня и на неделю.\n"
+        f"{E.gear} Мастер сам меняет график в боте: часы работы по дням, выходные, отпуск, "
+        f"закрытые часы — клиенты видят только то время, когда можно записаться.\n\n"
         f"<b>Что это даёт мастеру:</b> меньше времени на переписку, меньше неявок благодаря "
         f"напоминаниям, а запись работает 24/7 {E.moon} — даже когда мастер занят клиентом или спит."
     )
@@ -84,7 +85,7 @@ def services_info(salon: Salon) -> str:
     return "\n\n".join(parts)
 
 
-def contacts(salon: Salon) -> str:
+def contacts(salon: Salon, schedule_lines: list[str]) -> str:
     lines = [
         f"{E.pin} <b>Как нас найти</b>\n",
         f"<b>{esc(salon.name)}</b>",
@@ -93,7 +94,7 @@ def contacts(salon: Salon) -> str:
     if salon.directions:
         lines.append(f"{E.forward} {esc(salon.directions)}")
     lines.append(f"\n{E.clock} <b>График работы</b>")
-    lines += [esc(x) for x in schedule_lines(salon)]
+    lines += [esc(x) for x in schedule_lines]
     lines.append(f"\n{E.phone} {esc(salon.phone)}")
     if salon.telegram:
         lines.append(f"{E.plane} @{esc(salon.telegram)}")
@@ -134,14 +135,19 @@ def step_day(s: Service | Combo, has_days: bool) -> str:
     return text
 
 
-def step_time(s: Service | Combo, day: date, today: date, has_times: bool) -> str:
+def step_time(s: Service | Combo, day: date, today: date, starts: list[int]) -> str:
     text = (
         f"{E.clock} <b>Шаг 3 из 4 · Время</b>\n\n"
         f"{service_head(s)}\n"
         f"{E.calendar} {fmt_date(day, today)}\n\n"
     )
-    if has_times:
-        text += f"Свободное время {E.lock} <i>занятое скрыто</i>:"
+    if starts:
+        example = starts[len(starts) // 2]
+        text += (
+            f"Ниже — только свободное время {E.lock} <i>занятое скрыто</i>.\n"
+            f"Нажмите на время начала визита. Визит займёт {fmt_duration(s.duration)}: "
+            f"например, {hm(example)}–{hm(example + s.duration)}."
+        )
     else:
         text += f"{E.warning} На этот день всё уже занято. Выберите другой день."
     return text

@@ -43,14 +43,6 @@ class Salon:
         chosen = tuple(s for s in self.services if s.id in wanted)
         return Combo(chosen) if chosen else None
 
-    @property
-    def longest_day(self) -> int:
-        """Самый длинный рабочий день в минутах — больше услуг за визит не поместится."""
-        def minutes(hm: str) -> int:
-            h, m = hm.split(":")
-            return int(h) * 60 + int(m)
-        return max((minutes(h[1]) - minutes(h[0]) for h in self.schedule.values() if h), default=0)
-
 
 @dataclass(frozen=True)
 class Combo:

@@ -13,6 +13,7 @@ from ..config import Settings
 from ..db import Database
 from ..emoji import E
 from ..salon import Salon
+from ..schedule import schedule_for
 from ..ui import remove_reply_keyboard, show
 from .states import BookingForm
 
@@ -69,8 +70,9 @@ async def on_services(cb: CallbackQuery, salon: Salon) -> None:
 
 
 @router.callback_query(K.Menu.filter(F.action == "contacts"))
-async def on_contacts(cb: CallbackQuery, salon: Salon) -> None:
-    await show(cb, T.contacts(salon), K.contacts_kb(salon))
+async def on_contacts(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon) -> None:
+    schedule = await schedule_for(db, settings, salon, cb.from_user.id)
+    await show(cb, T.contacts(salon, schedule.lines()), K.contacts_kb(salon))
     await cb.answer()
 
 

@@ -15,7 +15,8 @@ from .config import Settings
 from .db import Database, SlotTaken
 from .salon import Salon
 from .ui import safe_send
-from .utils import free_starts, now_local, start_dt, working_hours
+from .schedule import load_schedule
+from .utils import free_starts, now_local, start_dt
 
 log = logging.getLogger(__name__)
 
@@ -52,17 +53,19 @@ async def send_due_reminders(bot: Bot, db: Database, settings: Settings, salon: 
 async def seed_demo_bookings(db: Database, settings: Settings, salon: Salon, now: datetime | None = None) -> int:
     """Добавляет 1–3 примера записей на каждый рабочий день — чтобы было видно, что занятое время скрыто."""
     now = now or now_local(settings.tz)
+    schedule = await load_schedule(db, salon)
     created = 0
     for i in range(settings.booking_days):
         d = now.date() + timedelta(days=i)
         day = d.isoformat()
-        if working_hours(salon, d) is None or await db.is_seeded(day):
+        if schedule.hours(d) is None or await db.is_seeded(day):
             continue
         rng = random.Random(d.toordinal())
         for _ in range(rng.randint(1, 3)):
             service = rng.choice(salon.services)
-            busy = await db.busy_intervals(day)
-            starts = free_starts(salon, d, service.duration, busy, now, step=60, lead_minutes=settings.min_lead_minutes)
+            busy = await db.busy_intervals(day) + schedule.blocked(d)
+            starts = free_starts(schedule.hours(d), d, service.duration, busy, now, step=60,
+                                 lead_minutes=settings.min_lead_minutes)
             if not starts:
                 continue
             try:

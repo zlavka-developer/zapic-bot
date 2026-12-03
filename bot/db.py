@@ -58,6 +58,26 @@ CREATE TABLE IF NOT EXISTS master_cards (
 CREATE TABLE IF NOT EXISTS seeded_days (
     day TEXT PRIMARY KEY
 );
+
+-- график мастера (owner_id = 0) и личные копии тестеров в демо (owner_id = их Telegram ID)
+CREATE TABLE IF NOT EXISTS work_hours (
+    owner_id   INTEGER NOT NULL,
+    weekday    INTEGER NOT NULL,           -- 0 = понедельник
+    open_min   INTEGER,                    -- NULL = выходной
+    close_min  INTEGER,
+    PRIMARY KEY (owner_id, weekday)
+);
+CREATE TABLE IF NOT EXISTS days_off (
+    owner_id INTEGER NOT NULL,
+    day      TEXT NOT NULL,
+    PRIMARY KEY (owner_id, day)
+);
+CREATE TABLE IF NOT EXISTS blocked_hours (
+    owner_id  INTEGER NOT NULL,
+    day       TEXT NOT NULL,
+    start_min INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, day, start_min)
+);
 """
 
 
@@ -277,3 +297,54 @@ class Database:
 
     async def mark_seeded(self, day: str) -> None:
         await self.conn.execute("INSERT OR IGNORE INTO seeded_days(day) VALUES (?)", (day,))
+
+    # ── график ───────────────────────────────────────────────────────────
+
+    async def work_hours(self, owner_id: int) -> dict[int, tuple[int, int] | None]:
+        async with self.conn.execute(
+            "SELECT weekday, open_min, close_min FROM work_hours WHERE owner_id=?", (owner_id,)
+        ) as cur:
+            return {r[0]: (r[1], r[2]) if r[1] is not None else None for r in await cur.fetchall()}
+
+    async def set_work_hours(self, owner_id: int, weekday: int, hours: tuple[int, int] | None) -> None:
+        open_min, close_min = hours if hours else (None, None)
+        await self.conn.execute(
+            """INSERT INTO work_hours(owner_id, weekday, open_min, close_min) VALUES (?, ?, ?, ?)
+               ON CONFLICT(owner_id, weekday) DO UPDATE SET open_min=excluded.open_min, close_min=excluded.close_min""",
+            (owner_id, weekday, open_min, close_min),
+        )
+
+    async def days_off(self, owner_id: int) -> set[str]:
+        async with self.conn.execute("SELECT day FROM days_off WHERE owner_id=?", (owner_id,)) as cur:
+            return {r[0] for r in await cur.fetchall()}
+
+    async def set_day_off(self, owner_id: int, day: str, off: bool) -> None:
+        if off:
+            await self.conn.execute("INSERT OR IGNORE INTO days_off(owner_id, day) VALUES (?, ?)", (owner_id, day))
+        else:
+            await self.conn.execute("DELETE FROM days_off WHERE owner_id=? AND day=?", (owner_id, day))
+
+    async def blocked_hours(self, owner_id: int) -> dict[str, set[int]]:
+        result: dict[str, set[int]] = {}
+        async with self.conn.execute(
+            "SELECT day, start_min FROM blocked_hours WHERE owner_id=?", (owner_id,)
+        ) as cur:
+            for day, start in await cur.fetchall():
+                result.setdefault(day, set()).add(start)
+        return result
+
+    async def toggle_blocked_hour(self, owner_id: int, day: str, start_min: int) -> bool:
+        """Закрывает час или открывает обратно. Возвращает True, если час теперь закрыт."""
+        cur = await self.conn.execute(
+            "DELETE FROM blocked_hours WHERE owner_id=? AND day=? AND start_min=?", (owner_id, day, start_min)
+        )
+        if cur.rowcount:
+            return False
+        await self.conn.execute(
+            "INSERT INTO blocked_hours(owner_id, day, start_min) VALUES (?, ?, ?)", (owner_id, day, start_min)
+        )
+        return True
+
+    async def reset_schedule(self, owner_id: int) -> None:
+        for table in ("work_hours", "days_off", "blocked_hours"):
+            await self.conn.execute(f"DELETE FROM {table} WHERE owner_id=?", (owner_id,))

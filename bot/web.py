@@ -1,7 +1,8 @@
-"""Кабинет мастера — Telegram Mini App: статика и JSON API на aiohttp.
+"""Мини-приложение (Telegram Mini App): статика и JSON API на aiohttp.
 
-Каждый запрос к /api подписан Telegram (initData): проверяем подпись токеном бота,
-поэтому открыть кабинет можно только из Telegram и только тем, кому он положен.
+Две роли, как в боте: клиент записывается и смотрит свои записи, мастер работает в кабинете.
+Каждый запрос к /api подписан Telegram (initData): проверяем подпись токеном бота, поэтому
+открыть приложение можно только из Telegram, а кабинет мастера — только тем, кому он положен.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -22,8 +24,10 @@ from aiohttp import web
 from . import actions
 from .config import Settings
 from .db import ACTIVE, Booking, Database, SlotTaken
+from .emoji import by_name
+from .roles import resolve_role, switch_role
 from .salon import Salon
-from .schedule import MASTER, Schedule, load_schedule, owner_for
+from .schedule import MASTER, Schedule, load_schedule, owner_for, schedule_for
 from .ui import today
 from .utils import clean_name, free_windows, minutes_of, normalize_phone, now_local, overlaps
 
@@ -36,17 +40,20 @@ ALL_STATUSES = ("pending", "confirmed", "declined", "cancelled")
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, code: str | None = None) -> None:
         super().__init__(message)
-        self.status, self.message = status, message
+        self.status, self.message, self.code = status, message, code
 
 
 @dataclass
 class Ctx:
-    """Кто открыл кабинет и что ему положено видеть."""
+    """Кто открыл приложение и что ему положено видеть."""
 
     uid: int
     first_name: str
+    username: str | None
+    full_name: str
+    can_master: bool    # может открыть кабинет мастера
     scope: int | None   # None — все записи (мастер); иначе демо-тестер
     owner: int          # чей график редактируем
     settings: Settings
@@ -185,31 +192,48 @@ async def api_middleware(request: web.Request, handler):
         return _json({"error": "Откройте кабинет из Telegram", "code": "auth"}, 401)
     if data.user is None or time.time() - data.auth_date.timestamp() > INIT_DATA_MAX_AGE:
         return _json({"error": "Сессия устарела — закройте и снова откройте кабинет", "code": "auth"}, 401)
-    uid = data.user.id
-    if not settings.can_open_panel(uid):
-        return _json({"error": "Кабинет доступен только мастеру", "code": "forbidden"}, 403)
+    user = data.user
     request[CTX] = Ctx(
-        uid=uid, first_name=data.user.first_name, scope=actions.scope_for(settings, uid),
-        owner=owner_for(settings, uid), settings=settings, db=app[DB], salon=app[SALON], bot=app[BOT],
+        uid=user.id, first_name=user.first_name, username=user.username,
+        full_name=" ".join(x for x in (user.first_name, user.last_name) if x),
+        can_master=settings.can_open_panel(user.id), scope=actions.scope_for(settings, user.id),
+        owner=owner_for(settings, user.id), settings=settings, db=app[DB], salon=app[SALON], bot=app[BOT],
     )
     try:
         return await handler(request)
     except ApiError as e:
-        return _json({"error": e.message}, e.status)
+        return _json({"error": e.message, "code": e.code}, e.status)
     except Exception:
         log.exception("Ошибка API %s %s", request.method, request.path)
         return _json({"error": "Что-то пошло не так. Попробуйте ещё раз."}, 500)
 
 
-# ── API ──────────────────────────────────────────────────────────────────
+Handler = Callable[[web.Request], Awaitable[web.Response]]
+
+
+def master_only(handler: Handler) -> Handler:
+    """Разделы кабинета мастера: клиенту — 403."""
+    async def wrapper(request: web.Request) -> web.Response:
+        if not _ctx(request).can_master:
+            raise ApiError(403, "Кабинет доступен только мастеру", "forbidden")
+        return await handler(request)
+    return wrapper
+
+
+# ── общее ────────────────────────────────────────────────────────────────
 
 
 async def api_bootstrap(request: web.Request) -> web.Response:
     ctx = _ctx(request)
     s, salon = ctx.settings, ctx.salon
     now = now_local(s.tz)
+    profile = await ctx.db.get_user(ctx.uid)
+    schedule = await schedule_for(ctx.db, s, salon, ctx.uid)
     return _json({
         "user": {"id": ctx.uid, "first_name": ctx.first_name},
+        "role": await resolve_role(ctx.db, s, ctx.uid),
+        "can_master": ctx.can_master,
+        "profile": {"name": profile.name if profile else None, "phone": profile.phone if profile else None},
         "is_admin": s.is_admin(ctx.uid),
         "demo": s.demo_mode,
         "sandbox": ctx.sandbox,
@@ -217,12 +241,113 @@ async def api_bootstrap(request: web.Request) -> web.Response:
         "now_min": minutes_of(now),
         "booking_days": s.booking_days,
         "slot_step": s.slot_step,
-        "salon": {"name": salon.name, "master": salon.master, "address": salon.address},
+        "max_active": s.max_active_per_user,
+        "longest_day": schedule.longest_day,
+        "salon": {
+            "name": salon.name, "master": salon.master, "tagline": salon.tagline,
+            "address": salon.address, "directions": salon.directions, "phone": salon.phone,
+            "telegram": salon.telegram, "instagram": salon.instagram,
+            "lat": salon.latitude, "lon": salon.longitude, "schedule": schedule.lines(),
+        },
         "services": [
-            {"id": x.id, "title": x.title, "price": x.price, "duration": x.duration} for x in salon.services
+            {"id": x.id, "title": x.title, "price": x.price, "duration": x.duration,
+             "description": x.description, "emoji": x.emoji or by_name(x.icon).fb}
+            for x in salon.services
         ],
-        "stats": await _stats(ctx),
+        "stats": await _stats(ctx) if ctx.can_master else None,
     })
+
+
+async def api_role(request: web.Request) -> web.Response:
+    """Сменить роль — та же, что в боте: меню в чате тоже переключится."""
+    ctx = _ctx(request)
+    role = (await _body(request)).get("role")
+    if not isinstance(role, str) or not await switch_role(ctx.db, ctx.settings, ctx.uid, role):
+        raise ApiError(403, "Режим мастера доступен только мастеру")
+    return _json({"role": role})
+
+
+# ── клиент ───────────────────────────────────────────────────────────────
+
+
+async def api_client_slots(request: web.Request) -> web.Response:
+    """Дни и свободное время под выбранные услуги — то же, что клиент видит в боте."""
+    ctx = _ctx(request)
+    combo = _combo(ctx, request.query.get("services", ""))
+    schedule = await schedule_for(ctx.db, ctx.settings, ctx.salon, ctx.uid)
+    if combo.duration > schedule.longest_day:
+        raise ApiError(400, "Столько услуг не поместится в один визит — уберите что-нибудь")
+    days = await actions.client_slots(ctx.db, ctx.settings, ctx.salon, combo, ctx.uid)
+    return _json({
+        "days": [{"day": d.isoformat(), "starts": starts, "off": schedule.hours(d) is None} for d, starts in days],
+        "duration": combo.duration, "price": combo.price, "title": combo.title,
+    })
+
+
+def _client_booking(b: Booking) -> dict:
+    return {
+        "id": b.id, "day": b.day, "start": b.start_min, "end": b.end_min, "title": b.service_title,
+        "services": b.service_id.split(","), "price": b.price, "duration": b.duration,
+        "status": b.status, "cancelled_by": b.cancelled_by, "answer": b.client_answer,
+        "name": b.client_name, "phone": b.phone,
+    }
+
+
+async def api_client_bookings(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    now = now_local(ctx.settings.tz)
+    key_now = (now.date().isoformat(), minutes_of(now))
+    upcoming, history = [], []
+    for b in await ctx.db.user_bookings(ctx.uid):
+        (upcoming if b.status in ACTIVE and (b.day, b.end_min) > key_now else history).append(b)
+    upcoming.sort(key=lambda b: (b.day, b.start_min))
+    return _json({
+        "upcoming": [_client_booking(b) for b in upcoming],
+        "history": [_client_booking(b) for b in history[:15]],
+    })
+
+
+async def api_client_book(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    body = await _body(request)
+    combo = _combo(ctx, body.get("services"))
+    d = _parse_day(body.get("day"), ctx, ahead=ctx.settings.booking_days - 1)
+    start = body.get("start")
+    if not isinstance(start, int):
+        raise ApiError(400, "Выберите время")
+    name = clean_name(str(body.get("name", "")))
+    if not name:
+        raise ApiError(400, "Напишите имя — 2–40 букв")
+    phone = normalize_phone(str(body.get("phone", "")))
+    if phone is None:
+        raise ApiError(400, "Проверьте номер телефона — например, +7 900 123-45-67")
+    await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
+    await ctx.db.save_contacts(ctx.uid, name, phone)
+    try:
+        booking = await actions.book_as_client(
+            ctx.bot, ctx.db, ctx.settings, ctx.salon, user_id=ctx.uid, username=ctx.username,
+            combo=combo, d=d, start=start, name=name, phone=phone, confirm_in_chat=True,
+        )
+    except actions.TooMany:
+        limit = ctx.settings.max_active_per_user
+        raise ApiError(409, f"У вас уже {limit} активные записи — это максимум. Отмените одну, чтобы записаться снова.",
+                       "too_many") from None
+    except SlotTaken:
+        raise ApiError(409, "Это время только что заняли — выберите другое", "slot_taken") from None
+    return _json({"booking": _client_booking(booking)})
+
+
+async def api_client_cancel(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    booking = await ctx.db.get_booking(int(request.match_info["id"]))
+    if booking is None or booking.user_id != ctx.uid:
+        raise ApiError(404, "Запись не найдена")
+    if not await actions.cancel_by_client(ctx.bot, ctx.db, ctx.settings, booking):
+        raise ApiError(409, "Эта запись уже неактивна")
+    return _json({"booking": _client_booking(await ctx.db.get_booking(booking.id))})
+
+
+# ── кабинет мастера ──────────────────────────────────────────────────────
 
 
 async def api_days(request: web.Request) -> web.Response:
@@ -445,17 +570,24 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_get("/health", health)
     r.add_static("/static", WEBAPP_DIR, append_version=False)
     r.add_get("/api/bootstrap", api_bootstrap)
-    r.add_get("/api/days", api_days)
-    r.add_get("/api/pending", api_pending)
-    r.add_post(r"/api/bookings/{id:\d+}/{action}", api_booking_action)
-    r.add_get("/api/slots", api_slots)
-    r.add_post("/api/bookings", api_create_booking)
-    r.add_get("/api/clients", api_clients)
-    r.add_get("/api/schedule", api_schedule)
-    r.add_put("/api/schedule/weekly", api_schedule_weekly)
-    r.add_put("/api/schedule/day", api_schedule_day)
-    r.add_put("/api/schedule/hour", api_schedule_hour)
-    r.add_post("/api/schedule/reset", api_schedule_reset)
+    r.add_put("/api/role", api_role)
+    # клиент
+    r.add_get("/api/client/slots", api_client_slots)
+    r.add_get("/api/client/bookings", api_client_bookings)
+    r.add_post("/api/client/bookings", api_client_book)
+    r.add_post(r"/api/client/bookings/{id:\d+}/cancel", api_client_cancel)
+    # мастер
+    r.add_get("/api/days", master_only(api_days))
+    r.add_get("/api/pending", master_only(api_pending))
+    r.add_post(r"/api/bookings/{id:\d+}/{action}", master_only(api_booking_action))
+    r.add_get("/api/slots", master_only(api_slots))
+    r.add_post("/api/bookings", master_only(api_create_booking))
+    r.add_get("/api/clients", master_only(api_clients))
+    r.add_get("/api/schedule", master_only(api_schedule))
+    r.add_put("/api/schedule/weekly", master_only(api_schedule_weekly))
+    r.add_put("/api/schedule/day", master_only(api_schedule_day))
+    r.add_put("/api/schedule/hour", master_only(api_schedule_hour))
+    r.add_post("/api/schedule/reset", master_only(api_schedule_reset))
     return app
 
 
@@ -463,5 +595,5 @@ async def start_web(bot: Bot, db: Database, settings: Settings, salon: Salon) ->
     runner = web.AppRunner(create_web_app(bot, db, settings, salon), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", settings.web_port).start()
-    log.info("Кабинет мастера: порт %s, адрес %s", settings.web_port, settings.webapp_url or "не задан")
+    log.info("Мини-приложение: порт %s, адрес %s", settings.web_port, settings.webapp_url or "не задан")
     return runner

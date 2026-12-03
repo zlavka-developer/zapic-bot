@@ -1,5 +1,6 @@
-/* Кабинет мастера — Telegram Mini App.
-   Без сборки и фреймворков: состояние в объекте S, экраны — функции, которые возвращают HTML. */
+/* Мини-приложение записи — Telegram Mini App. Две роли, как в боте:
+   клиент записывается и смотрит свои записи, мастер работает в кабинете.
+   Без сборки и фреймворков: состояние в объектах S и C, экраны — функции, которые возвращают HTML. */
 (() => {
   'use strict';
 
@@ -91,6 +92,12 @@
     spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v4M21 5h-4"/>',
     party: '<path d="M5.8 11.3 2 22l10.7-3.79"/><path d="M4 3h.01M22 8h.01M15 2h.01M22 20h.01M22 2l-2.24.75a2.9 2.9 0 0 0-1.96 3.12c.1.86-.57 1.63-1.45 1.63h-.38c-.86 0-1.6.6-1.76 1.44L14 10"/><path d="m11 13 4.5 4.5c.55.55.42 1.48-.27 1.85L13 20.5"/><path d="M9.5 10.5 7 7"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    briefcase: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 7V5.5A2.5 2.5 0 0 1 10.5 3h3A2.5 2.5 0 0 1 16 5.5V7M3 13h18"/>',
+    pin: '<path d="M12 21s-7-6.1-7-11.5a7 7 0 0 1 14 0C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+    back: '<path d="m15 18-6-6 6-6"/>',
+    repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+    route: '<path d="M3 11 22 2l-9 19-2-8z"/>',
+    insta: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5h.01"/>',
   };
   const icon = (name, cls = '') =>
     `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name] || ''}</svg>`;
@@ -131,6 +138,10 @@
     } catch (e) { /* старые клиенты Telegram */ }
   }
 
+  function openLink(url) {
+    if (has('6.1')) tg.openLink(url); else window.open(url, '_blank');
+  }
+
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -169,7 +180,9 @@
 
   const S = {
     boot: null, bootAt: 0,
+    mode: null,            // client | master | null — ещё не выбрана
     tab: 'home',
+    my: null,              // записи клиента: { upcoming, history }
     day: null,
     days: [], daysStale: true,
     pending: null,
@@ -222,10 +235,17 @@
   async function loadSchedule() {
     S.schedule = await api('/schedule');
   }
+  async function loadMy() {
+    S.my = await api('/client/bookings');
+  }
 
-  const LOADERS = { home: loadDays, requests: loadPending, clients: loadClients, schedule: loadSchedule };
+  const LOADERS = {
+    home: loadDays, requests: loadPending, clients: loadClients, schedule: loadSchedule,
+    book: loadClientSlots, my: loadMy, salon: async () => {},
+  };
 
   async function refreshTab(tab = S.tab, { quiet = true } = {}) {
+    if (!S.mode || !LOADERS[tab]) return;
     try {
       await LOADERS[tab]();
       if (tab === S.tab) render();
@@ -236,38 +256,53 @@
   }
 
   function handleError(e, quiet = false) {
-    if (e && (e.status === 401 || e.status === 403)) return fatal(e.message, e.status === 403 ? 'lock' : 'info');
+    if (e && (e.status === 401 || e.code === 'forbidden')) return fatal(e.message, e.status === 403 ? 'lock' : 'info');
     haptic.err();
     if (!quiet || !(e instanceof ApiError) || e.status !== 0) toast(e.message || 'Ошибка', 'error');
   }
 
   // ── каркас ────────────────────────────────────────────────────────────
 
-  const TABS = [
-    ['home', 'calendar', 'Записи'],
-    ['requests', 'inbox', 'Заявки'],
-    ['clients', 'users', 'Клиенты'],
-    ['schedule', 'clock', 'График'],
-  ];
+  const MODES = {
+    master: {
+      first: 'home',
+      tabs: [['home', 'calendar', 'Записи'], ['requests', 'inbox', 'Заявки'], ['clients', 'users', 'Клиенты'], ['schedule', 'clock', 'График']],
+    },
+    client: {
+      first: 'book',
+      tabs: [['book', 'calendar', 'Запись'], ['my', 'check', 'Мои записи'], ['salon', 'pin', 'Салон']],
+    },
+  };
 
   function renderTabbar() {
     const bar = $('#tabbar');
-    if (!S.boot) return;
+    if (!S.boot || !S.mode) { bar.hidden = true; return; }
     bar.hidden = false;
-    const pending = S.boot.stats.pending;
-    bar.innerHTML = TABS.map(([id, ic, label]) => `
-      <button class="tab ${S.tab === id ? 'active' : ''}" data-act="tab" data-tab="${id}" aria-label="${label}">
-        ${icon(ic)}${id === 'requests' && pending ? `<span class="badge">${pending}</span>` : ''}<span>${label}</span>
-      </button>`).join('');
+    const tabs = MODES[S.mode].tabs;
+    const badges = {
+      requests: S.mode === 'master' && S.boot.stats ? [S.boot.stats.pending, ''] : [0],
+      my: S.mode === 'client' && S.my ? [S.my.upcoming.length, 'soft'] : [0],
+    };
+    bar.style.gridTemplateColumns = `repeat(${tabs.length}, 1fr)`;
+    bar.innerHTML = tabs.map(([id, ic, label]) => {
+      const [n, cls] = badges[id] || [0];
+      return `<button class="tab ${S.tab === id ? 'active' : ''}" data-act="tab" data-tab="${id}" aria-label="${label}">
+        ${icon(ic)}${n ? `<span class="badge ${cls}">${n}</span>` : ''}<span>${label}</span>
+      </button>`;
+    }).join('');
   }
 
-  const VIEWS = { home: viewHome, requests: viewRequests, clients: viewClients, schedule: viewSchedule };
+  const VIEWS = {
+    home: viewHome, requests: viewRequests, clients: viewClients, schedule: viewSchedule,
+    book: viewBook, my: viewMy, salon: viewSalon,
+  };
 
   function render({ keepScroll = true } = {}) {
     const y = window.scrollY;
-    $('#view').innerHTML = VIEWS[S.tab]();
+    $('#view').innerHTML = S.mode ? VIEWS[S.tab]() : viewPicker();
     if (keepScroll) window.scrollTo(0, y);
     afterRender();
+    syncBackButton();
   }
 
   function afterRender() {
@@ -295,8 +330,74 @@
       <div class="fatal"><div class="empty">
         <div class="empty-ic ${ic === 'lock' ? 'gray' : ''}">${icon(ic)}</div>
         <h3>${esc(message)}</h3>
-        <p>Кабинет мастера открывается из бота: кнопка «Кабинет» рядом с полем ввода или «Открыть кабинет мастера» в панели.</p>
+        <p>Приложение открывается из бота: кнопка «Приложение» рядом с полем ввода.</p>
       </div></div>`;
+  }
+
+  // ── роль: клиент или мастер ───────────────────────────────────────────
+
+  function viewPicker() {
+    const b = S.boot;
+    const item = (text) => `<li>${icon('check', 'ic-xs')}<span>${text}</span></li>`;
+    return `<section class="page picker">
+      <div class="picker-head">
+        <div class="picker-logo">${icon('spark')}</div>
+        <div class="hero-kicker">${esc(b.salon.name)}</div>
+        <h1 class="hero-title">Здравствуйте, ${esc(b.user.first_name)}!</h1>
+        <p class="hero-sub">${b.demo ? 'Это демо онлайн-записи. Попробуйте его с двух сторон — кто вы?' : 'Выберите, в каком режиме открыть приложение.'}</p>
+      </div>
+      <button class="role-card press" data-act="pick-role" data-role="client">
+        <span class="role-ic">${icon('user')}</span>
+        <span class="role-main">
+          <span class="role-title">Я клиент</span>
+          <ul class="role-list">${item('Услуги, день и время — за минуту')}${item('Мои записи и отмена')}${item('Цены, адрес и график')}</ul>
+        </span>
+        <span class="chev">${icon('chevron')}</span>
+      </button>
+      <button class="role-card master press" data-act="pick-role" data-role="master">
+        <span class="role-ic">${icon('briefcase')}</span>
+        <span class="role-main">
+          <span class="role-title">Я мастер</span>
+          <ul class="role-list">${item('Заявки: подтвердить или отклонить')}${item('Расписание и свободные окна')}${item('Клиенты и рабочий график')}</ul>
+        </span>
+        <span class="chev">${icon('chevron')}</span>
+      </button>
+      <p class="picker-foot">Роль можно сменить в любой момент — кнопкой вверху экрана или командой /role в боте.</p>
+    </section>`;
+  }
+
+  // шапка экрана: подпись слева, переключатель роли (и другие кнопки) справа, заголовок — во всю ширину
+  function heroTop(kicker, extra = '') {
+    return `<div class="hero-top"><div class="hero-kicker">${kicker}</div><div class="hero-actions">${roleSwitch()}${extra}</div></div>`;
+  }
+
+  function roleSwitch() {
+    if (!S.boot.can_master) return '';
+    const to = S.mode === 'master' ? 'client' : 'master';
+    return `<button class="role-pill press" data-act="switch-role" data-role="${to}">
+      ${icon(to === 'master' ? 'briefcase' : 'user', 'ic-sm')}${to === 'master' ? 'Я мастер' : 'Я клиент'}</button>`;
+  }
+
+  async function setMode(mode, { sync = true } = {}) {
+    if (sync) {
+      try { await api('/role', { method: 'PUT', body: { role: mode } }); } catch (e) { return handleError(e); }
+    }
+    S.boot.role = mode;
+    S.mode = mode;
+    S.tab = MODES[mode].first;
+    document.documentElement.dataset.mode = mode;
+    while (stack.length) closeSheet();
+    renderTabbar();
+    render({ keepScroll: false });
+    window.scrollTo(0, 0);
+    if (mode === 'master') {
+      if (!S.boot.stats) await loadBoot().catch(() => {});
+      await refreshTab('home');
+      loadPending().then(renderTabbar).catch(() => {});
+    } else {
+      await refreshTab(S.tab);
+      loadMy().then(renderTabbar).catch(() => {});
+    }
   }
 
   function demoNote() {
@@ -319,12 +420,9 @@
     const loading = !S.days.length;
     return `
       <section class="page">
-        <header class="hero">
-          <div>
-            <div class="hero-kicker">${esc(S.boot.salon.name)}</div>
-            <h1 class="hero-title">${greeting()}, ${esc(S.boot.user.first_name)}</h1>
-          </div>
-          <button class="icon-btn press" data-act="refresh" aria-label="Обновить">${icon('refresh')}</button>
+        <header class="hero stack">
+          ${heroTop(esc(S.boot.salon.name), `<button class="icon-btn sm press" data-act="refresh" aria-label="Обновить">${icon('refresh', 'ic-sm')}</button>`)}
+          <h1 class="hero-title">${greeting()}, ${esc(S.boot.user.first_name)}</h1>
         </header>
         ${demoNote() ? `<div style="margin-bottom:12px">${demoNote()}</div>` : ''}
         <div class="stats">
@@ -453,10 +551,10 @@
 
   function viewRequests() {
     const list = S.pending;
-    const head = `<header class="hero"><div>
+    const head = `<header class="hero stack">${heroTop('Кабинет мастера')}
         <h1 class="hero-title">Заявки</h1>
         <p class="hero-sub">${list && list.length ? 'Подтвердите или отклоните — клиент сразу получит уведомление в Telegram.' : 'Новые записи от клиентов появятся здесь.'}</p>
-      </div></header>`;
+      </header>`;
     if (list == null) return `<section class="page">${head}${[1, 2].map(() => '<div class="sk" style="height:150px;margin-bottom:10px"></div>').join('')}</section>`;
     if (!list.length) {
       return `<section class="page">${head}${emptyState('party', 'Все заявки разобраны', 'Когда клиент запишется, заявка придёт сюда и сообщением в бот.', '', 'green')}</section>`;
@@ -491,10 +589,10 @@
 
   function viewClients() {
     const list = S.clients;
-    const head = `<header class="hero"><div>
+    const head = `<header class="hero stack">${heroTop('Кабинет мастера')}
         <h1 class="hero-title">Клиенты</h1>
         <p class="hero-sub">${list ? (list.length ? `${plural(list.length, 'клиент', 'клиента', 'клиентов')} · контакты и история визитов` : 'Пока никого') : 'Загружаю…'}</p>
-      </div></header>`;
+      </header>`;
     if (list == null) return `<section class="page">${head}<div class="sk" style="height:300px"></div></section>`;
     if (!list.length) {
       return `<section class="page">${head}${emptyState('users', 'Клиентов пока нет', 'Каждый, кто запишется через бота или кого вы добавите вручную, появится здесь.')}</section>`;
@@ -531,10 +629,10 @@
 
   function viewSchedule() {
     const sc = S.schedule;
-    const head = `<header class="hero"><div>
+    const head = `<header class="hero stack">${heroTop('Кабинет мастера')}
         <h1 class="hero-title">График</h1>
         <p class="hero-sub">Клиенты видят только рабочее и незакрытое время. Изменения действуют сразу.</p>
-      </div></header>`;
+      </header>`;
     if (!sc) return `<section class="page">${head}<div class="sk" style="height:380px"></div></section>`;
 
     const sandbox = sc.sandbox ? `<div class="note" style="margin-bottom:4px">${icon('spark', 'ic-sm')}<div>
@@ -632,7 +730,12 @@
 
   function syncBackButton() {
     if (!has('6.1')) return;
-    if (stack.length) tg.BackButton.show(); else tg.BackButton.hide();
+    if (stack.length || clCanGoBack()) tg.BackButton.show(); else tg.BackButton.hide();
+  }
+
+  function onBack() {
+    if (stack.length) closeSheet();
+    else if (clCanGoBack()) clBack();
   }
 
   function enableDrag(sheet) {
@@ -945,10 +1048,432 @@
     }
   }
 
+  // ══ клиент ═══════════════════════════════════════════════════════════
+
+  const C = {
+    step: 'services',      // services → time → (лист подтверждения)
+    services: new Set(),
+    slots: null,           // { days: [{ day, starts, off }], duration, price, title }
+    day: null,
+    start: null,
+  };
+
+  const clCanGoBack = () => S.mode === 'client' && S.tab === 'book' && C.step === 'time';
+
+  function clTotals() {
+    const chosen = S.boot.services.filter((s) => C.services.has(s.id));
+    return {
+      n: chosen.length,
+      price: chosen.reduce((a, s) => a + s.price, 0),
+      duration: chosen.reduce((a, s) => a + s.duration, 0),
+      title: chosen.map((s) => s.title).join(' + '),
+    };
+  }
+
+  function clientNote() {
+    if (!S.boot.demo || !S.boot.can_master) return '';
+    return `<div class="note" style="margin-bottom:14px">${icon('spark', 'ic-sm')}<div>
+      Демо: запишитесь, а потом нажмите «Я мастер» вверху — увидите свою заявку в кабинете мастера.</div></div>`;
+  }
+
+  // ── «Запись»: шаг 1 — услуги ──────────────────────────────────────────
+
+  function viewBook() {
+    return C.step === 'time' && C.services.size ? viewBookTime() : viewBookServices();
+  }
+
+  function viewBookServices() {
+    const t = clTotals();
+    return `<section class="page">
+        <header class="hero stack">
+          ${heroTop(`Здравствуйте, ${esc(S.boot.user.first_name)}`)}
+          <h1 class="hero-title">Запись к мастеру</h1>
+          <p class="hero-sub">Отметьте услуги — можно несколько. Подберу свободное время под весь визит.</p>
+        </header>
+        ${clientNote()}
+        <div class="steps"><span class="on">Услуги</span><i></i><span>Время</span><i></i><span>Контакты</span></div>
+        <div class="svc-list" id="cl-svc">${S.boot.services.map(clServiceCard).join('')}</div>
+      </section>
+      <div class="cta-bar ${t.n ? 'show' : ''}" id="cl-cta">${clCta()}</div>`;
+  }
+
+  function clServiceCard(s) {
+    return `<button class="svc svc-lg ${C.services.has(s.id) ? 'sel' : ''}" data-act="cl-svc" data-id="${s.id}">
+        <span class="svc-emoji">${esc(s.emoji)}</span>
+        <div class="svc-main">
+          <div class="svc-title">${esc(s.title)}</div>
+          ${s.description ? `<div class="svc-desc">${esc(s.description)}</div>` : ''}
+          <div class="svc-price"><b>${money(s.price)}</b><span>${dur(s.duration)}</span></div>
+        </div>
+        <span class="svc-check">${icon('check', 'ic-xs')}</span>
+      </button>`;
+  }
+
+  function clCta() {
+    const t = clTotals();
+    if (!t.n) return '';
+    return `<button class="btn primary cta" data-act="cl-next">
+        <span>Выбрать время</span>
+        <span class="cta-sum">${plural(t.n, 'услуга', 'услуги', 'услуг')} · ${dur(t.duration)} · ${money(t.price)}</span>
+      </button>`;
+  }
+
+  function clToggleService(el) {
+    const s = S.boot.services.find((x) => x.id === el.dataset.id);
+    if (!s) return;
+    if (C.services.has(s.id)) {
+      C.services.delete(s.id);
+    } else {
+      const t = clTotals();
+      if (S.boot.longest_day && t.duration + s.duration > S.boot.longest_day) {
+        haptic.warn();
+        return toast('Столько услуг не поместится в один визит', 'error');
+      }
+      C.services.add(s.id);
+    }
+    C.slots = null;
+    el.classList.toggle('sel', C.services.has(s.id));
+    haptic.select();
+    const cta = $('#cl-cta');
+    cta.innerHTML = clCta();
+    cta.classList.toggle('show', C.services.size > 0);
+  }
+
+  // ── «Запись»: шаг 2 — день и время ────────────────────────────────────
+
+  function clGoTime() {
+    if (!C.services.size) return;
+    haptic.tap();
+    C.step = 'time';
+    render({ keepScroll: false });
+    window.scrollTo(0, 0);
+    refreshTab('book');
+  }
+
+  function clBack() {
+    C.step = 'services';
+    haptic.select();
+    render({ keepScroll: false });
+    window.scrollTo(0, 0);
+  }
+
+  let clSeq = 0;
+  async function loadClientSlots() {
+    if (S.mode !== 'client' || C.step !== 'time' || !C.services.size) return;
+    const seq = ++clSeq;
+    let data;
+    try {
+      data = await api(`/client/slots?services=${[...C.services].join(',')}`);
+    } catch (e) {
+      if (e.status !== 400) throw e;
+      C.step = 'services';
+      toast(e.message, 'error');
+      return;
+    }
+    if (seq !== clSeq) return;
+    C.slots = data;
+    const open = data.days.filter((d) => d.starts.length);
+    if (!open.some((d) => d.day === C.day)) C.day = open.length ? open[0].day : null;
+  }
+
+  function viewBookTime() {
+    const t = clTotals();
+    const sl = C.slots;
+    const head = `<header class="hero hero-step">
+        <button class="icon-btn press" data-act="cl-back" aria-label="Назад">${icon('back')}</button>
+        <div><div class="hero-kicker">Шаг 2 из 3</div><h1 class="hero-title">День и время</h1></div>
+      </header>
+      <button class="picked press" data-act="cl-back">
+        <div class="picked-main"><div class="picked-title">${esc(t.title)}</div><div class="picked-sub">${dur(t.duration)} · ${money(t.price)}</div></div>
+        <span class="picked-edit">Изменить</span>
+      </button>`;
+    if (!sl) {
+      return `<section class="page">${head}<div class="strip">${skeletonStrip()}</div>
+        <div class="times" style="margin-top:22px">${Array.from({ length: 8 }, () => '<div class="sk" style="height:44px"></div>').join('')}</div></section>`;
+    }
+    const open = sl.days.filter((d) => d.starts.length);
+    if (!open.length) {
+      return `<section class="page">${head}${emptyState('calendar', 'Свободного времени нет',
+        'На ближайшие две недели под этот визит всё занято. Попробуйте выбрать меньше услуг или напишите мастеру.',
+        '<button class="btn soft press" data-act="cl-back">Изменить услуги</button>', 'gray')}</section>`;
+    }
+    const day = sl.days.find((d) => d.day === C.day) || open[0];
+    return `<section class="page">${head}
+        <div class="strip" id="strip">${sl.days.map(clDayChip).join('')}</div>
+        <div id="cl-day">${clDayTimes(day, t)}</div>
+      </section>`;
+  }
+
+  function clDayChip(d) {
+    const n = d.starts.length;
+    const dots = n ? Array.from({ length: n >= 8 ? 3 : n >= 4 ? 2 : 1 }, () => '<i></i>').join('') : '';
+    const cls = [d.day === C.day ? 'sel' : '', n ? '' : 'disabled', d.off ? 'weekend' : ''].join(' ');
+    return `<button class="dchip ${cls}" data-act="cl-day" data-day="${d.day}">
+        <span class="dchip-wd">${relDay(d.day) === 'Сегодня' ? 'сег' : WD[weekday(d.day)]}</span>
+        <span class="dchip-num num">${dayNum(d.day)}</span>
+        <span class="dchip-dots">${dots}</span>
+      </button>`;
+  }
+
+  function clDayTimes(d, t = clTotals()) {
+    const groups = [['Утро', 0, 720], ['День', 720, 1020], ['Вечер', 1020, 1440]];
+    const blocks = groups.map(([label, a, b]) => {
+      const list = d.starts.filter((m) => m >= a && m < b);
+      if (!list.length) return '';
+      return `<div class="tgroup"><div class="tgroup-label">${label}</div><div class="times">${list.map((m) =>
+        `<button class="time press" data-act="cl-time" data-start="${m}">${hm(m)}</button>`).join('')}</div></div>`;
+    }).join('');
+    return `<div class="dayhead"><div><h2>${dayLong(d.day)}</h2>
+        <p>${plural(d.starts.length, 'вариант', 'варианта', 'вариантов')} начала · визит ${dur(t.duration)}</p></div></div>${blocks}`;
+  }
+
+  // ── шаг 3 — подтверждение ─────────────────────────────────────────────
+
+  function openClientConfirm(start) {
+    haptic.tap();
+    C.start = start;
+    const t = clTotals();
+    const p = S.boot.profile || {};
+    const d = toDate(C.day);
+    const body = `
+      <div class="ticket">
+        <div class="ticket-date"><b class="num">${d.getUTCDate()}</b><span>${MONTHS_SHORT[d.getUTCMonth()]}</span></div>
+        <div><div class="ticket-when">${dayLong(C.day)}</div><div class="ticket-time">${hm(start)}–${hm(start + t.duration)}</div></div>
+      </div>
+      <div class="group">
+        ${infoRow('scissors', 'Услуги', esc(t.title))}
+        ${infoRow('wallet', 'Стоимость', `${money(t.price)} · ${dur(t.duration)}`)}
+        ${infoRow('pin', 'Адрес', esc(S.boot.salon.address))}
+      </div>
+      <div class="sec-title">Ваши контакты</div>
+      <div class="group fields">
+        <input class="field" id="cl-name" placeholder="Имя" autocomplete="given-name" maxlength="40" value="${esc(p.name || S.boot.user.first_name || '')}">
+        <input class="field" id="cl-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" placeholder="Телефон, например +7 900 123-45-67" value="${esc(p.phone || '')}">
+      </div>
+      <p class="fine">Мастер подтвердит запись — уведомление придёт в чат с ботом. За сутки до визита бот напомнит о записи.</p>`;
+    const sheet = openSheet({
+      title: 'Шаг 3 из 3 · Подтверждение',
+      body,
+      foot: `<button class="btn primary" id="cl-send" data-act="cl-send">Записаться на ${hm(start)} · ${money(t.price)}</button>`,
+    });
+    sheet.el.addEventListener('input', clValidate);
+    clValidate();
+  }
+
+  function clValidate() {
+    const btn = $('#cl-send');
+    if (!btn) return;
+    const name = ($('#cl-name') || {}).value || '';
+    const digits = (($('#cl-phone') || {}).value || '').replace(/\D/g, '');
+    btn.disabled = name.trim().length < 2 || digits.length < 10;
+  }
+
+  async function clSend(btn) {
+    btn.classList.add('loading');
+    try {
+      const data = await api('/client/bookings', {
+        method: 'POST',
+        body: { services: [...C.services], day: C.day, start: C.start, name: $('#cl-name').value, phone: $('#cl-phone').value },
+      });
+      const b = data.booking;
+      haptic.ok();
+      S.boot.profile = { name: b.name, phone: b.phone };
+      closeSheet();
+      C.services.clear();
+      C.step = 'services';
+      C.slots = null;
+      C.day = null;
+      render({ keepScroll: false });
+      showBooked(b);
+      loadMy().then(renderTabbar).catch(() => {});
+    } catch (e) {
+      btn.classList.remove('loading');
+      handleError(e);
+      if (e.code === 'slot_taken') { closeSheet(); refreshTab('book'); }
+      if (e.code === 'too_many') { closeSheet(); switchTab('my'); }
+    }
+  }
+
+  function showBooked(b) {
+    const body = `
+      <div class="done">
+        <div class="done-ic">${icon('check')}</div>
+        <h3>Заявка отправлена</h3>
+        <p>Мастер подтвердит запись — пришлю уведомление в чат с ботом.</p>
+      </div>
+      <div class="group">
+        ${infoRow('calendar', 'Когда', `${dayLong(b.day)}, ${hm(b.start)}–${hm(b.end)}`)}
+        ${infoRow('scissors', 'Услуги', esc(b.title))}
+        ${infoRow('wallet', 'Стоимость', money(b.price))}
+      </div>`;
+    openSheet({
+      title: '',
+      body,
+      foot: `<div class="btn-row"><button class="btn soft" data-act="close-sheet">Готово</button>
+        <button class="btn primary" data-act="goto-tab" data-tab="my">Мои записи</button></div>`,
+    });
+  }
+
+  // ── «Мои записи» ──────────────────────────────────────────────────────
+
+  const CLIENT_STATUS = {
+    pending: ['Ждёт подтверждения', 'amber'],
+    confirmed: ['Подтверждена', 'green'],
+    declined: ['Мастер не сможет', 'red'],
+    cancelled: ['Отменена', 'red'],
+  };
+  function clientStatus(b) {
+    if (b.status === 'confirmed' && b.answer === 'coming') return `<span class="chip green">${icon('check', 'ic-xs')}Вы придёте</span>`;
+    if (b.status === 'cancelled') return `<span class="chip red">${b.cancelled_by === 'master' ? 'Отменил мастер' : 'Вы отменили'}</span>`;
+    const [label, color] = CLIENT_STATUS[b.status] || [b.status, ''];
+    return `<span class="chip ${color}">${label}</span>`;
+  }
+
+  function viewMy() {
+    const m = S.my;
+    const head = `<header class="hero stack">${heroTop(esc(S.boot.salon.name))}
+        <h1 class="hero-title">Мои записи</h1>
+        <p class="hero-sub">${m && m.upcoming.length ? 'Мастер подтвердит заявку — пришлю уведомление в чат с ботом.' : 'Здесь будут ваши визиты и их статус.'}</p>
+      </header>`;
+    if (!m) return `<section class="page">${head}${[1, 2].map(() => '<div class="sk" style="height:150px;margin-bottom:10px"></div>').join('')}</section>`;
+    const bookBtn = '<button class="btn primary press" data-act="goto-tab" data-tab="book">Записаться</button>';
+    if (!m.upcoming.length && !m.history.length) {
+      return `<section class="page">${head}${emptyState('calendar', 'Записей пока нет', 'Выберите услуги, день и свободное время — это займёт минуту.', bookBtn)}</section>`;
+    }
+    const upcoming = m.upcoming.length
+      ? m.upcoming.map(myCard).join('')
+      : `<div class="card">${emptyState('calendar', 'Предстоящих визитов нет', 'Запишитесь снова — мастер будет рад.', bookBtn)}</div>`;
+    const history = m.history.length ? `<div class="sec-title">История</div><div class="group">${m.history.map((b) => `
+        <div class="row">
+          <div class="row-main"><div class="row-title">${dayShort(b.day)}, ${hm(b.start)}</div><div class="row-sub">${esc(b.title)}</div></div>
+          ${clientStatus(b)}
+          <button class="mini-btn press" data-act="cl-repeat" data-id="${b.id}" aria-label="Записаться снова">${icon('repeat', 'ic-sm')}</button>
+        </div>`).join('')}</div>` : '';
+    return `<section class="page">${head}${upcoming}${history}</section>`;
+  }
+
+  function myCard(b) {
+    const d = toDate(b.day);
+    const hint = b.status === 'pending'
+      ? 'Мастер ещё не ответил — как только подтвердит, придёт сообщение в чат.'
+      : 'Запись подтверждена. За сутки бот напомнит о визите.';
+    return `<article class="card my" id="my-${b.id}">
+        <div class="my-top">
+          <div class="my-date ${b.status}"><b class="num">${d.getUTCDate()}</b><span>${MONTHS_SHORT[d.getUTCMonth()]}</span></div>
+          <div class="my-main">
+            <div class="my-when">${relDay(b.day) || WD_FULL[weekday(b.day)]}, ${hm(b.start)}–${hm(b.end)}</div>
+            <div class="my-title">${esc(b.title)}</div>
+            <div class="my-meta"><b>${money(b.price)}</b>${clientStatus(b)}</div>
+          </div>
+        </div>
+        <div class="my-hint">${icon(b.status === 'pending' ? 'clock' : 'check', 'ic-xs')}<span>${hint}</span></div>
+        <div class="btn-row">
+          <button class="btn sm soft" data-act="cl-route">${icon('route', 'ic-sm')}Маршрут</button>
+          <button class="btn sm danger" data-act="cl-cancel" data-id="${b.id}">Отменить</button>
+        </div>
+      </article>`;
+  }
+
+  async function clCancel(id, btn) {
+    const b = S.my && S.my.upcoming.find((x) => x.id === id);
+    const when = b ? `${dayShort(b.day).toLowerCase()} в ${hm(b.start)}` : '';
+    if (!(await confirmDialog(`Отменить запись${when ? ' на ' + when : ''}? Мастер получит уведомление, время освободится.`))) return;
+    btn.classList.add('loading');
+    try {
+      await api(`/client/bookings/${id}/cancel`, { method: 'POST' });
+      haptic.ok();
+      toast('Запись отменена');
+      const card = $(`#my-${id}`);
+      if (card) card.classList.add('leaving');
+      await loadMy();
+      setTimeout(() => { render(); renderTabbar(); }, card ? 280 : 0);
+    } catch (e) {
+      btn.classList.remove('loading');
+      handleError(e);
+      refreshTab('my');
+    }
+  }
+
+  function clStartWith(ids) {
+    C.services = new Set(ids.filter((id) => S.boot.services.some((s) => s.id === id)));
+    C.slots = null;
+    C.day = null;
+    C.step = C.services.size ? 'time' : 'services';
+    if (S.tab !== 'book') switchTab('book');
+    else { render({ keepScroll: false }); refreshTab('book'); }
+  }
+
+  // ── «Салон» ───────────────────────────────────────────────────────────
+
+  function viewSalon() {
+    const s = S.boot.salon;
+    const tgUrl = s.telegram ? `https://t.me/${s.telegram}` : '';
+    const services = S.boot.services.map((x) => `
+        <button class="row press" data-act="cl-quick" data-id="${x.id}">
+          <span class="svc-emoji sm">${esc(x.emoji)}</span>
+          <div class="row-main"><div class="row-title">${esc(x.title)}</div><div class="row-sub">${dur(x.duration)}${x.description ? ' · ' + esc(x.description) : ''}</div></div>
+          <span class="row-value strong num">${money(x.price)}</span>
+        </button>`).join('');
+    return `<section class="page">
+        <header class="hero stack">${heroTop(`Мастер ${esc(s.master)}`)}
+          <h1 class="hero-title">${esc(s.name)}</h1>
+          <p class="hero-sub">${esc(s.tagline.charAt(0).toUpperCase() + s.tagline.slice(1))}</p>
+        </header>
+        <div class="contacts">
+          <a class="cbtn press" href="${phoneHref(s.phone)}">${icon('phone')}Позвонить</a>
+          <button class="cbtn press" data-act="cl-route">${icon('route')}Маршрут</button>
+          <button class="cbtn press ${tgUrl ? '' : 'disabled'}" data-act="open-tg" data-url="${esc(tgUrl)}">${icon('send')}Написать</button>
+        </div>
+        <div class="group">
+          ${infoRow('pin', 'Адрес', `${esc(s.address)}${s.directions ? `<div class="row-note">${esc(s.directions)}</div>` : ''}`)}
+          ${infoRow('phone', 'Телефон', esc(s.phone))}
+          ${s.instagram ? `<button class="row icon-left press" data-act="open-link" data-url="https://instagram.com/${esc(s.instagram)}"><span class="row-ic">${icon('insta', 'ic-sm')}</span>
+            <div class="row-main"><div class="row-sub" style="margin:0">Instagram</div><div class="row-title" style="font-weight:600">@${esc(s.instagram)}</div></div></button>` : ''}
+        </div>
+        <div class="sec-title">График работы</div>
+        <div class="group">${s.schedule.map((line) => {
+          const [days, hours] = line.split(': ');
+          return `<div class="row"><div class="row-main"><div class="row-title">${esc(days)}</div></div>
+            <span class="row-value ${hours === 'выходной' ? '' : 'strong'} num">${esc(hours)}</span></div>`;
+        }).join('')}</div>
+        <div class="sec-title">Услуги и цены <span class="hint">нажмите, чтобы записаться</span></div>
+        <div class="group">${services}</div>
+      </section>`;
+  }
+
+  function openRoute() {
+    const s = S.boot.salon;
+    openLink(`https://yandex.ru/maps/?pt=${s.lon},${s.lat}&z=17&l=map`);
+  }
+
   // ── события ───────────────────────────────────────────────────────────
 
   const ACTIONS = {
     'tab': (el) => switchTab(el.dataset.tab),
+    'goto-tab': (el) => { while (stack.length) closeSheet(); switchTab(el.dataset.tab); },
+    'pick-role': (el) => setMode(el.dataset.role),
+    'switch-role': (el) => { haptic.tap(); setMode(el.dataset.role); },
+    'open-link': (el) => openLink(el.dataset.url),
+    // клиент
+    'cl-svc': (el) => clToggleService(el),
+    'cl-next': () => clGoTime(),
+    'cl-back': () => clBack(),
+    'cl-day': (el) => {
+      C.day = el.dataset.day;
+      haptic.select();
+      $$('.dchip', $('#strip')).forEach((c) => c.classList.toggle('sel', c.dataset.day === C.day));
+      $('#cl-day').innerHTML = clDayTimes(C.slots.days.find((x) => x.day === C.day));
+    },
+    'cl-time': (el) => openClientConfirm(Number(el.dataset.start)),
+    'cl-send': (el) => clSend(el),
+    'cl-cancel': (el) => clCancel(Number(el.dataset.id), el),
+    'cl-route': () => openRoute(),
+    'cl-repeat': (el) => {
+      const b = S.my.history.find((x) => x.id === Number(el.dataset.id));
+      if (b) clStartWith(b.services);
+    },
+    'cl-quick': (el) => clStartWith([el.dataset.id]),
+    // мастер
     'refresh': async (el) => {
       el.classList.add('spin');
       haptic.tap();
@@ -1057,26 +1582,26 @@
 
   async function start() {
     applyTheme();
-    if (!tg || !tg.initData) return fatal('Откройте кабинет из Telegram');
+    if (!tg || !tg.initData) return fatal('Откройте приложение из Telegram');
     tg.ready();
     tg.expand();
     if (has('7.7')) tg.disableVerticalSwipes();
     tg.onEvent('themeChanged', applyTheme);
-    if (has('6.1')) tg.BackButton.onClick(() => closeSheet());
+    if (has('6.1')) tg.BackButton.onClick(onBack);
 
     try {
       await loadBoot();
-      renderTabbar();
-      render({ keepScroll: false });
-      await loadDays();
-      render();
-      renderTabbar();
-      loadPending().then(renderTabbar).catch(() => {});
     } catch (e) {
       return handleError(e);
     }
+    // режим: из ссылки (?role=…), иначе роль, выбранная раньше в боте или здесь
+    const want = new URLSearchParams(location.search).get('role');
+    let mode = want === 'client' || (want === 'master' && S.boot.can_master) ? want : S.boot.role;
+    if (!S.boot.can_master) mode = 'client';
+    if (mode) await setMode(mode, { sync: mode !== S.boot.role });
+    else { renderTabbar(); render({ keepScroll: false }); }
 
-    // свежие данные, когда мастер возвращается в кабинет, и раз в минуту
+    // свежие данные, когда человек возвращается в приложение, и раз в минуту
     const refreshNow = () => { if (!stack.length) { loadBoot().then(() => refreshTab(S.tab)).catch(() => {}); } };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
     if (has('8.0')) tg.onEvent('activated', refreshNow);

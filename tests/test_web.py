@@ -1,4 +1,4 @@
-"""Кабинет мастера (Mini App): подпись Telegram, заявки, ручная запись, график, клиенты."""
+"""Мини-приложение: подпись Telegram, роли, запись клиента, заявки, ручная запись, график, клиенты."""
 
 import hashlib
 import hmac
@@ -16,7 +16,7 @@ from bot.salon import SALON
 from bot.ui import today
 from bot.web import create_web_app
 from tests.conftest import MASTER_ID
-from tests.test_flow import book
+from tests.test_flow import book, start_as_client
 
 
 def init_data(token: str, user_id: int, first_name: str = "Анна", auth_date: int | None = None) -> str:
@@ -87,9 +87,15 @@ async def test_auth_is_required(env, web):
     assert boot["is_admin"] and not boot["sandbox"] and boot["user"]["first_name"] == "Анна"
     assert len(boot["services"]) == len(SALON.services)
 
-    # без демо-режима посторонний не попадёт в кабинет
+    # без демо-режима обычный человек — клиент: запись работает, кабинет мастера закрыт
     private = await web(replace(env["settings"], demo_mode=False))
-    await Api(private, token, 42).get("/bootstrap", status=403)
+    stranger = Api(private, token, 42)
+    boot = await stranger.get("/bootstrap")
+    assert boot["role"] == "client" and not boot["can_master"] and boot["stats"] is None
+    for path in ("/days", "/pending", "/clients", "/schedule", "/slots?day=2030-01-01&services=mani"):
+        assert (await stranger.get(path, status=403))["code"] == "forbidden"
+    await stranger.put("/role", {"role": "master"}, status=403)
+    assert (await stranger.get("/client/bookings"))["upcoming"] == []
 
 
 async def test_static_page(web):
@@ -161,7 +167,7 @@ async def test_manual_booking(env, client, web):
     assert [b["id"] for b in day["bookings"]] == [created["id"]]
 
     # клиент в боте это время больше не видит
-    await client.send("/start")
+    await start_as_client(client)
     await client.press("Записаться")
     await client.press("Маникюр без покрытия")
     await client.press("Далее")
@@ -244,21 +250,100 @@ async def test_bot_offers_mini_app_when_url_is_set(env, client):
 
     from bot.app import setup_menu_button
 
-    settings = replace(env["settings"], webapp_url="https://cabinet.example.com")
+    settings = replace(env["settings"], webapp_url="https://app.example.com")
     env["dp"]["settings"] = settings
     await client.send("/master")
     button = next(b for b in client.buttons() if b.web_app)
-    assert button.text == "Открыть кабинет мастера" and button.web_app.url == "https://cabinet.example.com"
+    assert button.text == "Открыть кабинет мастера" and button.web_app.url == "https://app.example.com?role=master"
+    await client.press("Режим клиента")
+    button = next(b for b in client.buttons() if b.web_app)
+    assert button.text == "Записаться в приложении" and button.web_app.url == "https://app.example.com?role=client"
 
-    await setup_menu_button(env["bot"], settings)                       # демо: кнопка «Кабинет» у всех
+    await setup_menu_button(env["bot"], settings)       # кнопка «Приложение» у всех: режим выберет роль
     call = [c for c in env["session"].calls if isinstance(c, SetChatMenuButton)][-1]
-    assert call.chat_id is None and call.menu_button.web_app.url == "https://cabinet.example.com"
-
-    await setup_menu_button(env["bot"], replace(settings, demo_mode=False))  # иначе — только мастеру
-    calls = [c for c in env["session"].calls if isinstance(c, SetChatMenuButton)]
-    assert calls[-1].chat_id == MASTER_ID and calls[-2].menu_button.type == "default"
+    assert call.chat_id is None and call.menu_button.text == "Приложение"
+    assert call.menu_button.web_app.url == "https://app.example.com"
 
 
 async def test_no_mini_app_button_without_url(env, client):
     await client.send("/master")
     assert not any(b.web_app for b in client.buttons())
+    await client.press("Режим клиента")
+    assert not any(b.web_app for b in client.buttons())
+
+
+# ── клиент в мини-приложении ─────────────────────────────────────────────
+
+
+async def test_client_books_in_mini_app(env, web):
+    s, settings, token = env["session"], env["settings"], env["settings"].bot_token
+    http = await web()
+    anna, master = Api(http, token, 42), Api(http, token, MASTER_ID)
+
+    boot = await anna.get("/bootstrap")
+    assert boot["role"] is None and boot["can_master"], "в демо роль выбирают при первом запуске"
+    assert boot["profile"] == {"name": None, "phone": None}
+    assert boot["salon"]["schedule"] and boot["services"][0]["description"] and boot["services"][0]["emoji"]
+    assert (await anna.put("/role", {"role": "client"}))["role"] == "client"
+    assert await env["db"].get_role(42) == "client"
+
+    slots = await anna.get("/client/slots?services=mani_gel,brows")
+    assert slots["duration"] == 180 and slots["price"] == 3700 and len(slots["days"]) == settings.booking_days
+    day = next(d for d in slots["days"] if d["starts"])
+    start = day["starts"][0]
+    assert not any(d["starts"] for d in slots["days"] if d["off"])
+    await anna.get("/client/slots?services=extension,mani_gel,pedi,brow_lami,mani,brows", status=400)
+
+    body = {"services": ["mani_gel", "brows"], "day": day["day"], "start": start, "name": "Анна", "phone": "89001234567"}
+    await anna.post("/client/bookings", {**body, "phone": "12"}, status=400)
+    await anna.post("/client/bookings", {**body, "name": ""}, status=400)
+    created = (await anna.post("/client/bookings", body))["booking"]
+    assert created["status"] == "pending" and created["title"] == "Маникюр + гель-лак + Коррекция и окрашивание бровей"
+    assert "Заявка отправлена" in "".join(s.texts_to(42)), "подтверждение пришло и в чат с ботом"
+    assert "Новая запись" in s.texts_to(MASTER_ID)[-1], "мастер получил карточку с кнопками"
+    assert (await anna.post("/client/bookings", body, status=409))["code"] == "slot_taken"
+
+    boot = await anna.get("/bootstrap")
+    assert boot["profile"] == {"name": "Анна", "phone": "+7 900 123-45-67"}, "контакты запомнились"
+    mine = await anna.get("/client/bookings")
+    assert [b["id"] for b in mine["upcoming"]] == [created["id"]] and mine["history"] == []
+
+    # мастер подтверждает в кабинете — клиент видит статус в приложении
+    await master.post(f"/bookings/{created['id']}/confirm")
+    assert (await anna.get("/client/bookings"))["upcoming"][0]["status"] == "confirmed"
+
+    # отменить чужую запись нельзя, свою — можно; мастеру приходит уведомление
+    await Api(http, token, 77).post(f"/client/bookings/{created['id']}/cancel", status=404)
+    cancelled = (await anna.post(f"/client/bookings/{created['id']}/cancel"))["booking"]
+    assert cancelled["status"] == "cancelled" and cancelled["cancelled_by"] == "client"
+    assert any("Клиент отменил запись" in t for t in s.texts_to(MASTER_ID))
+    await anna.post(f"/client/bookings/{created['id']}/cancel", status=409)
+    mine = await anna.get("/client/bookings")
+    assert mine["upcoming"] == [] and mine["history"][0]["status"] == "cancelled"
+    assert start in next(d for d in (await anna.get("/client/slots?services=mani_gel,brows"))["days"]
+                         if d["day"] == day["day"])["starts"], "время снова свободно"
+
+
+async def test_client_booking_limit_in_mini_app(env, web):
+    settings, token = env["settings"], env["settings"].bot_token
+    anna = Api(await web(), token, 42)
+    days = [d for d in (await anna.get("/client/slots?services=mani"))["days"] if d["starts"]]
+    for d in days[: settings.max_active_per_user]:
+        await anna.post("/client/bookings", {"services": ["mani"], "day": d["day"], "start": d["starts"][0],
+                                             "name": "Анна", "phone": "+79001234567"})
+    extra = days[settings.max_active_per_user]
+    data = await anna.post("/client/bookings", {"services": ["mani"], "day": extra["day"], "start": extra["starts"][0],
+                                                "name": "Анна", "phone": "+79001234567"}, status=409)
+    assert data["code"] == "too_many"
+
+
+async def test_role_switch_in_mini_app_changes_bot_menu(env, client, web):
+    s, token = env["session"], env["settings"].bot_token
+    anna = Api(await web(), token, 42)
+    await anna.put("/role", {"role": "master"})
+    await client.send("/start")
+    assert "Панель мастера" in s.texts_to(42)[-1]
+    await anna.put("/role", {"role": "client"})
+    await client.send("/start")
+    assert "Записаться" in [b.text for b in client.buttons()]
+    await anna.put("/role", {"role": "boss"}, status=403)

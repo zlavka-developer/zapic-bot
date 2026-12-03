@@ -38,6 +38,7 @@ COMMANDS = [
     BotCommand(command="book", description="Записаться"),
     BotCommand(command="my", description="Мои записи"),
     BotCommand(command="master", description="Панель мастера"),
+    BotCommand(command="role", description="Сменить роль: клиент или мастер"),
 ]
 
 
@@ -79,19 +80,16 @@ async def setup_profile(bot: Bot) -> None:
 
 
 async def setup_menu_button(bot: Bot, settings: Settings) -> None:
-    """Кнопка «Кабинет» слева от поля ввода. В демо — у всех, иначе только у мастеров."""
+    """Кнопка «Приложение» слева от поля ввода — у всех. Мини-приложение само откроется в режиме
+    своей роли: клиенту — запись, мастеру — кабинет."""
     try:
         if not settings.webapp_url:
+            await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
             return
-        button = MenuButtonWebApp(text="Кабинет", web_app=WebAppInfo(url=settings.webapp_url))
-        if settings.demo_mode:
-            await bot.set_chat_menu_button(menu_button=button)
-            return
-        await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
-        for admin_id in settings.admin_ids:
-            await bot.set_chat_menu_button(chat_id=admin_id, menu_button=button)
+        button = MenuButtonWebApp(text="Приложение", web_app=WebAppInfo(url=settings.webapp_url))
+        await bot.set_chat_menu_button(menu_button=button)
     except TelegramAPIError as e:
-        log.warning("Не удалось поставить кнопку кабинета: %s", e)
+        log.warning("Не удалось поставить кнопку мини-приложения: %s", e)
 
 
 async def on_startup(bot: Bot, dispatcher: Dispatcher, db: Database, settings: Settings, salon: Salon) -> None:

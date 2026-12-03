@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
 from aiogram import F, Router
 from aiogram.filters import Command
@@ -11,40 +11,16 @@ from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as K
 from .. import texts as T
+from ..actions import TooMany, available_days, available_starts, book_as_client
 from ..config import Settings
 from ..db import Database, SlotTaken
 from ..salon import Combo, Salon
-from ..schedule import Schedule, schedule_for
-from ..ui import remove_reply_keyboard, send_master_cards, show, today
-from ..utils import clean_name, free_starts, minutes_of, normalize_phone, now_local
+from ..schedule import schedule_for
+from ..ui import remove_reply_keyboard, show, today
+from ..utils import clean_name, normalize_phone
 from .states import BookingForm
 
 router = Router(name="booking")
-
-
-# ── вычисление свободного времени ────────────────────────────────────────
-
-
-async def available_starts(db: Database, settings: Settings, salon: Salon, combo: Combo, d: date,
-                           user_id: int, schedule: Schedule | None = None) -> list[int]:
-    """Свободные времена начала: график мастера минус записи и закрытые часы."""
-    schedule = schedule or await schedule_for(db, settings, salon, user_id)
-    busy = await db.busy_intervals(d.isoformat()) + schedule.blocked(d)
-    return free_starts(
-        schedule.hours(d), d, combo.duration, busy, now_local(settings.tz),
-        step=settings.slot_step, lead_minutes=settings.min_lead_minutes,
-    )
-
-
-async def available_days(db: Database, settings: Settings, salon: Salon, combo: Combo, user_id: int) -> list[date]:
-    schedule = await schedule_for(db, settings, salon, user_id)
-    start = today(settings)
-    days = []
-    for i in range(settings.booking_days):
-        d = start + timedelta(days=i)
-        if await available_starts(db, settings, salon, combo, d, user_id, schedule):
-            days.append(d)
-    return days
 
 
 # ── экраны ───────────────────────────────────────────────────────────────
@@ -262,10 +238,7 @@ def _is_cancel(text: str | None) -> bool:
 async def on_phone_cancel(message: Message, state: FSMContext, settings: Settings) -> None:
     await state.clear()
     await remove_reply_keyboard(message.bot, message.chat.id)
-    await message.answer(
-        T.booking_cancelled_by_user(),
-        reply_markup=K.main_menu(settings.can_open_panel(message.from_user.id), settings.demo_mode),
-    )
+    await message.answer(T.booking_cancelled_by_user(), reply_markup=K.client_menu(settings, message.from_user.id))
 
 
 @router.message(BookingForm.phone, F.contact)
@@ -303,48 +276,31 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
     if combo is None:
         return await expired(cb, state, salon)
 
-    now = now_local(settings.tz)
-    upcoming = await db.user_upcoming(cb.from_user.id, now.date().isoformat(), minutes_of(now))
-    if len(upcoming) >= settings.max_active_per_user:
-        await state.clear()
-        await show(cb, T.too_many(settings.max_active_per_user), K.my_bookings_kb(upcoming))
-        return await cb.answer()
-
     d = date.fromisoformat(data["day"])
-    if data["start"] not in await available_starts(db, settings, salon, combo, d, cb.from_user.id):
-        await show_times(cb, state, db, settings, salon, combo, d, prefix=T.slot_taken())
-        return await cb.answer()
     try:
-        booking_id = await db.create_booking(
-            user_id=cb.from_user.id,
-            username=cb.from_user.username,
-            client_name=data["name"],
-            phone=data["phone"],
-            service_id=combo.id,
-            service_title=combo.title,
-            price=combo.price,
-            duration=combo.duration,
-            day=data["day"],
-            start_min=data["start"],
+        booking = await book_as_client(
+            cb.bot, db, settings, salon, user_id=cb.from_user.id, username=cb.from_user.username,
+            combo=combo, d=d, start=data["start"], name=data["name"], phone=data["phone"],
         )
+    except TooMany as e:
+        await state.clear()
+        await show(cb, T.too_many(settings.max_active_per_user), K.my_bookings_kb(e.upcoming))
+        return await cb.answer()
     except SlotTaken:
         await show_times(cb, state, db, settings, salon, combo, d, prefix=T.slot_taken())
         return await cb.answer()
 
     await state.clear()
-    booking = await db.get_booking(booking_id)
     details = T.booking_details(
         booking.service_title, booking.price, booking.duration, booking.day, booking.start_min,
         today(settings), booking.client_name, booking.phone,
     )
     await show(cb, T.booking_sent(details), K.after_booking_kb())
     await cb.answer("Заявка отправлена мастеру")
-    await send_master_cards(cb.bot, db, settings, booking)
 
 
 @router.callback_query(K.Flow.filter(F.action == "cancel"))
 async def on_cancel(cb: CallbackQuery, state: FSMContext, settings: Settings) -> None:
     await state.clear()
-    await show(cb, T.booking_cancelled_by_user(),
-               K.main_menu(settings.can_open_panel(cb.from_user.id), settings.demo_mode))
+    await show(cb, T.booking_cancelled_by_user(), K.client_menu(settings, cb.from_user.id))
     await cb.answer()

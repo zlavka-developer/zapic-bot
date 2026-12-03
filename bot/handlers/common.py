@@ -1,4 +1,4 @@
-"""Старт, главное меню и информационные разделы."""
+"""Старт, выбор роли (клиент / мастер), главное меню и информационные разделы."""
 
 from __future__ import annotations
 
@@ -12,16 +12,14 @@ from .. import texts as T
 from ..config import Settings
 from ..db import Database
 from ..emoji import E
+from ..roles import MASTER, can_be_master, resolve_role, switch_role
 from ..salon import Salon
 from ..schedule import schedule_for
 from ..ui import remove_reply_keyboard, show
+from .master import render_panel
 from .states import BookingForm
 
 router = Router(name="common")
-
-
-def main_menu_kb(settings: Settings, user_id: int):
-    return K.main_menu(show_panel=settings.can_open_panel(user_id), demo=settings.demo_mode)
 
 
 async def _reset(message_or_cb, state: FSMContext) -> None:
@@ -30,22 +28,67 @@ async def _reset(message_or_cb, state: FSMContext) -> None:
     await state.clear()
 
 
+def _first_name(event: Message | CallbackQuery) -> str:
+    return event.from_user.first_name or "друг"
+
+
+async def show_home(event: Message | CallbackQuery, db: Database, settings: Settings, salon: Salon,
+                    greet: bool = False) -> None:
+    """Главный экран своей роли: выбор роли, меню клиента или панель мастера."""
+    uid = event.from_user.id
+    role = await resolve_role(db, settings, uid)
+    if role is None:
+        await show(event, T.role_choice(salon, _first_name(event), settings.demo_mode), K.role_kb())
+    elif role == MASTER:
+        await render_panel(event, db, settings)
+    elif greet:
+        await show(event, T.welcome(salon, _first_name(event), settings.demo_mode), K.client_menu(settings, uid))
+    else:
+        await show(event, T.menu(salon), K.client_menu(settings, uid))
+
+
 @router.message(CommandStart())
 @router.message(Command("help"))
 async def cmd_start(message: Message, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
     await _reset(message, state)
     user = message.from_user
     await db.upsert_user(user.id, user.username, user.full_name)
-    await message.answer(
-        T.welcome(salon, user.first_name or "друг", settings.demo_mode),
-        reply_markup=main_menu_kb(settings, user.id),
-    )
+    await show_home(message, db, settings, salon, greet=True)
 
 
 @router.message(Command("menu"))
-async def cmd_menu(message: Message, state: FSMContext, settings: Settings, salon: Salon) -> None:
+async def cmd_menu(message: Message, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
     await _reset(message, state)
-    await message.answer(T.menu(salon), reply_markup=main_menu_kb(settings, message.from_user.id))
+    await show_home(message, db, settings, salon)
+
+
+# ── роль ─────────────────────────────────────────────────────────────────
+
+
+@router.message(Command("role"))
+async def cmd_role(message: Message, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
+    await _reset(message, state)
+    uid = message.from_user.id
+    if not can_be_master(settings, uid):
+        await message.answer(T.master_only(), reply_markup=K.client_menu(settings, uid))
+        return
+    role = await resolve_role(db, settings, uid)
+    await message.answer(T.role_choice(salon, _first_name(message), settings.demo_mode), reply_markup=K.role_kb(role))
+
+
+@router.callback_query(K.Role.filter())
+async def on_role(cb: CallbackQuery, callback_data: K.Role, state: FSMContext,
+                  db: Database, settings: Settings, salon: Salon) -> None:
+    uid = cb.from_user.id
+    if not await switch_role(db, settings, uid, callback_data.role):
+        return await cb.answer("Режим мастера доступен только мастеру", show_alert=True)
+    await _reset(cb, state)
+    if callback_data.role == MASTER:
+        await render_panel(cb, db, settings)
+        await cb.answer("Вы в режиме мастера")
+    else:
+        await show(cb, T.welcome(salon, _first_name(cb), settings.demo_mode), K.client_menu(settings, uid))
+        await cb.answer("Вы в режиме клиента")
 
 
 @router.message(Command("id"))
@@ -57,9 +100,9 @@ async def cmd_id(message: Message) -> None:
 
 
 @router.callback_query(K.Menu.filter(F.action == "home"))
-async def on_home(cb: CallbackQuery, state: FSMContext, settings: Settings, salon: Salon) -> None:
+async def on_home(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
     await _reset(cb, state)
-    await show(cb, T.menu(salon), main_menu_kb(settings, cb.from_user.id))
+    await show_home(cb, db, settings, salon)
     await cb.answer()
 
 

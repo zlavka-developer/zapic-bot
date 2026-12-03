@@ -8,6 +8,7 @@ from aiogram.methods import AnswerCallbackQuery
 from bot import keyboards as K
 from bot.ui import today
 from tests.conftest import MASTER_ID
+from tests.test_flow import start_as_client
 
 
 def working_day(settings, offset=2):
@@ -20,7 +21,7 @@ def working_day(settings, offset=2):
 
 async def client_starts(client, day, service="Маникюр без покрытия"):
     """Какое время начала клиент видит на этот день (None — дня нет в списке)."""
-    await client.send("/start")
+    await start_as_client(client)
     await client.press("Записаться")
     await client.press(service)
     await client.press("Далее")

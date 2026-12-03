@@ -1,13 +1,13 @@
-"""Действия с записями, общие для бота и кабинета мастера (Mini App).
+"""Действия с записями, общие для бота и мини-приложения.
 
-Подтверждение, отклонение и отмена записи идут через одни и те же функции, поэтому клиент
-получает одинаковые уведомления, а карточки заявок в чате мастера обновляются, откуда бы
-мастер ни нажал кнопку.
+Запись, подтверждение, отклонение и отмена идут через одни и те же функции, поэтому уведомления
+одинаковые, а карточки заявок в чате мастера обновляются, откуда бы ни нажали кнопку —
+из чата с ботом или из мини-приложения.
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 from aiogram import Bot
 
@@ -16,9 +16,87 @@ from . import texts as T
 from .config import Settings
 from .db import ACTIVE, Booking, Database, SlotTaken
 from .salon import Combo, Salon
-from .schedule import load_schedule, owner_for
-from .ui import refresh_master_cards, safe_send, today
-from .utils import free_starts, now_local
+from .schedule import Schedule, load_schedule, owner_for, schedule_for
+from .ui import notify_masters, refresh_master_cards, safe_send, send_master_cards, today
+from .utils import free_starts, minutes_of, now_local
+
+
+class TooMany(Exception):
+    """У клиента уже максимум активных записей."""
+
+    def __init__(self, upcoming: list[Booking]) -> None:
+        super().__init__("too many active bookings")
+        self.upcoming = upcoming
+
+
+# ── клиент ───────────────────────────────────────────────────────────────
+
+
+async def available_starts(db: Database, settings: Settings, salon: Salon, combo: Combo, d: date,
+                           user_id: int, schedule: Schedule | None = None) -> list[int]:
+    """Свободные времена начала: график мастера минус записи и закрытые часы."""
+    schedule = schedule or await schedule_for(db, settings, salon, user_id)
+    busy = await db.busy_intervals(d.isoformat()) + schedule.blocked(d)
+    return free_starts(
+        schedule.hours(d), d, combo.duration, busy, now_local(settings.tz),
+        step=settings.slot_step, lead_minutes=settings.min_lead_minutes,
+    )
+
+
+async def client_slots(db: Database, settings: Settings, salon: Salon, combo: Combo,
+                       user_id: int) -> list[tuple[date, list[int]]]:
+    """Все дни, открытые для записи, и свободное время в каждом (пустой список — всё занято)."""
+    schedule = await schedule_for(db, settings, salon, user_id)
+    start = today(settings)
+    result = []
+    for i in range(settings.booking_days):
+        d = start + timedelta(days=i)
+        result.append((d, await available_starts(db, settings, salon, combo, d, user_id, schedule)))
+    return result
+
+
+async def available_days(db: Database, settings: Settings, salon: Salon, combo: Combo, user_id: int) -> list[date]:
+    return [d for d, starts in await client_slots(db, settings, salon, combo, user_id) if starts]
+
+
+async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salon, *, user_id: int,
+                         username: str | None, combo: Combo, d: date, start: int, name: str, phone: str,
+                         confirm_in_chat: bool = False) -> Booking:
+    """Клиент записывается: проверки, заявка в базе, карточка мастеру. SlotTaken / TooMany — отказ.
+
+    confirm_in_chat — прислать клиенту в чат с ботом «Заявка отправлена» (когда записались из мини-приложения).
+    """
+    now = now_local(settings.tz)
+    upcoming = await db.user_upcoming(user_id, now.date().isoformat(), minutes_of(now))
+    if len(upcoming) >= settings.max_active_per_user:
+        raise TooMany(upcoming)
+    if start not in await available_starts(db, settings, salon, combo, d, user_id):
+        raise SlotTaken
+    booking_id = await db.create_booking(
+        user_id=user_id, username=username, client_name=name, phone=phone,
+        service_id=combo.id, service_title=combo.title, price=combo.price, duration=combo.duration,
+        day=d.isoformat(), start_min=start,
+    )
+    booking = await db.get_booking(booking_id)
+    if confirm_in_chat:
+        details = T.booking_details(booking.service_title, booking.price, booking.duration, booking.day,
+                                    booking.start_min, today(settings), booking.client_name, booking.phone)
+        await safe_send(bot, user_id, T.booking_sent(details), K.after_booking_kb())
+    await send_master_cards(bot, db, settings, booking)
+    return booking
+
+
+async def cancel_by_client(bot: Bot, db: Database, settings: Settings, booking: Booking) -> bool:
+    """Клиент отменяет свою запись: время освобождается, мастеру приходит уведомление."""
+    changed = await db.set_status(booking.id, "cancelled", from_statuses=ACTIVE, cancelled_by="client")
+    if changed:
+        await refresh_master_cards(bot, db, settings, booking.id)
+        booking = await db.get_booking(booking.id)
+        await notify_masters(bot, settings, booking, T.master_client_cancelled(booking, today(settings)))
+    return changed
+
+
+# ── мастер ───────────────────────────────────────────────────────────────
 
 
 def scope_for(settings: Settings, user_id: int) -> int | None:

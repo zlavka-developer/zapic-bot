@@ -60,6 +60,12 @@ class Settings:
     def can_open_panel(self, user_id: int) -> bool:
         return self.demo_mode or self.is_admin(user_id)
 
+    def webapp_link(self, role: str | None = None) -> str | None:
+        """Адрес мини-приложения. role — в каком режиме его открыть: client или master."""
+        if not self.webapp_url or not role:
+            return self.webapp_url
+        return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}role={role}"
+
 
 def _webapp_url() -> str | None:
     """Адрес кабинета: WEBAPP_URL или домен, который Railway выдал сервису."""

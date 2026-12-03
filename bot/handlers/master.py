@@ -15,6 +15,7 @@ from ..actions import can_manage, decide, scope_for
 from ..config import Settings
 from ..db import Booking, Database
 from ..emoji import E
+from ..roles import MASTER, switch_role
 from ..salon import Salon
 from ..schedule import Schedule, schedule_for
 from ..ui import remove_reply_keyboard, safe_send, show, today
@@ -54,8 +55,8 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
     text = f"{E.briefcase} <b>Панель мастера</b>\n"
     if settings.demo_mode and scope is not None:
         text += (
-            f"\n{E.robot} <i>Демо-режим: вы видите свои тестовые записи и несколько примеров. "
-            f"Настоящий мастер видит здесь всех клиентов.</i>\n"
+            f"\n{E.robot} <i>Демо, вы в режиме мастера: здесь ваши тестовые записи и несколько примеров. "
+            f"Настоящий мастер видит всех клиентов. Чтобы записаться самому — «Режим клиента».</i>\n"
         )
     if settings.webapp_url:
         text += f"\n{E.diamond} Всё то же самое — удобнее в <b>кабинете мастера</b>: кнопка ниже.\n"
@@ -65,7 +66,7 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
         f"\n{E.pending} Ждут подтверждения: <b>{len(pending)}</b>"
         f"\n{E.growth} Ожидаемая выручка за 7 дней: <b>{fmt_price(revenue)}</b>"
     )
-    await show(event, text, K.master_panel_kb(len(pending), settings.demo_mode, settings.webapp_url))
+    await show(event, text, K.master_panel_kb(len(pending), settings.demo_mode, settings.webapp_link(MASTER)))
 
 
 async def _guard(cb: CallbackQuery, settings: Settings) -> bool:
@@ -83,6 +84,7 @@ async def cmd_master(message: Message, state: FSMContext, db: Database, settings
     if await state.get_state() == BookingForm.phone.state:
         await remove_reply_keyboard(message.bot, message.chat.id)
     await state.clear()
+    await switch_role(db, settings, message.from_user.id, MASTER)
     await render_panel(message, db, settings)
 
 
@@ -91,6 +93,7 @@ async def on_panel(cb: CallbackQuery, state: FSMContext, db: Database, settings:
     if not await _guard(cb, settings):
         return
     await state.clear()
+    await switch_role(db, settings, cb.from_user.id, MASTER)
     await render_panel(cb, db, settings)
     await cb.answer()
 

@@ -9,9 +9,10 @@ from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as K
 from .. import texts as T
+from ..actions import cancel_by_client
 from ..config import Settings
 from ..db import ACTIVE, Database
-from ..ui import notify_masters, refresh_master_cards, remove_reply_keyboard, show, today
+from ..ui import remove_reply_keyboard, show, today
 from ..utils import minutes_of, now_local
 from .states import BookingForm
 
@@ -63,12 +64,8 @@ async def on_cancel_yes(cb: CallbackQuery, callback_data: K.My, db: Database, se
     booking = await db.get_booking(callback_data.id)
     if booking is None or booking.user_id != cb.from_user.id:
         return await cb.answer("Запись не найдена", show_alert=True)
-    changed = await db.set_status(booking.id, "cancelled", from_statuses=ACTIVE, cancelled_by="client")
-    if not changed:
+    if not await cancel_by_client(cb.bot, db, settings, booking):
         await cb.answer("Эта запись уже неактивна", show_alert=True)
         return await render_my(cb, db, settings)
     await render_my(cb, db, settings, prefix=T.cancelled_ok())
     await cb.answer("Запись отменена")
-    await refresh_master_cards(cb.bot, db, settings, booking.id)
-    booking = await db.get_booking(booking.id)
-    await notify_masters(cb.bot, settings, booking, T.master_client_cancelled(booking, today(settings)))

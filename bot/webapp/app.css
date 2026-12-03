@@ -1,4 +1,4 @@
-/* Кабинет мастера — Telegram Mini App.
+/* Мини-приложение записи — Telegram Mini App: режим клиента и кабинет мастера.
    Фон и текст берутся из темы Telegram (светлая/тёмная), акцент — фирменный фиолетовый. */
 
 :root {
@@ -525,6 +525,155 @@ h1, h2, h3, p { margin: 0; }
   background: var(--sheet); border-top: 0.5px solid var(--sep);
 }
 .sheet-foot:empty { display: none; }
+
+/* ── выбор роли ───────────────────────────────────────────────────────── */
+
+.picker { padding-top: 26px; }
+.picker-head { text-align: center; padding: 6px 8px 22px; }
+.picker-logo {
+  width: 66px; height: 66px; margin: 0 auto 14px; border-radius: 22px;
+  display: grid; place-items: center; color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: var(--shadow-lg);
+}
+.picker-logo .ic { width: 32px; height: 32px; }
+.picker .hero-title { font-size: 28px; }
+.picker .hero-sub { max-width: 330px; margin-left: auto; margin-right: auto; }
+.role-card {
+  width: 100%; display: flex; align-items: center; gap: 14px;
+  padding: 16px 14px 16px 16px; border-radius: 22px;
+  background: var(--card); box-shadow: var(--shadow);
+}
+.role-card + .role-card { margin-top: 12px; }
+.role-ic {
+  width: 54px; height: 54px; border-radius: 18px; flex: none; align-self: flex-start;
+  display: grid; place-items: center; color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: 0 6px 18px rgba(111, 82, 237, 0.3);
+}
+.role-ic .ic { width: 27px; height: 27px; }
+.role-card.master .role-ic { background: linear-gradient(135deg, #22c38a, #0f9466); box-shadow: 0 6px 18px rgba(15, 148, 102, 0.28); }
+.role-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.role-title { font-size: 19px; font-weight: 740; letter-spacing: -0.01em; }
+.role-list { list-style: none; margin: 7px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--hint); }
+.role-list li { display: flex; align-items: center; gap: 7px; }
+.role-list .ic { color: var(--green); }
+.role-card .chev { color: var(--hint); opacity: 0.55; }
+.picker-foot { text-align: center; color: var(--hint); font-size: 13px; margin: 18px auto 0; max-width: 320px; line-height: 1.45; }
+
+.hero.stack { display: block; }
+.hero-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; margin-bottom: 2px; }
+.hero-top .hero-kicker { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.icon-btn.sm { width: 36px; height: 36px; }
+.role-pill {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap;
+  height: 36px; padding: 0 13px 0 11px; border-radius: 18px;
+  background: var(--card); color: var(--text); box-shadow: var(--shadow);
+  font-size: 13.5px; font-weight: 650;
+}
+.role-pill .ic { color: var(--accent); }
+.badge.soft { background: var(--accent); }
+
+/* ── клиент: запись ───────────────────────────────────────────────────── */
+
+.steps { display: flex; align-items: center; gap: 8px; margin: 0 2px 12px; font-size: 13px; font-weight: 600; color: var(--hint); }
+.steps span.on { color: var(--accent); }
+.steps i { flex: 1; height: 2px; border-radius: 1px; background: var(--fill-2); max-width: 46px; }
+.svc-lg { padding: 12px 14px 12px 12px; align-items: center; }
+.svc-emoji {
+  width: 46px; height: 46px; border-radius: 15px; flex: none;
+  display: grid; place-items: center; font-size: 23px; line-height: 1;
+  background: var(--fill);
+}
+.svc-emoji.sm { width: 36px; height: 36px; border-radius: 11px; font-size: 18px; }
+.svc.sel .svc-emoji { background: var(--card); }
+.svc-desc { font-size: 13px; color: var(--hint); margin-top: 2px; line-height: 1.35; }
+.svc-price { display: flex; align-items: baseline; gap: 8px; margin-top: 5px; font-size: 14px; }
+.svc-price b { font-weight: 720; font-variant-numeric: tabular-nums; }
+.svc-price span { color: var(--hint); font-size: 13px; }
+
+.cta-bar {
+  position: fixed; left: 0; right: 0; z-index: 15;
+  bottom: calc(var(--tabbar-h) + var(--safe-bottom));
+  padding: 18px 16px 12px;
+  background: linear-gradient(to top, var(--bg) 64%, transparent);
+  transform: translateY(calc(100% + 30px)); opacity: 0;
+  transition: transform 0.32s var(--ease), opacity 0.2s;
+  pointer-events: none;
+}
+.cta-bar.show { transform: none; opacity: 1; pointer-events: auto; }
+.btn.cta { max-width: 608px; margin: 0 auto; display: flex; justify-content: space-between; padding: 0 18px; }
+.cta-sum { font-size: 14px; font-weight: 600; opacity: 0.88; white-space: nowrap; }
+
+.hero-step { justify-content: flex-start; align-items: center; gap: 12px; }
+.picked {
+  width: 100%; display: flex; align-items: center; gap: 12px;
+  padding: 12px 14px; border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.picked-main { flex: 1; min-width: 0; }
+.picked-title { font-size: 15px; font-weight: 650; line-height: 1.3; }
+.picked-sub { font-size: 13px; color: var(--hint); margin-top: 2px; }
+.picked-edit { flex: none; color: var(--accent); font-size: 14px; font-weight: 650; }
+.tgroup + .tgroup { margin-top: 14px; }
+.tgroup-label { margin: 0 2px 7px; font-size: 13px; font-weight: 600; color: var(--hint); }
+
+.ticket {
+  display: flex; align-items: center; gap: 14px;
+  margin-bottom: 12px; padding: 14px; border-radius: var(--radius);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff;
+  box-shadow: var(--shadow-lg);
+}
+.ticket-date {
+  width: 56px; height: 60px; border-radius: 15px; flex: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, 0.18);
+}
+.ticket-date b { font-size: 24px; font-weight: 760; line-height: 1; }
+.ticket-date span { margin-top: 3px; font-size: 12px; font-weight: 650; text-transform: uppercase; opacity: 0.9; }
+.ticket-when { font-size: 14px; font-weight: 550; opacity: 0.88; }
+.ticket-time { font-size: 25px; font-weight: 760; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.fine { margin: 10px 4px 0; font-size: 13px; line-height: 1.4; color: var(--hint); }
+
+.done { text-align: center; padding: 0 12px 18px; }
+.done-ic {
+  width: 76px; height: 76px; margin: 0 auto 14px; border-radius: 50%;
+  display: grid; place-items: center; color: #fff; background: var(--green);
+  box-shadow: 0 10px 30px rgba(24, 160, 88, 0.35);
+  animation: pop 0.45s var(--ease);
+}
+.done-ic .ic { width: 38px; height: 38px; stroke-width: 2.6; }
+@keyframes pop { from { transform: scale(0.5); opacity: 0; } to { transform: none; opacity: 1; } }
+.done h3 { font-size: 22px; font-weight: 750; letter-spacing: -0.01em; }
+.done p { margin-top: 6px; font-size: 14.5px; color: var(--hint); }
+
+/* ── клиент: мои записи и салон ───────────────────────────────────────── */
+
+.my { padding: 14px; display: flex; flex-direction: column; gap: 12px; transition: opacity 0.3s, transform 0.3s var(--ease); }
+.my + .my { margin-top: 10px; }
+.my.leaving { opacity: 0; transform: translateX(40px); }
+.my-top { display: flex; align-items: center; gap: 12px; }
+.my-date {
+  width: 58px; height: 62px; border-radius: 16px; flex: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: var(--green-soft); color: var(--green);
+}
+.my-date.pending { background: var(--amber-soft); color: var(--amber); }
+.my-date b { font-size: 23px; font-weight: 760; line-height: 1; }
+.my-date span { margin-top: 3px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; }
+.my-main { flex: 1; min-width: 0; }
+.my-when { font-size: 16.5px; font-weight: 680; }
+.my-title { margin-top: 1px; font-size: 14px; color: var(--hint); }
+.my-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 14.5px; }
+.my-meta b { font-weight: 720; font-variant-numeric: tabular-nums; }
+.my-hint { display: flex; align-items: flex-start; gap: 7px; font-size: 13px; line-height: 1.4; color: var(--hint); }
+.my-hint .ic { margin-top: 2px; }
+.mini-btn {
+  width: 34px; height: 34px; border-radius: 50%; flex: none; margin-left: 4px;
+  display: grid; place-items: center; background: var(--accent-soft); color: var(--accent);
+}
+.row-note { margin-top: 2px; font-size: 13px; font-weight: 500; color: var(--hint); }
 
 /* ── прочее ───────────────────────────────────────────────────────────── */
 

@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS users (
     full_name   TEXT,
     name        TEXT,
     phone       TEXT,
-    created_at  TEXT NOT NULL
+    created_at  TEXT NOT NULL,
+    role        TEXT                         -- client / master: кем человек пользуется ботом
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
@@ -156,6 +157,10 @@ class Database:
             columns = {row[1] for row in await cur.fetchall()}
         if "created_by" not in columns:
             await self.conn.execute("ALTER TABLE bookings ADD COLUMN created_by INTEGER")
+        async with self.conn.execute("PRAGMA table_info(users)") as cur:
+            columns = {row[1] for row in await cur.fetchall()}
+        if "role" not in columns:
+            await self.conn.execute("ALTER TABLE users ADD COLUMN role TEXT")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -183,6 +188,18 @@ class Database:
             """INSERT INTO users(user_id, name, phone, created_at) VALUES (?, ?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, phone=excluded.phone""",
             (user_id, name, phone, utc_now_iso()),
+        )
+
+    async def get_role(self, user_id: int) -> str | None:
+        async with self.conn.execute("SELECT role FROM users WHERE user_id=?", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else None
+
+    async def set_role(self, user_id: int, role: str) -> None:
+        await self.conn.execute(
+            """INSERT INTO users(user_id, role, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET role=excluded.role""",
+            (user_id, role, utc_now_iso()),
         )
 
     # ── записи ───────────────────────────────────────────────────────────
@@ -274,6 +291,10 @@ class Database:
             "user_id=? AND status IN ('pending','confirmed') AND (day>? OR (day=? AND end_min>?))",
             (user_id, today, today, now_min),
         )
+
+    async def user_bookings(self, user_id: int, limit: int = 40) -> list[Booking]:
+        """Все записи клиента (любой статус), новые сверху."""
+        return await self._select("user_id=?", (user_id,), order=f"day DESC, start_min DESC LIMIT {int(limit)}")
 
     async def bookings_between(
         self, day_from: str, day_to: str, scope_user: int | None = None, statuses: tuple[str, ...] = ACTIVE

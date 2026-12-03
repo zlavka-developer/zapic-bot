@@ -11,10 +11,20 @@ from bot.utils import start_dt
 from tests.conftest import MASTER_ID
 
 
+async def start_as_client(client):
+    """/start и, если нужно, выбор роли «клиент» — на экране меню клиента."""
+    await client.send("/start")
+    labels = [b.text for b in client.buttons()]
+    if "Я клиент" in labels:
+        await client.press("Я клиент")
+    elif "Режим клиента" in labels:
+        await client.press("Режим клиента")
+
+
 async def book(client, service="Маникюр + гель-лак", phone="89001234567", extra=()):
     """Проходит весь сценарий записи и возвращает (день, время начала)."""
     s = client.session
-    await client.send("/start")
+    await start_as_client(client)
     await client.press("Записаться")
     for title in (service, *extra):
         await client.press(title)
@@ -36,15 +46,66 @@ async def book(client, service="Маникюр + гель-лак", phone="890012
 
 
 async def test_start_uses_premium_emoji(env, client):
+    s = env["session"]
     await client.send("/start")
-    first = env["session"].sent_to(42)[0]
+    first = s.sent_to(42)[0]
     assert isinstance(first, SendMessage)
-    assert '<tg-emoji emoji-id="' in first.text
-    buttons = [b for row in first.reply_markup.inline_keyboard for b in row]
+    assert '<tg-emoji emoji-id="' in first.text and "Кто вы?" in first.text
+    assert [b.text for b in client.buttons()] == ["Я клиент", "Я мастер"]
+    assert all(b.icon_custom_emoji_id for b in client.buttons())
+
+    await client.press("Я клиент")
+    buttons = client.buttons()
     assert all(b.icon_custom_emoji_id for b in buttons), "у каждой кнопки меню должна быть премиум-иконка"
     book_btn = next(b for b in buttons if b.text == "Записаться")
     assert book_btn.icon_custom_emoji_id == E.calendar.id and book_btn.style == "primary"
-    assert any(b.text.startswith("Панель мастера") for b in buttons)  # демо: панель доступна всем
+    assert "режиме клиента" in s.texts_to(42)[-1]
+    labels = [b.text for b in buttons]
+    assert "Перейти в режим мастера" in labels and not any("Панель мастера" in t for t in labels)
+
+
+async def test_role_choice_is_remembered_and_switchable(env, client):
+    s, db = env["session"], env["db"]
+    await client.send("/start")
+    await client.press("Я мастер")
+    assert "Панель мастера" in s.texts_to(42)[-1]
+    assert "Режим клиента" in [b.text for b in client.buttons()]
+    assert await db.get_role(42) == "master"
+
+    await client.send("/start")                      # роль запомнилась — сразу панель
+    assert "Панель мастера" in s.texts_to(42)[-1]
+    await client.press("Режим клиента")
+    assert "Здравствуйте" in s.texts_to(42)[-1] and await db.get_role(42) == "client"
+    await client.press("Мои записи")
+    await client.press("Главное меню")               # «домой» — в меню клиента
+    assert "Чем могу помочь?" in s.texts_to(42)[-1]
+
+    await client.send("/role")
+    assert [b.text for b in client.buttons()] == ["Я клиент · сейчас", "Я мастер"]
+    await client.press("Я мастер")
+    assert "Панель мастера" in s.texts_to(42)[-1]
+
+
+async def test_roles_without_demo(env, client, master):
+    from dataclasses import replace
+
+    from aiogram.methods import AnswerCallbackQuery
+
+    s = env["session"]
+    env["dp"]["settings"] = replace(env["settings"], demo_mode=False)
+    await client.send("/start")                      # обычный клиент — сразу меню записи, без выбора роли
+    labels = [b.text for b in client.buttons()]
+    assert "Записаться" in labels and "Перейти в режим мастера" not in labels
+    await client.send("/role")
+    assert "только мастеру" in s.texts_to(42)[-1]
+    await client.press_data("role:master")
+    answer = [c for c in s.calls if isinstance(c, AnswerCallbackQuery)][-1]
+    assert answer.show_alert and await env["db"].get_role(42) is None
+
+    await master.send("/start")                      # мастер из ADMIN_IDS — сразу панель
+    assert "Панель мастера" in s.texts_to(MASTER_ID)[-1]
+    await master.press("Режим клиента")              # и может посмотреть бота глазами клиента
+    assert "Перейти в режим мастера" in [b.text for b in master.buttons()]
 
 
 async def test_full_booking_flow(env, client, master):
@@ -86,7 +147,7 @@ async def test_full_booking_flow(env, client, master):
 async def test_busy_slot_hidden_for_other_clients(env, client):
     day, start = await book(client)
     other = type(client)(env["dp"], env["bot"], env["session"], user_id=77, name="Олег", username=None)
-    await other.send("/start")
+    await start_as_client(other)
     await other.press("Записаться")
     await other.press("Маникюр + гель-лак")
     await other.press("Далее")
@@ -237,6 +298,7 @@ async def test_premium_fallback_when_telegram_rejects_icons(env, client):
             return TelegramBadRequest(method=method, message="Bad Request: BUTTON_ICON_INVALID")
         return None
 
+    await env["db"].set_role(42, "client")
     s.fail = reject_icons
     try:
         await client.send("/start")

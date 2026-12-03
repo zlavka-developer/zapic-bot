@@ -13,12 +13,17 @@ from aiogram.types import (
     WebAppInfo,
 )
 
+from .config import Settings
 from .db import Booking
 from .emoji import PE, E, by_name, runtime
 from .salon import Salon
 from .utils import WEEKDAYS_SHORT, day_button_label, fmt_date_short, fmt_price, hm
 
 # ── callback-данные ──────────────────────────────────────────────────────
+
+
+class Role(CallbackData, prefix="role"):
+    role: str  # client | master
 
 
 class Menu(CallbackData, prefix="m"):
@@ -112,10 +117,30 @@ def home_btn() -> InlineKeyboardButton:
     return ib("Главное меню", E.home, cb=Menu(action="home"))
 
 
+# ── выбор роли ───────────────────────────────────────────────────────────
+
+
+def role_kb(current: str | None = None) -> InlineKeyboardMarkup:
+    mark = {current: " · сейчас"} if current else {}
+    return kb(
+        [ib("Я клиент" + mark.get("client", ""), E.person, cb=Role(role="client"), style="primary")],
+        [ib("Я мастер" + mark.get("master", ""), E.briefcase, cb=Role(role="master"), style="success")],
+    )
+
+
+def to_master_btn() -> InlineKeyboardButton:
+    return ib("Перейти в режим мастера", E.briefcase, cb=Role(role="master"))
+
+
+def to_client_btn() -> InlineKeyboardButton:
+    return ib("Режим клиента", E.person, cb=Role(role="client"))
+
+
 # ── экраны клиента ───────────────────────────────────────────────────────
 
 
-def main_menu(show_panel: bool, demo: bool) -> InlineKeyboardMarkup:
+def main_menu(can_master: bool, demo: bool, webapp: str | None = None) -> InlineKeyboardMarkup:
+    """Меню клиента."""
     rows: list = [
         [ib("Записаться", E.calendar, cb=Menu(action="book"), style="primary")],
         [ib("Мои записи", E.checkbox, cb=Menu(action="my")),
@@ -124,9 +149,15 @@ def main_menu(show_panel: bool, demo: bool) -> InlineKeyboardMarkup:
     ]
     if demo:
         rows[-1].append(ib("Что умеет бот", E.bulb, cb=Menu(action="about")))
-    if show_panel:
-        rows.append([ib("Панель мастера" + (" · демо" if demo else ""), E.briefcase, cb=Master(action="panel"))])
+    if webapp:
+        rows.append([ib("Записаться в приложении", E.diamond, web_app=webapp)])
+    if can_master:
+        rows.append([to_master_btn()])
     return kb(*rows)
+
+
+def client_menu(settings: Settings, user_id: int) -> InlineKeyboardMarkup:
+    return main_menu(settings.can_open_panel(user_id), settings.demo_mode, settings.webapp_link("client"))
 
 
 def services_kb(salon: Salon, selected: list[str] | tuple[str, ...] = ()) -> InlineKeyboardMarkup:
@@ -239,7 +270,7 @@ def contacts_kb(salon: Salon) -> InlineKeyboardMarkup:
 def about_kb(show_panel: bool) -> InlineKeyboardMarkup:
     rows: list = [[ib("Попробовать записаться", E.calendar, cb=Menu(action="book"), style="primary")]]
     if show_panel:
-        rows.append([ib("Открыть панель мастера", E.briefcase, cb=Master(action="panel"))])
+        rows.append([ib("Попробовать как мастер", E.briefcase, cb=Role(role="master"))])
     rows.append([home_btn()])
     return kb(*rows)
 
@@ -285,12 +316,16 @@ def master_panel_kb(pending_count: int, demo: bool, webapp_url: str | None = Non
     ]
     if demo:
         rows.append([ib("Прислать тестовое напоминание", E.remind, cb=Master(action="remind"))])
-    rows.append([ib("Обновить", E.refresh, cb=Master(action="panel")), home_btn()])
+    rows.append([ib("Обновить", E.refresh, cb=Master(action="panel")), to_client_btn()])
     return kb(*rows)
 
 
+def master_home_kb() -> InlineKeyboardMarkup:
+    return kb([ib("Панель мастера", E.briefcase, cb=Master(action="panel"), style="primary")], [to_client_btn()])
+
+
 def master_back_kb() -> InlineKeyboardMarkup:
-    return kb([ib("Панель мастера", E.back, cb=Master(action="panel")), home_btn()])
+    return kb([ib("Панель мастера", E.back, cb=Master(action="panel"))])
 
 
 def master_pending_kb(bookings: list[Booking]) -> InlineKeyboardMarkup:

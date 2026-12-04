@@ -17,7 +17,8 @@ from .config import Settings
 from .db import Booking
 from .emoji import PE, E, by_name, runtime
 from .salon import Salon
-from .utils import WEEKDAYS_SHORT, day_button_label, fmt_date_short, fmt_price, hm
+from .i18n import LANG_NAMES, LANGS, _, plural
+from .utils import cap, day_button_label, fmt_date_short, fmt_price, hm, wd_short
 
 # ── callback-данные ──────────────────────────────────────────────────────
 
@@ -77,6 +78,13 @@ class Remind(CallbackData, prefix="r"):
     id: int
 
 
+class Cfg(CallbackData, prefix="cfg"):
+    """Настройки: язык и часовой пояс."""
+
+    action: str  # menu | lang | tz | tzset
+    value: str = ""
+
+
 # ── конструкторы кнопок ─────────────────────────────────────────────────
 
 
@@ -116,26 +124,27 @@ def chunk(items: list, size: int) -> list[list]:
 
 
 def home_btn() -> InlineKeyboardButton:
-    return ib("Главное меню", E.home, cb=Menu(action="home"))
+    return ib(_("Главное меню"), E.home, cb=Menu(action="home"))
 
 
 # ── выбор роли ───────────────────────────────────────────────────────────
 
 
 def role_kb(current: str | None = None) -> InlineKeyboardMarkup:
-    mark = {current: " · сейчас"} if current else {}
+    mark = {current: " · " + _("сейчас")} if current else {}
     return kb(
-        [ib("Я клиент" + mark.get("client", ""), E.person, cb=Role(role="client"), style="primary")],
-        [ib("Я мастер" + mark.get("master", ""), E.briefcase, cb=Role(role="master"), style="success")],
+        [ib(_("Я клиент") + mark.get("client", ""), E.person, cb=Role(role="client"), style="primary")],
+        [ib(_("Я мастер") + mark.get("master", ""), E.briefcase, cb=Role(role="master"), style="success")],
+        [settings_btn()],
     )
 
 
 def to_master_btn() -> InlineKeyboardButton:
-    return ib("Перейти в режим мастера", E.briefcase, cb=Role(role="master"))
+    return ib(_("Перейти в режим мастера"), E.briefcase, cb=Role(role="master"))
 
 
 def to_client_btn() -> InlineKeyboardButton:
-    return ib("Режим клиента", E.person, cb=Role(role="client"))
+    return ib(_("Режим клиента"), E.person, cb=Role(role="client"))
 
 
 # ── экраны клиента ───────────────────────────────────────────────────────
@@ -144,17 +153,18 @@ def to_client_btn() -> InlineKeyboardButton:
 def main_menu(can_master: bool, demo: bool, webapp: str | None = None) -> InlineKeyboardMarkup:
     """Меню клиента."""
     rows: list = [
-        [ib("Записаться", E.calendar, cb=Menu(action="book"), style="primary")],
-        [ib("Мои записи", E.checkbox, cb=Menu(action="my")),
-         ib("Услуги и цены", E.wallet, cb=Menu(action="services"))],
-        [ib("Как нас найти", E.pin, cb=Menu(action="contacts"))],
+        [ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")],
+        [ib(_("Мои записи"), E.checkbox, cb=Menu(action="my")),
+         ib(_("Услуги и цены"), E.wallet, cb=Menu(action="services"))],
+        [ib(_("Как нас найти"), E.pin, cb=Menu(action="contacts"))],
     ]
     if demo:
-        rows[-1].append(ib("Что умеет бот", E.bulb, cb=Menu(action="about")))
+        rows[-1].append(ib(_("Что умеет бот"), E.bulb, cb=Menu(action="about")))
     if webapp:
-        rows.append([ib("Записаться в приложении", E.diamond, web_app=webapp)])
+        rows.append([ib(_("Записаться в приложении"), E.diamond, web_app=webapp)])
     if can_master:
         rows.append([to_master_btn()])
+    rows.append([settings_btn()])
     return kb(*rows)
 
 
@@ -167,49 +177,49 @@ def services_kb(salon: Salon, selected: list[str] | tuple[str, ...] = ()) -> Inl
     rows = []
     for s in salon.services:
         on = s.id in selected
-        rows.append([ib(f"{s.title} — {fmt_price(s.price)}", E.check if on else by_name(s.icon),
+        rows.append([ib(f"{_(s.title)} — {fmt_price(s.price)}", E.check if on else by_name(s.icon),
                         cb=Svc(id=s.id), style="success" if on else None)])
     combo = salon.combo(selected)
     if combo:
-        rows.append([ib(f"Далее · {fmt_price(combo.price)}", E.forward, cb=Flow(action="days"), style="primary")])
-    rows.append([ib("Назад", E.back, cb=Menu(action="home"))])
+        rows.append([ib(_("Далее") + f" · {fmt_price(combo.price)}", E.forward, cb=Flow(action="days"), style="primary")])
+    rows.append([ib(_("Назад"), E.back, cb=Menu(action="home"))])
     return kb(*rows)
 
 
 def days_kb(days: list[date], today: date) -> InlineKeyboardMarkup:
     buttons = [ib(day_button_label(d, today), cb=Day(day=d.isoformat())) for d in days]
     rows = chunk(buttons, 3)
-    rows.append([ib("К услугам", E.back, cb=Flow(action="services"))])
+    rows.append([ib(_("К услугам"), E.back, cb=Flow(action="services"))])
     return kb(*rows)
 
 
 def times_kb(starts: list[int]) -> InlineKeyboardMarkup:
     buttons = [ib(hm(t), cb=Slot(minute=t)) for t in starts]
     rows = chunk(buttons, 4)
-    rows.append([ib("Другой день", E.back, cb=Flow(action="days"))])
+    rows.append([ib(_("Другой день"), E.back, cb=Flow(action="days"))])
     return kb(*rows)
 
 
 def known_contacts_kb() -> InlineKeyboardMarkup:
     return kb(
-        [ib("Да, всё верно", E.check, cb=Flow(action="me"), style="success")],
-        [ib("Указать другие данные", E.edit, cb=Flow(action="other"))],
-        [ib("Другое время", E.back, cb=Flow(action="times"))],
+        [ib(_("Да, всё верно"), E.check, cb=Flow(action="me"), style="success")],
+        [ib(_("Указать другие данные"), E.edit, cb=Flow(action="other"))],
+        [ib(_("Другое время"), E.back, cb=Flow(action="times"))],
     )
 
 
 def ask_name_kb() -> InlineKeyboardMarkup:
-    return kb([ib("Другое время", E.back, cb=Flow(action="times"))])
+    return kb([ib(_("Другое время"), E.back, cb=Flow(action="times"))])
 
 
 def phone_request_kb() -> ReplyKeyboardMarkup:
-    button = KeyboardButton(text="Отправить мой номер", request_contact=True)
+    button = KeyboardButton(text=_("Отправить мой номер"), request_contact=True)
     if runtime.buttons:
         button.icon_custom_emoji_id = E.phone.id
     else:
         button.text = f"{E.phone.fb} {button.text}"
     return ReplyKeyboardMarkup(
-        keyboard=[[button], [KeyboardButton(text="Отменить запись")]],
+        keyboard=[[button], [KeyboardButton(text=_("Отменить запись"))]],
         resize_keyboard=True,
         one_time_keyboard=True,
         input_field_placeholder="+7 900 123-45-67",
@@ -218,83 +228,83 @@ def phone_request_kb() -> ReplyKeyboardMarkup:
 
 def summary_kb() -> InlineKeyboardMarkup:
     return kb(
-        [ib("Подтвердить запись", E.check, cb=Flow(action="confirm"), style="success")],
-        [ib("Изменить время", E.clock, cb=Flow(action="times")),
-         ib("Изменить данные", E.edit, cb=Flow(action="other"))],
-        [ib("Отменить", E.cross, cb=Flow(action="cancel"), style="danger")],
+        [ib(_("Подтвердить запись"), E.check, cb=Flow(action="confirm"), style="success")],
+        [ib(_("Изменить время"), E.clock, cb=Flow(action="times")),
+         ib(_("Изменить данные"), E.edit, cb=Flow(action="other"))],
+        [ib(_("Отменить"), E.cross, cb=Flow(action="cancel"), style="danger")],
     )
 
 
 def after_booking_kb() -> InlineKeyboardMarkup:
     return kb(
-        [ib("Мои записи", E.checkbox, cb=Menu(action="my")), home_btn()],
+        [ib(_("Мои записи"), E.checkbox, cb=Menu(action="my")), home_btn()],
     )
 
 
 def my_bookings_kb(bookings: list[Booking]) -> InlineKeyboardMarkup:
     rows: list = [
-        [ib(f"Отменить {fmt_date_short(b.day)}, {hm(b.start_min)}", E.trash, cb=My(action="ask", id=b.id))]
+        [ib(_("Отменить {when}", when=f"{fmt_date_short(b.day)}, {hm(b.start_min)}"), E.trash, cb=My(action="ask", id=b.id))]
         for b in bookings
     ]
-    rows.append([ib("Записаться ещё", E.plus_circle, cb=Menu(action="book")), home_btn()])
+    rows.append([ib(_("Записаться ещё"), E.plus_circle, cb=Menu(action="book")), home_btn()])
     return kb(*rows)
 
 
 def cancel_confirm_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb(
-        [ib("Да, отменить", E.trash, cb=My(action="yes", id=booking_id), style="danger")],
-        [ib("Нет, оставить", E.back, cb=My(action="keep", id=booking_id))],
+        [ib(_("Да, отменить"), E.trash, cb=My(action="yes", id=booking_id), style="danger")],
+        [ib(_("Нет, оставить"), E.back, cb=My(action="keep", id=booking_id))],
     )
 
 
 def empty_my_kb() -> InlineKeyboardMarkup:
-    return kb([ib("Записаться", E.calendar, cb=Menu(action="book"), style="primary")], [home_btn()])
+    return kb([ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")], [home_btn()])
 
 
 def services_info_kb() -> InlineKeyboardMarkup:
-    return kb([ib("Записаться", E.calendar, cb=Menu(action="book"), style="primary")], [home_btn()])
+    return kb([ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")], [home_btn()])
 
 
 def contacts_kb(salon: Salon) -> InlineKeyboardMarkup:
-    rows: list = [[ib("Показать на карте", E.pin, cb=Menu(action="map"))]]
+    rows: list = [[ib(_("Показать на карте"), E.pin, cb=Menu(action="map"))]]
     links = []
     if salon.telegram:
-        links.append(ib("Написать мастеру", E.plane, url=f"https://t.me/{salon.telegram}"))
+        links.append(ib(_("Написать мастеру"), E.plane, url=f"https://t.me/{salon.telegram}"))
     if salon.instagram:
         links.append(ib("Instagram", E.camera, url=f"https://instagram.com/{salon.instagram}"))
     if links:
         rows.append(links)
-    rows.append([ib("Записаться", E.calendar, cb=Menu(action="book"), style="primary")])
+    rows.append([ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")])
     rows.append([home_btn()])
     return kb(*rows)
 
 
 def about_kb(show_panel: bool) -> InlineKeyboardMarkup:
-    rows: list = [[ib("Попробовать записаться", E.calendar, cb=Menu(action="book"), style="primary")]]
+    rows: list = [[ib(_("Попробовать записаться"), E.calendar, cb=Menu(action="book"), style="primary")]]
     if show_panel:
-        rows.append([ib("Попробовать как мастер", E.briefcase, cb=Role(role="master"))])
+        rows.append([ib(_("Попробовать как мастер"), E.briefcase, cb=Role(role="master"))])
     rows.append([home_btn()])
     return kb(*rows)
 
 
 def declined_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb(
-        [ib("Выбрать другое время", E.calendar, cb=Rebook(id=booking_id), style="primary")],
+        [ib(_("Выбрать другое время"), E.calendar, cb=Rebook(id=booking_id), style="primary")],
         [home_btn()],
     )
 
 
 def confirmed_kb() -> InlineKeyboardMarkup:
     return kb(
-        [ib("Как нас найти", E.pin, cb=Menu(action="contacts")),
-         ib("Мои записи", E.checkbox, cb=Menu(action="my"))],
+        [ib(_("Как нас найти"), E.pin, cb=Menu(action="contacts")),
+         ib(_("Мои записи"), E.checkbox, cb=Menu(action="my"))],
     )
 
 
 def reminder_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb(
-        [ib("Приду", E.check, cb=Remind(action="yes", id=booking_id), style="success"),
-         ib("Отменить", E.cross, cb=Remind(action="no", id=booking_id), style="danger")],
+        [ib(_("Приду"), E.check, cb=Remind(action="yes", id=booking_id), style="success"),
+         ib(_("Отменить"), E.cross, cb=Remind(action="no", id=booking_id), style="danger")],
     )
 
 
@@ -303,31 +313,32 @@ def reminder_kb(booking_id: int) -> InlineKeyboardMarkup:
 
 def master_card_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb(
-        [ib("Подтвердить", E.check, cb=Master(action="accept", id=booking_id), style="success"),
-         ib("Отклонить", E.cross, cb=Master(action="decline", id=booking_id), style="danger")],
+        [ib(_("Подтвердить"), E.check, cb=Master(action="accept", id=booking_id), style="success"),
+         ib(_("Отклонить"), E.cross, cb=Master(action="decline", id=booking_id), style="danger")],
     )
 
 
 def master_panel_kb(pending_count: int, demo: bool, webapp_url: str | None = None) -> InlineKeyboardMarkup:
-    rows: list = [[ib("Открыть кабинет мастера", E.diamond, web_app=webapp_url, style="primary")]] if webapp_url else []
+    rows: list = [[ib(_("Открыть кабинет мастера"), E.diamond, web_app=webapp_url, style="primary")]] if webapp_url else []
     rows += [
-        [ib("Сегодня", E.sun, cb=Master(action="today")),
-         ib("Неделя", E.calendar, cb=Master(action="week"))],
-        [ib(f"Ждут подтверждения · {pending_count}", E.pending, cb=Master(action="pending"))],
-        [ib("Мой график", E.gear, cb=Sch(action="menu"))],
+        [ib(_("Сегодня"), E.sun, cb=Master(action="today")),
+         ib(_("Неделя"), E.calendar, cb=Master(action="week"))],
+        [ib(_("Ждут подтверждения") + f" · {pending_count}", E.pending, cb=Master(action="pending"))],
+        [ib(_("Мой график"), E.calendar, cb=Sch(action="menu")),
+         ib(_("Язык и пояс"), E.gear, cb=Cfg(action="menu"))],
     ]
     if demo:
-        rows.append([ib("Прислать тестовое напоминание", E.remind, cb=Master(action="remind"))])
-    rows.append([ib("Обновить", E.refresh, cb=Master(action="panel")), to_client_btn()])
+        rows.append([ib(_("Прислать тестовое напоминание"), E.remind, cb=Master(action="remind"))])
+    rows.append([ib(_("Обновить"), E.refresh, cb=Master(action="panel")), to_client_btn()])
     return kb(*rows)
 
 
 def master_home_kb() -> InlineKeyboardMarkup:
-    return kb([ib("Панель мастера", E.briefcase, cb=Master(action="panel"), style="primary")], [to_client_btn()])
+    return kb([ib(_("Панель мастера"), E.briefcase, cb=Master(action="panel"), style="primary")], [to_client_btn()])
 
 
 def master_back_kb() -> InlineKeyboardMarkup:
-    return kb([ib("Панель мастера", E.back, cb=Master(action="panel"))])
+    return kb([ib(_("Панель мастера"), E.back, cb=Master(action="panel"))])
 
 
 def master_pending_kb(bookings: list[Booking]) -> InlineKeyboardMarkup:
@@ -336,9 +347,9 @@ def master_pending_kb(bookings: list[Booking]) -> InlineKeyboardMarkup:
         rows.append([
             ib(f"#{b.id} {fmt_date_short(b.day)} {hm(b.start_min)}", E.check,
                cb=Master(action="accept", id=b.id), style="success"),
-            ib("Отклонить", E.cross, cb=Master(action="decline", id=b.id), style="danger"),
+            ib(_("Отклонить"), E.cross, cb=Master(action="decline", id=b.id), style="danger"),
         ])
-    rows.append([ib("Панель мастера", E.back, cb=Master(action="panel"))])
+    rows.append([ib(_("Панель мастера"), E.back, cb=Master(action="panel"))])
     return kb(*rows)
 
 
@@ -347,12 +358,12 @@ def master_pending_kb(bookings: list[Booking]) -> InlineKeyboardMarkup:
 
 def schedule_menu_kb(sandbox: bool) -> InlineKeyboardMarkup:
     rows: list = [
-        [ib("Часы по дням недели", E.clock, cb=Sch(action="week"))],
-        [ib("Закрыть день или часы", E.lock, cb=Sch(action="dates"))],
+        [ib(_("Часы по дням недели"), E.clock, cb=Sch(action="week"))],
+        [ib(_("Закрыть день или часы"), E.lock, cb=Sch(action="dates"))],
     ]
     if sandbox:
-        rows.append([ib("Вернуть исходный график", E.refresh, cb=Sch(action="reset"))])
-    rows.append([ib("Панель мастера", E.back, cb=Master(action="panel"))])
+        rows.append([ib(_("Вернуть исходный график"), E.refresh, cb=Sch(action="reset"))])
+    rows.append([ib(_("Панель мастера"), E.back, cb=Master(action="panel"))])
     return kb(*rows)
 
 
@@ -361,14 +372,13 @@ def schedule_week_kb(weekly: dict[int, tuple[int, int] | None],
     rows: list = []
     for wd in range(7):
         hours = weekly.get(wd)
-        label = WEEKDAYS_SHORT[wd].capitalize() + " · " + (f"{hm(hours[0])}–{hm(hours[1])}" if hours else "выходной")
+        label = cap(wd_short(wd)) + " · " + (f"{hm(hours[0])}–{hm(hours[1])}" if hours else _("выходной"))
         day_breaks = breaks.get(wd) if hours else None
         if day_breaks:
             label += (f" · ☕ {hm(day_breaks[0][0])}–{hm(day_breaks[0][1])}" if len(day_breaks) == 1
-                      else f" · ☕ {len(day_breaks)} перерыва" if len(day_breaks) < 5
-                      else f" · ☕ {len(day_breaks)} перерывов")
+                      else " · ☕ " + plural(len(day_breaks), "перерыв", "перерыва", "перерывов"))
         rows.append([ib(label, E.calendar if hours else E.moon, cb=Sch(action="wd", wd=wd))])
-    rows.append([ib("Мой график", E.back, cb=Sch(action="menu"))])
+    rows.append([ib(_("Мой график"), E.back, cb=Sch(action="menu"))])
     return kb(*rows)
 
 
@@ -377,24 +387,24 @@ def schedule_weekday_kb(wd: int, hours: tuple[int, int] | None, breaks: list[tup
     rows: list = []
     if offer_all:
         s, e = offer_all
-        rows.append([ib(f"☕ {hm(s)}–{hm(e)} — во все рабочие дни", cb=Sch(action="brkall", wd=wd, s=s, m=e),
+        rows.append([ib(f"☕ {hm(s)}–{hm(e)} — " + _("во все рабочие дни"), cb=Sch(action="brkall", wd=wd, s=s, m=e),
                         style="primary")])
     if hours:
-        rows.append([ib("Изменить часы работы", E.clock, cb=Sch(action="hours", wd=wd))])
-        rows.append([ib("☕ Добавить перерыв", cb=Sch(action="brk", wd=wd), style="success")])
-        rows += [[ib(f"Убрать перерыв {hm(s)}–{hm(e)}", E.cross, cb=Sch(action="brkdel", wd=wd, s=s, m=e))]
+        rows.append([ib(_("Изменить часы работы"), E.clock, cb=Sch(action="hours", wd=wd))])
+        rows.append([ib("☕ " + _("Добавить перерыв"), cb=Sch(action="brk", wd=wd), style="success")])
+        rows += [[ib(_("Убрать перерыв {range}", range=f"{hm(s)}–{hm(e)}"), E.cross, cb=Sch(action="brkdel", wd=wd, s=s, m=e))]
                  for s, e in breaks]
-        rows.append([ib("Сделать выходным", E.moon, cb=Sch(action="off", wd=wd), style="danger")])
+        rows.append([ib(_("Сделать выходным"), E.moon, cb=Sch(action="off", wd=wd), style="danger")])
     else:
-        rows.append([ib("Сделать рабочим днём", E.check, cb=Sch(action="hours", wd=wd), style="success")])
-    rows.append([ib("К дням недели", E.back, cb=Sch(action="week"))])
+        rows.append([ib(_("Сделать рабочим днём"), E.check, cb=Sch(action="hours", wd=wd), style="success")])
+    rows.append([ib(_("К дням недели"), E.back, cb=Sch(action="week"))])
     return kb(*rows)
 
 
 def schedule_start_kb(wd: int) -> InlineKeyboardMarkup:
     starts = [ib(hm(h * 60), cb=Sch(action="start", wd=wd, m=h * 60)) for h in range(6, 17)]
     rows: list = chunk(starts, 4)
-    rows.append([ib("Назад", E.back, cb=Sch(action="wd", wd=wd))])
+    rows.append([ib(_("Назад"), E.back, cb=Sch(action="wd", wd=wd))])
     return kb(*rows)
 
 
@@ -402,19 +412,19 @@ def schedule_end_kb(wd: int, start: int) -> InlineKeyboardMarkup:
     ends = [ib(hm(h * 60), cb=Sch(action="end", wd=wd, s=start, m=h * 60))
             for h in range(start // 60 + 2, 24)]
     rows: list = chunk(ends, 4)
-    rows.append([ib("Другое начало", E.back, cb=Sch(action="hours", wd=wd))])
+    rows.append([ib(_("Другое начало"), E.back, cb=Sch(action="hours", wd=wd))])
     return kb(*rows)
 
 
 def schedule_break_start_kb(wd: int, starts: list[int]) -> InlineKeyboardMarkup:
     rows: list = chunk([ib(hm(m), cb=Sch(action="brke", wd=wd, s=m)) for m in starts], 4)
-    rows.append([ib("Назад", E.back, cb=Sch(action="wd", wd=wd))])
+    rows.append([ib(_("Назад"), E.back, cb=Sch(action="wd", wd=wd))])
     return kb(*rows)
 
 
 def schedule_break_end_kb(wd: int, start: int, ends: list[int]) -> InlineKeyboardMarkup:
     rows: list = chunk([ib(hm(m), cb=Sch(action="brks", wd=wd, s=start, m=m)) for m in ends], 4)
-    rows.append([ib("Другое начало", E.back, cb=Sch(action="brk", wd=wd))])
+    rows.append([ib(_("Другое начало"), E.back, cb=Sch(action="brk", wd=wd))])
     return kb(*rows)
 
 
@@ -427,7 +437,7 @@ def schedule_dates_kb(days: list[tuple[date, str]], today: date) -> InlineKeyboa
         for d, kind in days
     ]
     rows: list = chunk(buttons, 2)
-    rows.append([ib("Мой график", E.back, cb=Sch(action="menu"))])
+    rows.append([ib(_("Мой график"), E.back, cb=Sch(action="menu"))])
     return kb(*rows)
 
 
@@ -435,7 +445,7 @@ def schedule_day_kb(day: str, chunks: list[int], blocked: set[int], booked: set[
                     closed: bool, weekend: bool, on_break: set[int] = frozenset()) -> InlineKeyboardMarkup:
     rows: list = []
     if closed:
-        rows.append([ib("Открыть день для записи", E.check, cb=Sch(action="open", day=day), style="success")])
+        rows.append([ib(_("Открыть день для записи"), E.check, cb=Sch(action="open", day=day), style="success")])
     elif not weekend:
         hours = []
         for start in chunks:
@@ -447,6 +457,40 @@ def schedule_day_kb(day: str, chunks: list[int], blocked: set[int], booked: set[
                 hours.append(ib(hm(start), E.person if start in booked else None,
                                 cb=Sch(action="hour", day=day, m=start)))
         rows += chunk(hours, 4)
-        rows.append([ib("Закрыть весь день", E.lock, cb=Sch(action="close", day=day), style="danger")])
-    rows.append([ib("К выбору дня", E.back, cb=Sch(action="dates"))])
+        rows.append([ib(_("Закрыть весь день"), E.lock, cb=Sch(action="close", day=day), style="danger")])
+    rows.append([ib(_("К выбору дня"), E.back, cb=Sch(action="dates"))])
+    return kb(*rows)
+
+
+# ── настройки ────────────────────────────────────────────────────────────
+
+
+# подпись на трёх языках — чтобы найти кнопку, даже если язык выбран случайно
+SETTINGS_LABEL = "Язык · Мова · Language"
+
+
+def settings_btn() -> InlineKeyboardButton:
+    return ib(SETTINGS_LABEL, E.gear, cb=Cfg(action="menu"))
+
+
+def settings_kb(lang: str, tz_text: str | None, back: InlineKeyboardButton) -> InlineKeyboardMarkup:
+    rows: list = [[
+        ib(("✓ " if code == lang else "") + LANG_NAMES[code], cb=Cfg(action="lang", value=code),
+           style="success" if code == lang else None)
+        for code in LANGS
+    ]]
+    if tz_text:
+        rows.append([ib(_("Часовой пояс: {tz}", tz=tz_text), E.clock, cb=Cfg(action="tz"))])
+    rows.append([back])
+    return kb(*rows)
+
+
+def timezones_kb(options: list[tuple[str, str]], current: str) -> InlineKeyboardMarkup:
+    buttons = [
+        ib(("✓ " if tz_id == current else "") + label, cb=Cfg(action="tzset", value=tz_id),
+           style="success" if tz_id == current else None)
+        for tz_id, label in options
+    ]
+    rows: list = chunk(buttons, 2)
+    rows.append([ib(_("Назад"), E.back, cb=Cfg(action="menu"))])
     return kb(*rows)

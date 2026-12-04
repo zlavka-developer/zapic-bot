@@ -9,6 +9,7 @@ from .. import keyboards as K
 from .. import texts as T
 from ..config import Settings
 from ..db import Database
+from ..i18n import _
 from ..ui import notify_masters, refresh_master_cards, show, today
 
 router = Router(name="reminders")
@@ -18,22 +19,22 @@ router = Router(name="reminders")
 async def on_coming(cb: CallbackQuery, callback_data: K.Remind, db: Database, settings: Settings) -> None:
     booking = await db.get_booking(callback_data.id)
     if booking is None or booking.user_id != cb.from_user.id or booking.status != "confirmed":
-        return await cb.answer("Эта запись уже неактивна", show_alert=True)
+        return await cb.answer(_("Эта запись уже неактивна"), show_alert=True)
     d0 = today(settings)
     first_time = booking.client_answer != "coming"
     await db.set_client_answer(booking.id, "coming")
     await show(cb, T.reminder_coming(booking, d0), K.after_booking_kb())
-    await cb.answer("Спасибо! Ждём вас")
+    await cb.answer(_("Спасибо! Ждём вас"))
     if first_time:
         booking = await db.get_booking(booking.id)
         await refresh_master_cards(cb.bot, db, settings, booking.id)
-        await notify_masters(cb.bot, settings, booking, T.master_client_coming(booking, d0))
+        await notify_masters(cb.bot, db, settings, booking, lambda: T.master_client_coming(booking, d0))
 
 
 @router.callback_query(K.Remind.filter(F.action == "no"))
 async def on_not_coming(cb: CallbackQuery, callback_data: K.Remind, db: Database, settings: Settings) -> None:
     booking = await db.get_booking(callback_data.id)
     if booking is None or booking.user_id != cb.from_user.id or booking.status not in ("pending", "confirmed"):
-        return await cb.answer("Эта запись уже неактивна", show_alert=True)
+        return await cb.answer(_("Эта запись уже неактивна"), show_alert=True)
     await show(cb, T.cancel_ask(booking, today(settings)), K.cancel_confirm_kb(booking.id))
     await cb.answer()

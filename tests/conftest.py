@@ -13,6 +13,8 @@ from bot.db import Database  # noqa: E402
 from aiogram.fsm.storage.memory import MemoryStorage  # noqa: E402
 
 from bot.salon import SALON  # noqa: E402
+from bot.web import create_web_app  # noqa: E402
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 from tests.fake import Client, FakeSession  # noqa: E402
 
 MASTER_ID = 1000
@@ -63,3 +65,18 @@ def client(env):
 @pytest.fixture
 def master(env):
     return Client(env["dp"], env["bot"], env["session"], user_id=MASTER_ID, name="Мастер", username="master")
+
+
+@pytest_asyncio.fixture
+async def web(env):
+    async def make(settings=None):
+        app = create_web_app(env["bot"], env["db"], settings or env["settings"], SALON)
+        http = TestClient(TestServer(app))
+        await http.start_server()
+        clients.append(http)
+        return http
+
+    clients: list[TestClient] = []
+    yield make
+    for http in clients:
+        await http.close()

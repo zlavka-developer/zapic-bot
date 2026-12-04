@@ -17,9 +17,11 @@ from ..db import Booking, Database
 from ..emoji import E
 from ..roles import MASTER, switch_role
 from ..salon import Salon
+from ..timezones import tz_label
 from ..schedule import Schedule, schedule_for
 from ..ui import remove_reply_keyboard, safe_send, show, today
-from ..utils import esc, fmt_date, fmt_price, fmt_ranges, free_windows, hm, now_local, plural, start_dt
+from ..i18n import _, plural, tr_title
+from ..utils import cap, esc, fmt_date, fmt_price, fmt_ranges, free_windows, hm, now_local, start_dt
 from .states import BookingForm
 
 router = Router(name="master")
@@ -30,12 +32,13 @@ def _status_icon(b: Booking) -> str:
 
 
 def _booking_line(b: Booking, compact: bool = False) -> str:
-    sample = " <i>(пример)</i>" if b.is_demo_sample else ""
+    sample = " <i>(" + _("пример") + ")</i>" if b.is_demo_sample else ""
+    title = esc(tr_title(b.service_title))
     if compact:  # неделя: одна строка на запись, чтобы влезть в лимит сообщения
-        return f"{_status_icon(b)} <b>{hm(b.start_min)}</b> {esc(b.service_title)} — {esc(b.client_name)}{sample}"
+        return f"{_status_icon(b)} <b>{hm(b.start_min)}</b> {title} — {esc(b.client_name)}{sample}"
     phone = f" · {esc(b.phone)}" if not b.is_demo_sample else ""
     return (
-        f"{_status_icon(b)} <b>{hm(b.start_min)}–{hm(b.end_min)}</b> {esc(b.service_title)}\n"
+        f"{_status_icon(b)} <b>{hm(b.start_min)}–{hm(b.end_min)}</b> {title}\n"
         f"      {esc(b.client_name)}{sample}{phone}"
     )
 
@@ -52,19 +55,21 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
     pending = await db.pending(d0.isoformat(), scope)
     revenue = sum(b.price for b in week)
 
-    text = f"{E.briefcase} <b>Панель мастера</b>\n"
+    text = f"{E.briefcase} <b>" + _("Панель мастера") + "</b>\n"
     if settings.demo_mode and scope is not None:
         text += (
-            f"\n{E.robot} <i>Демо, вы в режиме мастера: здесь ваши тестовые записи и несколько примеров. "
-            f"Настоящий мастер видит всех клиентов. Чтобы записаться самому — «Режим клиента».</i>\n"
+            f"\n{E.robot} <i>" + _("Демо, вы в режиме мастера: здесь ваши тестовые записи и несколько примеров. "
+                                    "Настоящий мастер видит всех клиентов. Чтобы записаться самому — "
+                                    "«Режим клиента».") + "</i>\n"
         )
     if settings.webapp_url:
-        text += f"\n{E.diamond} Всё то же самое — удобнее в <b>кабинете мастера</b>: кнопка ниже.\n"
+        text += f"\n{E.diamond} " + _("Всё то же самое — удобнее в <b>кабинете мастера</b>: кнопка ниже.") + "\n"
     text += (
-        f"\n{E.sun} Сегодня: <b>{plural(len(today_list), 'запись', 'записи', 'записей')}</b>"
-        f"\n{E.calendar} На 7 дней: <b>{plural(len(week), 'запись', 'записи', 'записей')}</b>"
-        f"\n{E.pending} Ждут подтверждения: <b>{len(pending)}</b>"
-        f"\n{E.growth} Ожидаемая выручка за 7 дней: <b>{fmt_price(revenue)}</b>"
+        f"\n{E.sun} " + _("Сегодня:") + f" <b>{plural(len(today_list), 'запись', 'записи', 'записей')}</b>"
+        + f"\n{E.calendar} " + _("На 7 дней:") + f" <b>{plural(len(week), 'запись', 'записи', 'записей')}</b>"
+        + f"\n{E.pending} " + _("Ждут подтверждения:") + f" <b>{len(pending)}</b>"
+        + f"\n{E.growth} " + _("Ожидаемая выручка за 7 дней:") + f" <b>{fmt_price(revenue)}</b>"
+        + f"\n{E.clock} " + _("Часовой пояс:") + f" {tz_label(settings.tz)}"
     )
     await show(event, text, K.master_panel_kb(len(pending), settings.demo_mode, settings.webapp_link(MASTER)))
 
@@ -72,14 +77,14 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
 async def _guard(cb: CallbackQuery, settings: Settings) -> bool:
     if settings.can_open_panel(cb.from_user.id):
         return True
-    await cb.answer("Раздел доступен только мастеру", show_alert=True)
+    await cb.answer(_("Раздел доступен только мастеру"), show_alert=True)
     return False
 
 
 @router.message(Command("master"))
 async def cmd_master(message: Message, state: FSMContext, db: Database, settings: Settings) -> None:
     if not settings.can_open_panel(message.from_user.id):
-        await message.answer(f"{E.lock} Панель доступна только мастеру.")
+        await message.answer(f"{E.lock} " + _("Панель доступна только мастеру."))
         return
     if await state.get_state() == BookingForm.phone.state:
         await remove_reply_keyboard(message.bot, message.chat.id)
@@ -102,11 +107,11 @@ async def on_panel(cb: CallbackQuery, state: FSMContext, db: Database, settings:
 
 
 def _day_block(schedule: Schedule, d: date, bookings: list[Booking], d0: date, compact: bool = False) -> str:
-    head = f"<b>{fmt_date(d, d0).capitalize()}</b>"
+    head = f"<b>{cap(fmt_date(d, d0))}</b>"
     if schedule.hours(d) is None and not bookings:
-        return f"{head} — выходной"
+        return f"{head} — " + _("выходной")
     if not bookings:
-        return f"{head} — записей нет"
+        return f"{head} — " + _("записей нет")
     lines = [f"{head} — {plural(len(bookings), 'запись', 'записи', 'записей')}"]
     lines += [_booking_line(b, compact) for b in bookings]
     return "\n".join(lines)
@@ -122,13 +127,14 @@ async def on_today(cb: CallbackQuery, db: Database, settings: Settings, salon: S
     # «Свободно» считаем по всем активным записям дня, а не только видимым в демо
     schedule = await schedule_for(db, settings, salon, cb.from_user.id)
     all_busy = await db.busy_intervals(d0.isoformat()) + schedule.closed(d0)
-    text = f"{E.sun} <b>Расписание на сегодня</b>\n\n" + _day_block(schedule, d0, bookings, d0)
+    text = f"{E.sun} <b>" + _("Расписание на сегодня") + "</b>\n\n" + _day_block(schedule, d0, bookings, d0)
     if breaks := schedule.breaks_on(d0):
-        text += f"\n☕ {'Перерыв' if len(breaks) == 1 else 'Перерывы'}: {fmt_ranges(breaks)}"
+        text += "\n☕ " + (_("Перерыв: {ranges}") if len(breaks) == 1 else _("Перерывы: {ranges}")
+                           ).format(ranges=fmt_ranges(breaks))
     if schedule.hours(d0) is not None:
         windows = free_windows(schedule.hours(d0), all_busy)
-        text += "\n\n" + (f"{E.eye} Свободно: " + ", ".join(f"{hm(s)}–{hm(e)}" for s, e in windows)
-                          if windows else f"{E.lock} Свободных окон нет")
+        text += "\n\n" + (f"{E.eye} " + _("Свободно:") + " " + ", ".join(f"{hm(s)}–{hm(e)}" for s, e in windows)
+                          if windows else f"{E.lock} " + _("Свободных окон нет"))
     await show(cb, text, K.master_back_kb())
     await cb.answer()
 
@@ -145,7 +151,7 @@ async def on_week(cb: CallbackQuery, db: Database, settings: Settings, salon: Sa
     for i in range(7):
         d = d0 + timedelta(days=i)
         blocks.append(_day_block(schedule, d, [b for b in bookings if b.day == d.isoformat()], d0, compact=True))
-    text = f"{E.calendar} <b>Расписание на неделю</b>\n\n" + "\n\n".join(blocks)
+    text = f"{E.calendar} <b>" + _("Расписание на неделю") + "</b>\n\n" + "\n\n".join(blocks)
     await show(cb, text, K.master_back_kb())
     await cb.answer()
 
@@ -157,13 +163,13 @@ async def render_pending(cb: CallbackQuery, db: Database, settings: Settings, pr
     d0 = today(settings)
     pending = await db.pending(d0.isoformat(), scope_for(settings, cb.from_user.id))
     if not pending:
-        text = f"{E.pending} <b>Ждут подтверждения</b>\n\nНовых заявок нет {E.check_circle}"
+        text = f"{E.pending} <b>" + _("Ждут подтверждения") + "</b>\n\n" + _("Новых заявок нет") + f" {E.check_circle}"
     else:
-        parts = [f"{E.pending} <b>Ждут подтверждения</b>"]
+        parts = [f"{E.pending} <b>" + _("Ждут подтверждения") + "</b>"]
         for b in pending:
             parts.append(
                 f"<b>#{b.id} · {fmt_date(b.day, d0)}, {hm(b.start_min)}–{hm(b.end_min)}</b>\n"
-                f"{E.brush} {esc(b.service_title)} · {fmt_price(b.price)}\n"
+                f"{E.brush} {esc(tr_title(b.service_title))} · {fmt_price(b.price)}\n"
                 f"{E.person_circle} {T.client_link(b)} · {esc(b.phone)}"
             )
         text = "\n\n".join(parts)
@@ -184,23 +190,23 @@ async def on_pending(cb: CallbackQuery, db: Database, settings: Settings) -> Non
 async def on_decide(cb: CallbackQuery, callback_data: K.Master, db: Database, settings: Settings, salon: Salon) -> None:
     booking = await db.get_booking(callback_data.id)
     if booking is None or not can_manage(settings, cb.from_user.id, booking):
-        return await cb.answer("Недостаточно прав для этой заявки", show_alert=True)
+        return await cb.answer(_("Недостаточно прав для этой заявки"), show_alert=True)
 
     accept = callback_data.action == "accept"
     cards = await db.master_cards(booking.id)
-    is_card = any(chat == cb.message.chat.id and mid == cb.message.message_id for chat, mid, _ in cards) \
+    is_card = any(chat == cb.message.chat.id and mid == cb.message.message_id for chat, mid, _kind in cards) \
         if cb.message else False
     changed = await decide(cb.bot, db, settings, salon, booking, accept)
 
     if not changed:
-        await cb.answer("Заявка уже обработана", show_alert=True)
+        await cb.answer(_("Заявка уже обработана"), show_alert=True)
     else:
-        await cb.answer("Запись подтверждена" if accept else "Запись отклонена")
+        await cb.answer(_("Запись подтверждена") if accept else _("Запись отклонена"))
     if not is_card:
         prefix = ""
         if changed:
-            prefix = (f"{E.verified} Запись #{booking.id} подтверждена" if accept
-                      else f"{E.cross} Запись #{booking.id} отклонена")
+            prefix = (f"{E.verified} " + _("Запись #{id} подтверждена", id=booking.id) if accept
+                      else f"{E.cross} " + _("Запись #{id} отклонена", id=booking.id))
         await render_pending(cb, db, settings, prefix=prefix)
 
 
@@ -217,8 +223,8 @@ async def on_test_reminder(cb: CallbackQuery, db: Database, settings: Settings, 
     own = [b for b in upcoming if b.user_id == cb.from_user.id and start_dt(b.day, b.start_min, settings.tz) > now]
     if not own:
         return await cb.answer(
-            "Сначала запишитесь и подтвердите заявку в панели — потом пришлю напоминание.", show_alert=True
+            _("Сначала запишитесь и подтвердите заявку в панели — потом пришлю напоминание."), show_alert=True
         )
     b = own[0]
-    await cb.answer("Отправляю напоминание")
+    await cb.answer(_("Отправляю напоминание"))
     await safe_send(cb.bot, cb.from_user.id, T.reminder(b, salon, d0), K.reminder_kb(b.id))

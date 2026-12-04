@@ -6,6 +6,7 @@ import asyncio
 import logging
 import random
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from aiogram import Bot
 
@@ -14,8 +15,9 @@ from . import texts as T
 from .config import Settings
 from .db import Database, SlotTaken
 from .salon import Salon
-from .ui import safe_send
-from .schedule import load_schedule
+from .schedule import load_schedule, owner_for
+from .timezones import resolve_tz
+from .ui import safe_send, speaking_to
 from .utils import free_starts, now_local, start_dt
 
 log = logging.getLogger(__name__)
@@ -28,13 +30,20 @@ async def send_due_reminders(bot: Bot, db: Database, settings: Settings, salon: 
     """Шлёт напоминания тем, у кого визит в ближайшие REMIND_BEFORE_HOURS часов.
 
     Не напоминает, если запись подтвердили уже внутри этого окна (клиент и так только что
-    получил уведомление) или до визита меньше часа.
+    получил уведомление) или до визита меньше часа. Время визита считается в часовом поясе
+    графика, текст — на языке клиента.
     """
     now = now or now_local(settings.tz)
     window = timedelta(hours=settings.remind_before_hours)
+    zones: dict[int, ZoneInfo] = {}
     sent = 0
-    for b in await db.reminder_candidates(now.date().isoformat()):
-        start = start_dt(b.day, b.start_min, settings.tz)
+    # на день раньше: у графика может быть пояс западнее того, что в TIMEZONE
+    for b in await db.reminder_candidates((now.date() - timedelta(days=1)).isoformat()):
+        owner = owner_for(settings, b.user_id)
+        if owner not in zones:
+            zones[owner] = await resolve_tz(db, settings, owner)
+        tz = zones[owner]
+        start = start_dt(b.day, b.start_min, tz)
         remind_at = start - window
         if now < remind_at:
             continue
@@ -43,7 +52,9 @@ async def send_due_reminders(bot: Bot, db: Database, settings: Settings, salon: 
             await db.mark_reminded(b.id)
             continue
         await db.mark_reminded(b.id)
-        if await safe_send(bot, b.user_id, T.reminder(b, salon, now.date()), K.reminder_kb(b.id)):
+        async with speaking_to(db, b.user_id):
+            text, markup = T.reminder(b, salon, now.astimezone(tz).date()), K.reminder_kb(b.id)
+        if await safe_send(bot, b.user_id, text, markup):
             sent += 1
     if sent:
         log.info("Отправлено напоминаний: %s", sent)
@@ -61,7 +72,7 @@ async def seed_demo_bookings(db: Database, settings: Settings, salon: Salon, now
         if schedule.hours(d) is None or await db.is_seeded(day):
             continue
         rng = random.Random(d.toordinal())
-        for _ in range(rng.randint(1, 3)):
+        for _n in range(rng.randint(1, 3)):
             service = rng.choice(salon.services)
             busy = await db.busy_intervals(day) + schedule.blocked(d)
             starts = free_starts(schedule.hours(d), d, service.duration, busy, now, step=60,

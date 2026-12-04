@@ -8,23 +8,25 @@ from dataclasses import replace
 from datetime import timedelta
 from urllib.parse import urlencode
 
-import pytest_asyncio
 from aiogram.methods import EditMessageText
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.test_utils import TestClient
 
 from bot.salon import SALON
 from bot.ui import today
-from bot.web import create_web_app
 from tests.conftest import MASTER_ID
 from tests.test_flow import book, start_as_client
 
 
-def init_data(token: str, user_id: int, first_name: str = "Анна", auth_date: int | None = None) -> str:
+def init_data(token: str, user_id: int, first_name: str = "Анна", auth_date: int | None = None,
+              language_code: str | None = None) -> str:
     """initData так, как его подписывает Telegram."""
+    user = {"id": user_id, "first_name": first_name}
+    if language_code:
+        user["language_code"] = language_code
     fields = {
         "auth_date": str(auth_date or int(time.time())),
         "query_id": "AAHdF6IQAAAAAN0XohDhrOrc",
-        "user": json.dumps({"id": user_id, "first_name": first_name}, separators=(",", ":"), ensure_ascii=False),
+        "user": json.dumps(user, separators=(",", ":"), ensure_ascii=False),
     }
     check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
     secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
@@ -33,8 +35,9 @@ def init_data(token: str, user_id: int, first_name: str = "Анна", auth_date:
 
 
 class Api:
-    def __init__(self, http: TestClient, token: str, user_id: int) -> None:
-        self.http, self.headers = http, {"X-Telegram-Init-Data": init_data(token, user_id)}
+    def __init__(self, http: TestClient, token: str, user_id: int, language_code: str | None = None) -> None:
+        self.http = http
+        self.headers = {"X-Telegram-Init-Data": init_data(token, user_id, language_code=language_code)}
 
     async def call(self, method: str, path: str, body=None, status: int = 200) -> dict:
         resp = await self.http.request(method, "/api" + path, headers=self.headers, json=body)
@@ -50,21 +53,6 @@ class Api:
 
     async def put(self, path, body=None, **kw):
         return await self.call("PUT", path, body, **kw)
-
-
-@pytest_asyncio.fixture
-async def web(env):
-    async def make(settings=None):
-        app = create_web_app(env["bot"], env["db"], settings or env["settings"], SALON)
-        http = TestClient(TestServer(app))
-        await http.start_server()
-        clients.append(http)
-        return http
-
-    clients: list[TestClient] = []
-    yield make
-    for http in clients:
-        await http.close()
 
 
 def working_day(settings, offset=2):
@@ -294,7 +282,7 @@ async def test_demo_tester_sandbox_and_scope(env, client, web):
 async def test_bot_offers_mini_app_when_url_is_set(env, client):
     from aiogram.methods import SetChatMenuButton
 
-    from bot.app import setup_menu_button
+    from bot.profile import setup_menu_button
 
     settings = replace(env["settings"], webapp_url="https://app.example.com")
     env["dp"]["settings"] = settings

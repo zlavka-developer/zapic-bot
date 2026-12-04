@@ -100,9 +100,9 @@ class Client:
     _update_ids = itertools.count(1)
 
     def __init__(self, dp: Dispatcher, bot: Bot, session: FakeSession, user_id: int, name: str = "Тест",
-                 username: str | None = "tester") -> None:
+                 username: str | None = "tester", language_code: str | None = None) -> None:
         self.dp, self.bot, self.session = dp, bot, session
-        self.user = User(id=user_id, is_bot=False, first_name=name, username=username)
+        self.user = User(id=user_id, is_bot=False, first_name=name, username=username, language_code=language_code)
 
     async def send(self, text: str | None = None, contact_phone: str | None = None) -> None:
         msg = Message(

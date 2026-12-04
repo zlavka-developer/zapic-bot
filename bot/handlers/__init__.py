@@ -1,6 +1,6 @@
 from aiogram import Router
 
-from . import booking, common, fallback, master, my_bookings, reminders, schedule_edit
+from . import booking, common, fallback, master, my_bookings, reminders, schedule_edit, settings
 
 
 def build_router() -> Router:
@@ -8,6 +8,7 @@ def build_router() -> Router:
     # Порядок важен: команды раньше, чем обработчики ввода имени/телефона, «прочее» — последним.
     root.include_routers(
         common.router,
+        settings.router,
         my_bookings.router,
         master.router,
         schedule_edit.router,

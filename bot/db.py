@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS users (
     name        TEXT,
     phone       TEXT,
     created_at  TEXT NOT NULL,
-    role        TEXT                         -- client / master: кем человек пользуется ботом
+    role        TEXT,                        -- client / master: кем человек пользуется ботом
+    lang        TEXT,                        -- ru / uk / en: выбранный язык (NULL — по языку Telegram)
+    tg_lang     TEXT                         -- язык по настройке Telegram: им пишем, пока человек не выбрал сам
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
@@ -79,6 +81,11 @@ CREATE TABLE IF NOT EXISTS blocked_hours (
     day       TEXT NOT NULL,
     start_min INTEGER NOT NULL,
     PRIMARY KEY (owner_id, day, start_min)
+);
+-- настройки владельца графика (мастер = 0, тестер в демо = его ID): часовой пояс
+CREATE TABLE IF NOT EXISTS prefs (
+    owner_id INTEGER PRIMARY KEY,
+    tz       TEXT
 );
 -- перерывы по дням недели: "780-840,960-990"; пустая строка — перерывов нет (перекрывает нижний слой)
 CREATE TABLE IF NOT EXISTS weekly_breaks (
@@ -168,6 +175,10 @@ class Database:
             columns = {row[1] for row in await cur.fetchall()}
         if "role" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN role TEXT")
+        if "lang" not in columns:
+            await self.conn.execute("ALTER TABLE users ADD COLUMN lang TEXT")
+        if "tg_lang" not in columns:
+            await self.conn.execute("ALTER TABLE users ADD COLUMN tg_lang TEXT")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -207,6 +218,40 @@ class Database:
             """INSERT INTO users(user_id, role, created_at) VALUES (?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET role=excluded.role""",
             (user_id, role, utc_now_iso()),
+        )
+
+    async def get_lang(self, user_id: int) -> str | None:
+        return (await self.get_langs(user_id))[0]
+
+    async def get_langs(self, user_id: int) -> tuple[str | None, str | None]:
+        """(выбранный язык, язык Telegram)."""
+        async with self.conn.execute("SELECT lang, tg_lang FROM users WHERE user_id=?", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return (row[0], row[1]) if row else (None, None)
+
+    async def set_tg_lang(self, user_id: int, lang: str) -> None:
+        await self.conn.execute(
+            """INSERT INTO users(user_id, tg_lang, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET tg_lang=excluded.tg_lang""",
+            (user_id, lang, utc_now_iso()),
+        )
+
+    async def set_lang(self, user_id: int, lang: str) -> None:
+        await self.conn.execute(
+            """INSERT INTO users(user_id, lang, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET lang=excluded.lang""",
+            (user_id, lang, utc_now_iso()),
+        )
+
+    async def get_tz(self, owner_id: int) -> str | None:
+        async with self.conn.execute("SELECT tz FROM prefs WHERE owner_id=?", (owner_id,)) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else None
+
+    async def set_tz(self, owner_id: int, tz: str | None) -> None:
+        await self.conn.execute(
+            "INSERT INTO prefs(owner_id, tz) VALUES (?, ?) ON CONFLICT(owner_id) DO UPDATE SET tz=excluded.tz",
+            (owner_id, tz),
         )
 
     # ── записи ───────────────────────────────────────────────────────────

@@ -18,6 +18,7 @@ from ..salon import Combo, Salon
 from ..schedule import schedule_for
 from ..ui import remove_reply_keyboard, show, today
 from ..utils import clean_name, normalize_phone
+from ..i18n import _, variants
 from .states import BookingForm
 
 router = Router(name="booking")
@@ -139,10 +140,10 @@ async def on_rebook(cb: CallbackQuery, callback_data: K.Rebook, state: FSMContex
 
 @router.callback_query(K.Flow.filter(F.action == "days"))
 async def on_days(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
-    _, combo = await _context(state, salon)
+    _data, combo = await _context(state, salon)
     if combo is None:
         await show_services(cb, state, salon)
-        return await cb.answer("Отметьте хотя бы одну услугу")
+        return await cb.answer(_("Отметьте хотя бы одну услугу"))
     await show_days(cb, state, db, settings, salon, combo)
     await cb.answer()
 
@@ -153,7 +154,7 @@ async def on_days(cb: CallbackQuery, state: FSMContext, db: Database, settings: 
 @router.callback_query(K.Day.filter())
 async def on_day(cb: CallbackQuery, callback_data: K.Day, state: FSMContext,
                  db: Database, settings: Settings, salon: Salon) -> None:
-    _, combo = await _context(state, salon)
+    _data, combo = await _context(state, salon)
     if combo is None:
         return await expired(cb, state, salon)
     await show_times(cb, state, db, settings, salon, combo, date.fromisoformat(callback_data.day))
@@ -195,7 +196,7 @@ async def on_slot(cb: CallbackQuery, callback_data: K.Slot, state: FSMContext,
 
 @router.callback_query(K.Flow.filter(F.action == "me"))
 async def on_use_saved(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
-    _, combo = await _context(state, salon, "day", "start")
+    _data, combo = await _context(state, salon, "day", "start")
     user = await db.get_user(cb.from_user.id)
     if combo is None or not (user and user.name and user.phone):
         return await expired(cb, state, salon)
@@ -206,7 +207,7 @@ async def on_use_saved(cb: CallbackQuery, state: FSMContext, db: Database, setti
 
 @router.callback_query(K.Flow.filter(F.action == "other"))
 async def on_other_contacts(cb: CallbackQuery, state: FSMContext, salon: Salon) -> None:
-    _, combo = await _context(state, salon, "day", "start")
+    _data, combo = await _context(state, salon, "day", "start")
     if combo is None:
         return await expired(cb, state, salon)
     await state.set_state(BookingForm.name)
@@ -231,7 +232,8 @@ async def on_name_other(message: Message) -> None:
 
 
 def _is_cancel(text: str | None) -> bool:
-    return bool(text) and text.strip().endswith("Отменить запись")
+    # кнопка на клавиатуре — на языке, который был при её показе; принимаем любой
+    return bool(text) and any(text.strip().endswith(label) for label in variants("Отменить запись"))
 
 
 @router.message(BookingForm.phone, F.text.func(_is_cancel))
@@ -296,7 +298,7 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
         today(settings), booking.client_name, booking.phone,
     )
     await show(cb, T.booking_sent(details), K.after_booking_kb())
-    await cb.answer("Заявка отправлена мастеру")
+    await cb.answer(_("Заявка отправлена мастеру"))
 
 
 @router.callback_query(K.Flow.filter(F.action == "cancel"))

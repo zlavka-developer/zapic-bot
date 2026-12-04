@@ -51,7 +51,7 @@ async def test_start_uses_premium_emoji(env, client):
     first = s.sent_to(42)[0]
     assert isinstance(first, SendMessage)
     assert '<tg-emoji emoji-id="' in first.text and "Кто вы?" in first.text
-    assert [b.text for b in client.buttons()] == ["Я клиент", "Я мастер"]
+    assert [b.text for b in client.buttons()] == ["Я клиент", "Я мастер", "Язык · Мова · Language"]
     assert all(b.icon_custom_emoji_id for b in client.buttons())
 
     await client.press("Я клиент")
@@ -81,7 +81,7 @@ async def test_role_choice_is_remembered_and_switchable(env, client):
     assert "Чем могу помочь?" in s.texts_to(42)[-1]
 
     await client.send("/role")
-    assert [b.text for b in client.buttons()] == ["Я клиент · сейчас", "Я мастер"]
+    assert [b.text for b in client.buttons()][:2] == ["Я клиент · сейчас", "Я мастер"]
     await client.press("Я мастер")
     assert "Панель мастера" in s.texts_to(42)[-1]
 
@@ -318,7 +318,9 @@ async def test_startup_sets_profile_and_runs_background(env):
 
     from aiogram.methods import SetMyCommands, SetMyDescription, SetMyShortDescription
 
-    from bot.app import BOT_DESCRIPTION, BOT_SHORT_DESCRIPTION, on_shutdown, on_startup
+    from bot.app import on_shutdown, on_startup
+    from bot.i18n import LANGS, use_lang
+    from bot.profile import description, short_description
 
     dp, s, db = env["dp"], env["session"], env["db"]
     settings = replace(env["settings"], setup_bot_profile=True, demo_seed=True)
@@ -327,7 +329,10 @@ async def test_startup_sets_profile_and_runs_background(env):
     await asyncio.sleep(0.2)  # фоновая задача успевает сделать первый проход
     kinds = {type(c) for c in s.calls}
     assert {SetMyCommands, SetMyDescription, SetMyShortDescription} <= kinds
-    assert len(BOT_DESCRIPTION) <= 512 and len(BOT_SHORT_DESCRIPTION) <= 120
+    assert {c.language_code for c in s.calls if isinstance(c, SetMyCommands)} == {None, "uk", "en"}
+    for lang in LANGS:   # лимиты Telegram — на каждом языке
+        with use_lang(lang):
+            assert len(description()) <= 512 and len(short_description()) <= 120
     assert await db.bookings_between("2000-01-01", "9999-12-31"), "демо-примеры созданы фоновой задачей"
     await on_shutdown(dp, db)
     assert dp.workflow_data["bg_task"].cancelled()

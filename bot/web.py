@@ -25,10 +25,14 @@ from . import actions
 from .config import Settings
 from .db import ACTIVE, Booking, Database, SlotTaken
 from .emoji import by_name
+from .i18n import LANG_NAMES, LANGS, _, lang_from_code, reset_lang, set_lang, tr_title
+from .locale_mw import user_lang, user_settings
 from .roles import resolve_role, switch_role
 from .salon import Salon
 from .schedule import (MASTER, Schedule, ScheduleError, add_break, load_schedule, owner_for, remove_break,
                        schedule_for, set_hours)
+from .timezones import TIMEZONES, options as tz_options, tz_label, utc_offset_minutes, zone
+from .profile import apply_chat_language
 from .ui import today
 from .utils import clean_name, free_windows, minutes_of, normalize_phone, now_local, overlaps
 
@@ -57,7 +61,8 @@ class Ctx:
     can_master: bool    # может открыть кабинет мастера
     scope: int | None   # None — все записи (мастер); иначе демо-тестер
     owner: int          # чей график редактируем
-    settings: Settings
+    lang: str           # язык интерфейса
+    settings: Settings  # с часовым поясом этого графика
     db: Database
     salon: Salon
     bot: Bot
@@ -92,13 +97,13 @@ def _ctx(request: web.Request) -> Ctx:
 
 def _parse_day(value: object, ctx: Ctx, *, past_ok: bool = False, ahead: int = 90) -> date:
     if not isinstance(value, str) or not DAY_RE.match(value):
-        raise ApiError(400, "Неверная дата")
+        raise ApiError(400, _("Неверная дата"))
     try:
         d = date.fromisoformat(value)
     except ValueError:
-        raise ApiError(400, "Неверная дата") from None
+        raise ApiError(400, _("Неверная дата")) from None
     if (not past_ok and d < ctx.today) or d > ctx.today + timedelta(days=ahead):
-        raise ApiError(400, "Эта дата недоступна")
+        raise ApiError(400, _("Эта дата недоступна"))
     return d
 
 
@@ -106,9 +111,9 @@ async def _body(request: web.Request) -> dict:
     try:
         data = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError):
-        raise ApiError(400, "Неверный запрос") from None
+        raise ApiError(400, _("Неверный запрос")) from None
     if not isinstance(data, dict):
-        raise ApiError(400, "Неверный запрос")
+        raise ApiError(400, _("Неверный запрос"))
     return data
 
 
@@ -118,7 +123,7 @@ def booking_json(b: Booking, ctx: Ctx) -> dict:
         "day": b.day,
         "start": b.start_min,
         "end": b.end_min,
-        "title": b.service_title,
+        "title": tr_title(b.service_title),
         "services": b.service_id.split(","),
         "price": b.price,
         "duration": b.duration,
@@ -177,6 +182,7 @@ async def _schedule_json(ctx: Ctx) -> dict:
         "weekly": [list(schedule.weekly[wd]) if schedule.weekly.get(wd) else None for wd in range(7)],
         "breaks": [[list(x) for x in schedule.weekday_breaks(wd)] for wd in range(7)],
         "lines": schedule.lines(),
+        "rows": schedule.rows(),
         "days": [_schedule_day(schedule, d, bookings) for d in days],
     }
 
@@ -189,28 +195,35 @@ async def api_middleware(request: web.Request, handler):
     if not request.path.startswith("/api/"):
         return await handler(request)
     app = request.app
-    settings = app[SETTINGS]
+    settings, db = app[SETTINGS], app[DB]
     init_data = request.headers.get("X-Telegram-Init-Data", "")
+    token = set_lang(lang_from_code(request.headers.get("Accept-Language")))
     try:
-        data = safe_parse_webapp_init_data(settings.bot_token, init_data)
-    except ValueError:
-        return _json({"error": "Откройте кабинет из Telegram", "code": "auth"}, 401)
-    if data.user is None or time.time() - data.auth_date.timestamp() > INIT_DATA_MAX_AGE:
-        return _json({"error": "Сессия устарела — закройте и снова откройте кабинет", "code": "auth"}, 401)
-    user = data.user
-    request[CTX] = Ctx(
-        uid=user.id, first_name=user.first_name, username=user.username,
-        full_name=" ".join(x for x in (user.first_name, user.last_name) if x),
-        can_master=settings.can_open_panel(user.id), scope=actions.scope_for(settings, user.id),
-        owner=owner_for(settings, user.id), settings=settings, db=app[DB], salon=app[SALON], bot=app[BOT],
-    )
-    try:
-        return await handler(request)
-    except ApiError as e:
-        return _json({"error": e.message, "code": e.code}, e.status)
-    except Exception:
-        log.exception("Ошибка API %s %s", request.method, request.path)
-        return _json({"error": "Что-то пошло не так. Попробуйте ещё раз."}, 500)
+        try:
+            data = safe_parse_webapp_init_data(settings.bot_token, init_data)
+        except ValueError:
+            return _json({"error": _("Откройте приложение из Telegram"), "code": "auth"}, 401)
+        if data.user is None or time.time() - data.auth_date.timestamp() > INIT_DATA_MAX_AGE:
+            return _json({"error": _("Сессия устарела — закройте и снова откройте приложение"), "code": "auth"}, 401)
+        user = data.user
+        lang = await user_lang(db, user.id, user.language_code)
+        set_lang(lang)
+        request[CTX] = Ctx(
+            uid=user.id, first_name=user.first_name, username=user.username,
+            full_name=" ".join(x for x in (user.first_name, user.last_name) if x),
+            can_master=settings.can_open_panel(user.id), scope=actions.scope_for(settings, user.id),
+            owner=owner_for(settings, user.id), lang=lang, settings=await user_settings(db, settings, user.id),
+            db=db, salon=app[SALON], bot=app[BOT],
+        )
+        try:
+            return await handler(request)
+        except ApiError as e:
+            return _json({"error": e.message, "code": e.code}, e.status)
+        except Exception:
+            log.exception("Ошибка API %s %s", request.method, request.path)
+            return _json({"error": _("Что-то пошло не так. Попробуйте ещё раз.")}, 500)
+    finally:
+        reset_lang(token)
 
 
 Handler = Callable[[web.Request], Awaitable[web.Response]]
@@ -220,7 +233,7 @@ def master_only(handler: Handler) -> Handler:
     """Разделы кабинета мастера: клиенту — 403."""
     async def wrapper(request: web.Request) -> web.Response:
         if not _ctx(request).can_master:
-            raise ApiError(403, "Кабинет доступен только мастеру", "forbidden")
+            raise ApiError(403, _("Кабинет доступен только мастеру"), "forbidden")
         return await handler(request)
     return wrapper
 
@@ -236,6 +249,10 @@ async def api_bootstrap(request: web.Request) -> web.Response:
     schedule = await schedule_for(ctx.db, s, salon, ctx.uid)
     return _json({
         "user": {"id": ctx.uid, "first_name": ctx.first_name},
+        "lang": ctx.lang,
+        "langs": [{"code": code, "name": LANG_NAMES[code]} for code in LANGS],
+        "tz": tz_json(s.tz),
+        "tz_options": [{"id": i, "label": label} for i, label in tz_options()] if ctx.can_master else [],
         "role": await resolve_role(ctx.db, s, ctx.uid),
         "can_master": ctx.can_master,
         "profile": {"name": profile.name if profile else None, "phone": profile.phone if profile else None},
@@ -249,18 +266,49 @@ async def api_bootstrap(request: web.Request) -> web.Response:
         "max_active": s.max_active_per_user,
         "longest_day": schedule.longest_day,
         "salon": {
-            "name": salon.name, "master": salon.master, "tagline": salon.tagline,
-            "address": salon.address, "directions": salon.directions, "phone": salon.phone,
-            "telegram": salon.telegram, "instagram": salon.instagram,
+            "name": _(salon.name), "master": _(salon.master), "tagline": _(salon.tagline),
+            "address": _(salon.address), "directions": _(salon.directions) if salon.directions else "",
+            "phone": salon.phone, "telegram": salon.telegram, "instagram": salon.instagram,
             "lat": salon.latitude, "lon": salon.longitude, "schedule": schedule.lines(),
+            "schedule_rows": schedule.rows(),
         },
         "services": [
-            {"id": x.id, "title": x.title, "price": x.price, "duration": x.duration,
-             "description": x.description, "emoji": x.emoji or by_name(x.icon).fb}
+            {"id": x.id, "title": _(x.title), "price": x.price, "duration": x.duration,
+             "description": _(x.description) if x.description else "", "emoji": x.emoji or by_name(x.icon).fb}
             for x in salon.services
         ],
         "stats": await _stats(ctx) if ctx.can_master else None,
     })
+
+
+def tz_json(tz) -> dict:
+    return {"id": tz.key, "label": tz_label(tz), "offset": utc_offset_minutes(tz)}
+
+
+async def api_settings(request: web.Request) -> web.Response:
+    """Язык (у каждого свой) и часовой пояс графика (только мастеру; в демо — своя копия)."""
+    ctx = _ctx(request)
+    body = await _body(request)
+    lang, tz_id = body.get("lang"), body.get("tz")
+    if lang is not None:
+        if lang not in LANGS:
+            raise ApiError(400, _("Такого языка нет"))
+        await ctx.db.set_lang(ctx.uid, lang)
+        set_lang(lang)
+        ctx.lang = lang
+        await apply_chat_language(ctx.bot, ctx.settings, ctx.uid)
+    if tz_id is not None:
+        if not ctx.can_master:
+            raise ApiError(403, _("Часовой пояс меняет мастер"), "forbidden")
+        if tz_id not in dict(TIMEZONES) or zone(tz_id) is None:
+            raise ApiError(400, _("Такого часового пояса нет в списке"))
+        await ctx.db.set_tz(ctx.owner, tz_id)
+    tz = (await user_settings(ctx.db, app_settings(request), ctx.uid)).tz
+    return _json({"lang": ctx.lang, "tz": tz_json(tz)})
+
+
+def app_settings(request: web.Request) -> Settings:
+    return request.app[SETTINGS]
 
 
 async def api_role(request: web.Request) -> web.Response:
@@ -268,7 +316,7 @@ async def api_role(request: web.Request) -> web.Response:
     ctx = _ctx(request)
     role = (await _body(request)).get("role")
     if not isinstance(role, str) or not await switch_role(ctx.db, ctx.settings, ctx.uid, role):
-        raise ApiError(403, "Режим мастера доступен только мастеру")
+        raise ApiError(403, _("Режим мастера доступен только мастеру"))
     return _json({"role": role})
 
 
@@ -281,17 +329,17 @@ async def api_client_slots(request: web.Request) -> web.Response:
     combo = _combo(ctx, request.query.get("services", ""))
     schedule = await schedule_for(ctx.db, ctx.settings, ctx.salon, ctx.uid)
     if combo.duration > schedule.longest_day:
-        raise ApiError(400, "Столько услуг не поместится в один визит — уберите что-нибудь")
+        raise ApiError(400, _("Столько услуг не поместится в один визит — уберите что-нибудь"))
     days = await actions.client_slots(ctx.db, ctx.settings, ctx.salon, combo, ctx.uid)
     return _json({
         "days": [{"day": d.isoformat(), "starts": starts, "off": schedule.hours(d) is None} for d, starts in days],
-        "duration": combo.duration, "price": combo.price, "title": combo.title,
+        "duration": combo.duration, "price": combo.price, "title": tr_title(combo.title),
     })
 
 
 def _client_booking(b: Booking) -> dict:
     return {
-        "id": b.id, "day": b.day, "start": b.start_min, "end": b.end_min, "title": b.service_title,
+        "id": b.id, "day": b.day, "start": b.start_min, "end": b.end_min, "title": tr_title(b.service_title),
         "services": b.service_id.split(","), "price": b.price, "duration": b.duration,
         "status": b.status, "cancelled_by": b.cancelled_by, "answer": b.client_answer,
         "name": b.client_name, "phone": b.phone,
@@ -319,13 +367,13 @@ async def api_client_book(request: web.Request) -> web.Response:
     d = _parse_day(body.get("day"), ctx, ahead=ctx.settings.booking_days - 1)
     start = body.get("start")
     if not isinstance(start, int):
-        raise ApiError(400, "Выберите время")
+        raise ApiError(400, _("Выберите время"))
     name = clean_name(str(body.get("name", "")))
     if not name:
-        raise ApiError(400, "Напишите имя — 2–40 букв")
+        raise ApiError(400, _("Напишите имя — 2–40 букв"))
     phone = normalize_phone(str(body.get("phone", "")))
     if phone is None:
-        raise ApiError(400, "Проверьте номер телефона — например, +7 900 123-45-67")
+        raise ApiError(400, _("Проверьте номер телефона — например, +7 900 123-45-67"))
     await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
     await ctx.db.save_contacts(ctx.uid, name, phone)
     try:
@@ -335,10 +383,10 @@ async def api_client_book(request: web.Request) -> web.Response:
         )
     except actions.TooMany:
         limit = ctx.settings.max_active_per_user
-        raise ApiError(409, f"У вас уже {limit} активные записи — это максимум. Отмените одну, чтобы записаться снова.",
-                       "too_many") from None
+        raise ApiError(409, _("У вас уже {n} активные записи — это максимум. Отмените одну, чтобы записаться снова.",
+                              n=limit), "too_many") from None
     except SlotTaken:
-        raise ApiError(409, "Это время только что заняли — выберите другое", "slot_taken") from None
+        raise ApiError(409, _("Это время только что заняли — выберите другое"), "slot_taken") from None
     return _json({"booking": _client_booking(booking)})
 
 
@@ -346,9 +394,9 @@ async def api_client_cancel(request: web.Request) -> web.Response:
     ctx = _ctx(request)
     booking = await ctx.db.get_booking(int(request.match_info["id"]))
     if booking is None or booking.user_id != ctx.uid:
-        raise ApiError(404, "Запись не найдена")
+        raise ApiError(404, _("Запись не найдена"))
     if not await actions.cancel_by_client(ctx.bot, ctx.db, ctx.settings, booking):
-        raise ApiError(409, "Эта запись уже неактивна")
+        raise ApiError(409, _("Эта запись уже неактивна"))
     return _json({"booking": _client_booking(await ctx.db.get_booking(booking.id))})
 
 
@@ -362,7 +410,7 @@ async def api_days(request: web.Request) -> web.Response:
     try:
         count = max(1, min(int(request.query.get("count", ctx.settings.booking_days)), 31))
     except ValueError:
-        raise ApiError(400, "Неверный запрос") from None
+        raise ApiError(400, _("Неверный запрос")) from None
     d_to = d_from + timedelta(days=count - 1)
     schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
     everyone = await ctx.db.bookings_between(d_from.isoformat(), d_to.isoformat())
@@ -413,18 +461,18 @@ async def api_booking_action(request: web.Request) -> web.Response:
     action = request.match_info["action"]
     booking = await ctx.db.get_booking(int(request.match_info["id"]))
     if booking is None:
-        raise ApiError(404, "Запись не найдена")
+        raise ApiError(404, _("Запись не найдена"))
     if not actions.can_manage(ctx.settings, ctx.uid, booking):
-        raise ApiError(403, "Это пример записи — им управлять нельзя")
+        raise ApiError(403, _("Это пример записи — им управлять нельзя"))
     if action in ("confirm", "decline"):
         changed = await actions.decide(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking, action == "confirm")
     elif action == "cancel":
         changed = await actions.cancel_by_master(ctx.bot, ctx.db, ctx.settings, booking)
     else:
-        raise ApiError(404, "Неизвестное действие")
+        raise ApiError(404, _("Неизвестное действие"))
     booking = await ctx.db.get_booking(booking.id)
     if not changed:
-        raise ApiError(409, "Запись уже изменилась — обновите экран")
+        raise ApiError(409, _("Запись уже изменилась — обновите экран"))
     return _json({"booking": booking_json(booking, ctx), "stats": await _stats(ctx)})
 
 
@@ -432,10 +480,10 @@ def _combo(ctx: Ctx, ids: object):
     if isinstance(ids, str):
         ids = [x for x in ids.split(",") if x]
     if not isinstance(ids, list) or not ids:
-        raise ApiError(400, "Выберите хотя бы одну услугу")
+        raise ApiError(400, _("Выберите хотя бы одну услугу"))
     combo = ctx.salon.combo(ids)
     if combo is None or len(combo.services) != len(set(ids)):
-        raise ApiError(400, "Такой услуги нет")
+        raise ApiError(400, _("Такой услуги нет"))
     return combo
 
 
@@ -444,7 +492,8 @@ async def api_slots(request: web.Request) -> web.Response:
     combo = _combo(ctx, request.query.get("services", ""))
     d = _parse_day(request.query.get("day"), ctx)
     starts = await actions.master_free_starts(ctx.db, ctx.settings, ctx.salon, ctx.uid, combo, d)
-    return _json({"starts": starts, "duration": combo.duration, "price": combo.price, "title": combo.title})
+    return _json({"starts": starts, "duration": combo.duration, "price": combo.price,
+                  "title": tr_title(combo.title)})
 
 
 async def api_create_booking(request: web.Request) -> web.Response:
@@ -454,18 +503,18 @@ async def api_create_booking(request: web.Request) -> web.Response:
     d = _parse_day(body.get("day"), ctx)
     start = body.get("start")
     if not isinstance(start, int):
-        raise ApiError(400, "Выберите время")
+        raise ApiError(400, _("Выберите время"))
     name = clean_name(str(body.get("name", "")))
     if not name:
-        raise ApiError(400, "Укажите имя клиента")
+        raise ApiError(400, _("Укажите имя клиента"))
     raw_phone = str(body.get("phone", "")).strip()
     phone = normalize_phone(raw_phone) if raw_phone else ""
     if phone is None:
-        raise ApiError(400, "Проверьте номер телефона")
+        raise ApiError(400, _("Проверьте номер телефона"))
     try:
         booking = await actions.create_manual(ctx.db, ctx.settings, ctx.salon, ctx.uid, combo, d, start, name, phone)
     except SlotTaken:
-        raise ApiError(409, "Это время уже занято — выберите другое") from None
+        raise ApiError(409, _("Это время уже занято — выберите другое")) from None
     return _json({"booking": booking_json(booking, ctx), "stats": await _stats(ctx)})
 
 
@@ -508,12 +557,12 @@ async def api_schedule_weekly(request: web.Request) -> web.Response:
     wd = body.get("wd")
     hours = body.get("hours")
     if not isinstance(wd, int) or not 0 <= wd <= 6:
-        raise ApiError(400, "Неверный день недели")
+        raise ApiError(400, _("Неверный день недели"))
     if hours is not None:
         if (not isinstance(hours, list) or len(hours) != 2 or not all(isinstance(x, int) for x in hours)
                 or not 0 <= hours[0] < hours[1] <= 24 * 60 or hours[1] - hours[0] < 60
                 or hours[0] % 30 or hours[1] % 30):
-            raise ApiError(400, "Рабочий день — минимум 1 час, начало раньше конца")
+            raise ApiError(400, _("Рабочий день — минимум 1 час, начало раньше конца"))
         hours = (hours[0], hours[1])
     schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
     await set_hours(ctx.db, ctx.owner, schedule, wd, hours)
@@ -535,9 +584,9 @@ async def api_schedule_hour(request: web.Request) -> web.Response:
     start = body.get("start")
     schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
     if start not in schedule.hour_chunks(d):
-        raise ApiError(400, "Этот час вне рабочего времени")
+        raise ApiError(400, _("Этот час вне рабочего времени"))
     if start in schedule.break_chunks(d):
-        raise ApiError(400, "Это время — перерыв по графику")
+        raise ApiError(400, _("Это время — перерыв по графику"))
     await ctx.db.set_blocked_hour(ctx.owner, d.isoformat(), start, bool(body.get("closed")))
     return _json(await _schedule_json(ctx))
 
@@ -545,9 +594,9 @@ async def api_schedule_hour(request: web.Request) -> web.Response:
 def _break_body(body: dict) -> tuple[int, int, int]:
     wd, start, end = body.get("wd"), body.get("start"), body.get("end")
     if not isinstance(wd, int) or not 0 <= wd <= 6:
-        raise ApiError(400, "Неверный день недели")
+        raise ApiError(400, _("Неверный день недели"))
     if not isinstance(start, int) or not isinstance(end, int):
-        raise ApiError(400, "Неверное время перерыва")
+        raise ApiError(400, _("Неверное время перерыва"))
     return wd, start, end
 
 
@@ -578,7 +627,7 @@ async def api_break_remove(request: web.Request) -> web.Response:
 async def api_schedule_reset(request: web.Request) -> web.Response:
     ctx = _ctx(request)
     if not ctx.sandbox:
-        raise ApiError(400, "Сбросить можно только демо-копию графика")
+        raise ApiError(400, _("Сбросить можно только демо-копию графика"))
     await ctx.db.reset_schedule(ctx.owner)
     return _json(await _schedule_json(ctx))
 
@@ -614,6 +663,7 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_static("/static", WEBAPP_DIR, append_version=False)
     r.add_get("/api/bootstrap", api_bootstrap)
     r.add_put("/api/role", api_role)
+    r.add_put("/api/settings", api_settings)
     # клиент
     r.add_get("/api/client/slots", api_client_slots)
     r.add_get("/api/client/bookings", api_client_bookings)

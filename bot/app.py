@@ -9,38 +9,19 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 
 from .config import Settings
 from .db import Database
 from .emoji import runtime
 from .handlers import build_router
+from .locale_mw import LocaleMiddleware
 from .premium_fallback import PremiumFallbackMiddleware
+from .profile import setup_menu_button, setup_profile
 from .salon import Salon
 from .scheduler import background_loop
 
 log = logging.getLogger(__name__)
-
-BOT_DESCRIPTION = (
-    "Онлайн-запись к мастеру за минуту — без переписки в директе.\n\n"
-    "• Выберите услугу, день и свободное время\n"
-    "• Мастер подтвердит запись, и вам придёт уведомление\n"
-    "• За 24 часа до визита бот напомнит о записи\n"
-    "• Свои записи можно посмотреть и отменить в любой момент\n\n"
-    "Нажмите «Старт», чтобы записаться."
-)
-BOT_SHORT_DESCRIPTION = "Онлайн-запись к мастеру 24/7: услуга, день, время — готово. Напоминание за сутки до визита."
-
-COMMANDS = [
-    BotCommand(command="start", description="Главное меню"),
-    BotCommand(command="book", description="Записаться"),
-    BotCommand(command="my", description="Мои записи"),
-    BotCommand(command="master", description="Панель мастера"),
-    BotCommand(command="role", description="Сменить роль: клиент или мастер"),
-]
-
 
 def create_bot(settings: Settings, session=None) -> Bot:
     runtime.text = runtime.buttons = runtime.styles = settings.premium_emoji
@@ -61,35 +42,11 @@ def create_dispatcher(db: Database, settings: Settings, salon: Salon) -> Dispatc
     dp["db"] = db
     dp["settings"] = settings
     dp["salon"] = salon
+    dp.update.outer_middleware(LocaleMiddleware())
     dp.include_router(build_router())
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)
     return dp
-
-
-async def setup_profile(bot: Bot) -> None:
-    """Команды, описание и короткое описание бота — чтобы не настраивать вручную в @BotFather."""
-    try:
-        await bot.set_my_commands(COMMANDS)
-        if (await bot.get_my_description()).description != BOT_DESCRIPTION:
-            await bot.set_my_description(BOT_DESCRIPTION)
-        if (await bot.get_my_short_description()).short_description != BOT_SHORT_DESCRIPTION:
-            await bot.set_my_short_description(BOT_SHORT_DESCRIPTION)
-    except TelegramAPIError as e:
-        log.warning("Не удалось обновить профиль бота: %s", e)
-
-
-async def setup_menu_button(bot: Bot, settings: Settings) -> None:
-    """Кнопка «Приложение» слева от поля ввода — у всех. Мини-приложение само откроется в режиме
-    своей роли: клиенту — запись, мастеру — кабинет."""
-    try:
-        if not settings.webapp_url:
-            await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
-            return
-        button = MenuButtonWebApp(text="Приложение", web_app=WebAppInfo(url=settings.webapp_url))
-        await bot.set_chat_menu_button(menu_button=button)
-    except TelegramAPIError as e:
-        log.warning("Не удалось поставить кнопку мини-приложения: %s", e)
 
 
 async def on_startup(bot: Bot, dispatcher: Dispatcher, db: Database, settings: Settings, salon: Salon) -> None:

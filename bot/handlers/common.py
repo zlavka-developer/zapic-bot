@@ -17,6 +17,7 @@ from ..salon import Salon
 from ..schedule import schedule_for
 from ..ui import remove_reply_keyboard, show
 from .master import render_panel
+from ..i18n import _
 from .states import BookingForm
 
 router = Router(name="common")
@@ -29,7 +30,7 @@ async def _reset(message_or_cb, state: FSMContext) -> None:
 
 
 def _first_name(event: Message | CallbackQuery) -> str:
-    return event.from_user.first_name or "друг"
+    return event.from_user.first_name or _("друг")
 
 
 async def show_home(event: Message | CallbackQuery, db: Database, settings: Settings, salon: Salon,
@@ -81,21 +82,21 @@ async def on_role(cb: CallbackQuery, callback_data: K.Role, state: FSMContext,
                   db: Database, settings: Settings, salon: Salon) -> None:
     uid = cb.from_user.id
     if not await switch_role(db, settings, uid, callback_data.role):
-        return await cb.answer("Режим мастера доступен только мастеру", show_alert=True)
+        return await cb.answer(_("Режим мастера доступен только мастеру"), show_alert=True)
     await _reset(cb, state)
     if callback_data.role == MASTER:
         await render_panel(cb, db, settings)
-        await cb.answer("Вы в режиме мастера")
+        await cb.answer(_("Вы в режиме мастера"))
     else:
         await show(cb, T.welcome(salon, _first_name(cb), settings.demo_mode), K.client_menu(settings, uid))
-        await cb.answer("Вы в режиме клиента")
+        await cb.answer(_("Вы в режиме клиента"))
 
 
 @router.message(Command("id"))
 async def cmd_id(message: Message) -> None:
     await message.answer(
-        f"{E.person_circle} Ваш Telegram ID: <code>{message.from_user.id}</code>\n\n"
-        f"Чтобы получать заявки как мастер, впишите его в ADMIN_IDS в файле .env и перезапустите бота."
+        f"{E.person_circle} " + _("Ваш Telegram ID: {id}", id=f"<code>{message.from_user.id}</code>") + "\n\n"
+        + _("Чтобы получать заявки как мастер, впишите его в ADMIN_IDS в файле .env и перезапустите бота.")
     )
 
 

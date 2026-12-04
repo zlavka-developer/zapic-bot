@@ -17,7 +17,7 @@ from .config import Settings
 from .db import ACTIVE, Booking, Database, SlotTaken
 from .salon import Combo, Salon
 from .schedule import Schedule, load_schedule, owner_for, schedule_for
-from .ui import notify_masters, refresh_master_cards, safe_send, send_master_cards, today
+from .ui import notify_masters, refresh_master_cards, safe_send, send_master_cards, speaking_to, today
 from .utils import free_starts, minutes_of, now_local
 
 
@@ -92,7 +92,7 @@ async def cancel_by_client(bot: Bot, db: Database, settings: Settings, booking: 
     if changed:
         await refresh_master_cards(bot, db, settings, booking.id)
         booking = await db.get_booking(booking.id)
-        await notify_masters(bot, settings, booking, T.master_client_cancelled(booking, today(settings)))
+        await notify_masters(bot, db, settings, booking, lambda: T.master_client_cancelled(booking, today(settings)))
     return changed
 
 
@@ -118,10 +118,11 @@ async def decide(bot: Bot, db: Database, settings: Settings, salon: Salon, booki
         booking = await db.get_booking(booking.id)
         if booking.user_id > 0:
             d0 = today(settings)
-            if accept:
-                await safe_send(bot, booking.user_id, T.client_confirmed(booking, salon, d0), K.confirmed_kb())
-            else:
-                await safe_send(bot, booking.user_id, T.client_declined(booking, d0), K.declined_kb(booking.id))
+            async with speaking_to(db, booking.user_id):
+                if accept:
+                    await safe_send(bot, booking.user_id, T.client_confirmed(booking, salon, d0), K.confirmed_kb())
+                else:
+                    await safe_send(bot, booking.user_id, T.client_declined(booking, d0), K.declined_kb(booking.id))
     return changed
 
 
@@ -131,8 +132,9 @@ async def cancel_by_master(bot: Bot, db: Database, settings: Settings, booking: 
     await refresh_master_cards(bot, db, settings, booking.id)
     if changed and booking.user_id > 0:
         booking = await db.get_booking(booking.id)
-        await safe_send(bot, booking.user_id, T.client_cancelled_by_master(booking, today(settings)),
-                        K.declined_kb(booking.id))
+        async with speaking_to(db, booking.user_id):
+            await safe_send(bot, booking.user_id, T.client_cancelled_by_master(booking, today(settings)),
+                            K.declined_kb(booking.id))
     return changed
 
 

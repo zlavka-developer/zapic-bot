@@ -8,13 +8,53 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
-WEEKDAYS_SHORT = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
-WEEKDAYS_FULL = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
-MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля",
-              "августа", "сентября", "октября", "ноября", "декабря")
-MONTHS_SHORT = ("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
+from .i18n import _, get_lang, plural  # noqa: F401 — plural здесь для старых импортов
 
-NBSP = " "
+# Дни и месяцы — по языкам: порядок слов в датах разный, поэтому не через общий каталог
+WEEKDAYS_SHORT = {
+    "ru": ("пн", "вт", "ср", "чт", "пт", "сб", "вс"),
+    "uk": ("пн", "вт", "ср", "чт", "пт", "сб", "нд"),
+    "en": ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
+}
+WEEKDAYS_FULL = {
+    "ru": ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"),
+    "uk": ("понеділок", "вівторок", "середа", "четвер", "пʼятниця", "субота", "неділя"),
+    "en": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+}
+MONTHS_GEN = {
+    "ru": ("января", "февраля", "марта", "апреля", "мая", "июня", "июля",
+           "августа", "сентября", "октября", "ноября", "декабря"),
+    "uk": ("січня", "лютого", "березня", "квітня", "травня", "червня", "липня",
+           "серпня", "вересня", "жовтня", "листопада", "грудня"),
+    "en": ("January", "February", "March", "April", "May", "June", "July",
+           "August", "September", "October", "November", "December"),
+}
+MONTHS_SHORT = {
+    "ru": ("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"),
+    "uk": ("січ", "лют", "бер", "кві", "тра", "чер", "лип", "сер", "вер", "жов", "лис", "гру"),
+    "en": ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"),
+}
+
+NBSP = "\u00a0"
+
+
+def wd_short(wd: int) -> str:
+    return WEEKDAYS_SHORT[get_lang()][wd]
+
+
+def wd_full(wd: int) -> str:
+    return WEEKDAYS_FULL[get_lang()][wd]
+
+
+def cap(text: str) -> str:
+    """Первая буква — заглавная, остальное как есть (str.capitalize испортил бы «December»)."""
+    return text[:1].upper() + text[1:]
+
+
+def _day_month(d: date, short: bool = False) -> str:
+    lang = get_lang()
+    month = (MONTHS_SHORT if short else MONTHS_GEN)[lang][d.month - 1]
+    return f"{month}{NBSP}{d.day}" if lang == "en" else f"{d.day}{NBSP}{month}"
 
 
 # ── время ────────────────────────────────────────────────────────────────
@@ -143,79 +183,96 @@ def fmt_price(value: int) -> str:
 
 def fmt_duration(minutes: int) -> str:
     h, m = divmod(minutes, 60)
+    hours, mins = _("ч"), _("мин")
     if h and m:
-        return f"{h}{NBSP}ч {m}{NBSP}мин"
+        return f"{h}{NBSP}{hours} {m}{NBSP}{mins}"
     if h:
-        return f"{h}{NBSP}ч"
-    return f"{m}{NBSP}мин"
+        return f"{h}{NBSP}{hours}"
+    return f"{m}{NBSP}{mins}"
 
 
 def fmt_date(d: date | str, today: date | None = None) -> str:
-    """'пн, 8 декабря' или 'сегодня, 8 декабря'."""
+    """'пн, 8 декабря' или 'сегодня, 8 декабря' (en: 'Mon, December 8', 'today, December 8')."""
     d = date.fromisoformat(d) if isinstance(d, str) else d
-    prefix = WEEKDAYS_SHORT[d.weekday()]
+    prefix = wd_short(d.weekday())
     if today is not None:
         if d == today:
-            prefix = "сегодня"
+            prefix = _("сегодня")
         elif d == today + timedelta(days=1):
-            prefix = "завтра"
-    return f"{prefix}, {d.day}{NBSP}{MONTHS_GEN[d.month - 1]}"
+            prefix = _("завтра")
+    return f"{prefix}, {_day_month(d)}"
 
 
 def fmt_date_short(d: date | str) -> str:
-    """'8 дек'."""
+    """'8 дек' / 'Dec 8'."""
     d = date.fromisoformat(d) if isinstance(d, str) else d
-    return f"{d.day}{NBSP}{MONTHS_SHORT[d.month - 1]}"
+    return _day_month(d, short=True)
 
 
 def day_button_label(d: date, today: date) -> str:
     if d == today:
-        return f"Сегодня, {d.day} {MONTHS_SHORT[d.month - 1]}"
-    if d == today + timedelta(days=1):
-        return f"Завтра, {d.day} {MONTHS_SHORT[d.month - 1]}"
-    return f"{WEEKDAYS_SHORT[d.weekday()].capitalize()}, {d.day} {MONTHS_SHORT[d.month - 1]}"
-
-
-def plural(n: int, one: str, few: str, many: str) -> str:
-    n100 = abs(n) % 100
-    n10 = n100 % 10
-    if 10 < n100 < 20:
-        word = many
-    elif n10 == 1:
-        word = one
-    elif 2 <= n10 <= 4:
-        word = few
+        prefix = _("Сегодня")
+    elif d == today + timedelta(days=1):
+        prefix = _("Завтра")
     else:
-        word = many
-    return f"{n} {word}"
+        prefix = cap(wd_short(d.weekday()))
+    return f"{prefix}, {_day_month(d, short=True)}"
+
+
+def breaks_text(breaks) -> str:
+    """'перерыв 13:00–14:00' / 'перерывы 13:00–14:00, 16:00–16:30'."""
+    if len(breaks) == 1:
+        return _("перерыв {ranges}", ranges=fmt_ranges(breaks))
+    return _("перерывы {ranges}", ranges=fmt_ranges(breaks))
 
 
 def day_hours_text(hours: tuple[int, int] | None, breaks=()) -> str:
     """'10:00–20:00, перерыв 13:00–14:00' / 'выходной'."""
     if not hours:
-        return "выходной"
+        return _("выходной")
     text = f"{hm(hours[0])}–{hm(hours[1])}"
     if breaks:
-        text += (", перерыв " if len(breaks) == 1 else ", перерывы ") + fmt_ranges(breaks)
+        text += ", " + breaks_text(breaks)
     return text
+
+
+def schedule_rows(weekly: dict[int, tuple[int, int] | None],
+                  breaks: dict[int, list[tuple[int, int]]] | None = None) -> list[dict]:
+    """График, сжатый по одинаковым дням: [{'days': 'Пн–Пт', 'hours': '10:00–20:00', 'note': 'Перерыв …'}]."""
+    breaks = breaks or {}
+
+    def key(wd: int):
+        h = weekly.get(wd)
+        return (h, tuple(breaks.get(wd, ())) if h else ())
+
+    rows: list[dict] = []
+    i = 0
+    while i < 7:
+        j = i
+        while j + 1 < 7 and key(j + 1) == key(i):
+            j += 1
+        label = cap(wd_short(i)) + ("–" + cap(wd_short(j)) if j > i else "")
+        hours = weekly.get(i)
+        day_breaks = breaks.get(i, ()) if hours else ()
+        rows.append({
+            "days": label,
+            "hours": f"{hm(hours[0])}–{hm(hours[1])}" if hours else _("выходной"),
+            "off": not hours,
+            "note": cap(breaks_text(day_breaks)) if day_breaks else None,
+        })
+        i = j + 1
+    return rows
 
 
 def schedule_lines(weekly: dict[int, tuple[int, int] | None],
                    breaks: dict[int, list[tuple[int, int]]] | None = None) -> list[str]:
     """Сжимает график: 'Пн–Пт: 10:00–20:00, перерыв 13:00–14:00', 'Сб: 11:00–18:00', 'Вс: выходной'."""
-    breaks = breaks or {}
-    texts = [day_hours_text(weekly.get(wd), breaks.get(wd, ())) for wd in range(7)]
-    lines: list[str] = []
-    i = 0
-    while i < 7:
-        j = i
-        while j + 1 < 7 and texts[j + 1] == texts[i]:
-            j += 1
-        label = WEEKDAYS_SHORT[i].capitalize()
-        if j > i:
-            label += "–" + WEEKDAYS_SHORT[j].capitalize()
-        lines.append(f"{label}: {texts[i]}")
-        i = j + 1
+    lines = []
+    for row in schedule_rows(weekly, breaks):
+        text = row["hours"]
+        if row["note"]:
+            text += ", " + row["note"][:1].lower() + row["note"][1:]
+        lines.append(f"{row['days']}: {text}")
     return lines
 
 

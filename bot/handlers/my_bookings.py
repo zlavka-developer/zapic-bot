@@ -14,6 +14,7 @@ from ..config import Settings
 from ..db import ACTIVE, Database
 from ..ui import remove_reply_keyboard, show, today
 from ..utils import minutes_of, now_local
+from ..i18n import _
 from .states import BookingForm
 
 router = Router(name="my_bookings")
@@ -47,7 +48,7 @@ async def on_my(cb: CallbackQuery, state: FSMContext, db: Database, settings: Se
 async def on_cancel_ask(cb: CallbackQuery, callback_data: K.My, db: Database, settings: Settings) -> None:
     booking = await db.get_booking(callback_data.id)
     if booking is None or booking.user_id != cb.from_user.id or booking.status not in ACTIVE:
-        await cb.answer("Эта запись уже неактивна", show_alert=True)
+        await cb.answer(_("Эта запись уже неактивна"), show_alert=True)
         return await render_my(cb, db, settings)
     await show(cb, T.cancel_ask(booking, today(settings)), K.cancel_confirm_kb(booking.id))
     await cb.answer()
@@ -56,16 +57,16 @@ async def on_cancel_ask(cb: CallbackQuery, callback_data: K.My, db: Database, se
 @router.callback_query(K.My.filter(F.action == "keep"))
 async def on_cancel_keep(cb: CallbackQuery, db: Database, settings: Settings) -> None:
     await render_my(cb, db, settings)
-    await cb.answer("Запись сохранена")
+    await cb.answer(_("Запись сохранена"))
 
 
 @router.callback_query(K.My.filter(F.action == "yes"))
 async def on_cancel_yes(cb: CallbackQuery, callback_data: K.My, db: Database, settings: Settings) -> None:
     booking = await db.get_booking(callback_data.id)
     if booking is None or booking.user_id != cb.from_user.id:
-        return await cb.answer("Запись не найдена", show_alert=True)
+        return await cb.answer(_("Запись не найдена"), show_alert=True)
     if not await cancel_by_client(cb.bot, db, settings, booking):
-        await cb.answer("Эта запись уже неактивна", show_alert=True)
+        await cb.answer(_("Эта запись уже неактивна"), show_alert=True)
         return await render_my(cb, db, settings)
     await render_my(cb, db, settings, prefix=T.cancelled_ok())
-    await cb.answer("Запись отменена")
+    await cb.answer(_("Запись отменена"))

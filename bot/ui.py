@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import date
 
 from aiogram import Bot
@@ -13,7 +15,8 @@ from . import keyboards as K
 from . import texts as T
 from .config import Settings
 from .db import Booking, Database
-from .emoji import E
+from .i18n import use_lang
+from .locale_mw import user_lang
 from .utils import now_local
 
 log = logging.getLogger(__name__)
@@ -56,6 +59,13 @@ async def safe_send(bot: Bot, chat_id: int, text: str, markup=None) -> Message |
         return None
 
 
+@asynccontextmanager
+async def speaking_to(db: Database, chat_id: int) -> AsyncIterator[None]:
+    """Тексты внутри блока — на языке получателя, а не того, кто нажал кнопку."""
+    with use_lang(await user_lang(db, chat_id)):
+        yield
+
+
 def master_recipients(settings: Settings, booking: Booking) -> list[tuple[int, bool]]:
     """Кому уходят уведомления «как мастеру»: (chat_id, демо-копия?)."""
     result = [(admin_id, False) for admin_id in sorted(settings.admin_ids)]
@@ -67,7 +77,9 @@ def master_recipients(settings: Settings, booking: Booking) -> list[tuple[int, b
 async def send_master_cards(bot: Bot, db: Database, settings: Settings, booking: Booking) -> None:
     d = today(settings)
     for chat_id, is_demo in master_recipients(settings, booking):
-        msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo), K.master_card_kb(booking.id))
+        async with speaking_to(db, chat_id):
+            msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo),
+                                  K.master_card_kb(booking.id))
         if msg is not None:
             await db.add_master_card(booking.id, chat_id, msg.message_id, is_demo)
     if not settings.admin_ids and not settings.demo_mode:
@@ -80,19 +92,22 @@ async def refresh_master_cards(bot: Bot, db: Database, settings: Settings, booki
     if booking is None:
         return
     d = today(settings)
-    markup = K.master_card_kb(booking.id) if booking.status == "pending" else None
     for chat_id, message_id, is_demo in await db.master_cards(booking_id):
         try:
-            await bot.edit_message_text(
-                T.master_card(booking, d, demo_copy=is_demo),
-                chat_id=chat_id, message_id=message_id, reply_markup=markup,
-            )
+            async with speaking_to(db, chat_id):
+                await bot.edit_message_text(
+                    T.master_card(booking, d, demo_copy=is_demo), chat_id=chat_id, message_id=message_id,
+                    reply_markup=K.master_card_kb(booking.id) if booking.status == "pending" else None,
+                )
         except TelegramAPIError as e:
             if "not modified" not in str(e).lower():
                 log.debug("Карточка #%s в %s не обновлена: %s", booking_id, chat_id, e)
 
 
-async def notify_masters(bot: Bot, settings: Settings, booking: Booking, text: str) -> None:
+async def notify_masters(bot: Bot, db: Database, settings: Settings, booking: Booking,
+                         make_text: Callable[[], str]) -> None:
+    """make_text собирает текст уже на языке каждого получателя."""
     for chat_id, is_demo in master_recipients(settings, booking):
-        prefix = f"{E.robot} <i>Демо: такое уведомление получит мастер.</i>\n\n" if is_demo else ""
-        await safe_send(bot, chat_id, prefix + text)
+        async with speaking_to(db, chat_id):
+            prefix = T.demo_notice_note() if is_demo else ""
+            await safe_send(bot, chat_id, prefix + make_text())

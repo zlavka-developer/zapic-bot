@@ -14,7 +14,8 @@ from datetime import date
 from .config import Settings
 from .db import Database
 from .salon import Salon
-from .utils import WEEKDAYS_SHORT, clip_ranges, merge_ranges, parse_hm, schedule_lines, subtract_range
+from .i18n import _
+from .utils import clip_ranges, merge_ranges, parse_hm, schedule_lines, schedule_rows, subtract_range, wd_short
 
 MASTER = 0
 BLOCK_MINUTES = 60   # отдельную дату мастер закрывает часами
@@ -80,6 +81,9 @@ class Schedule:
     def lines(self) -> list[str]:
         return schedule_lines(self.weekly, self.all_breaks())
 
+    def rows(self) -> list[dict]:
+        return schedule_rows(self.weekly, self.all_breaks())
+
 
 def owner_for(settings: Settings, user_id: int) -> int:
     """Чей график редактирует / видит пользователь."""
@@ -130,9 +134,9 @@ async def set_hours(db: Database, owner: int, schedule: Schedule, wd: int, hours
 
 def _check_break(start: int, end: int) -> None:
     if not (isinstance(start, int) and isinstance(end, int)):
-        raise ScheduleError("Неверное время перерыва")
+        raise ScheduleError(_("Неверное время перерыва"))
     if not 0 <= start < end <= 24 * 60 or start % BREAK_STEP or end % BREAK_STEP:
-        raise ScheduleError("Перерыв задаётся с шагом 30 минут, начало раньше конца")
+        raise ScheduleError(_("Перерыв задаётся с шагом 30 минут, начало раньше конца"))
 
 
 async def add_break(db: Database, owner: int, schedule: Schedule, wd: int, start: int, end: int,
@@ -142,9 +146,9 @@ async def add_break(db: Database, owner: int, schedule: Schedule, wd: int, start
     hours = schedule.weekly.get(wd)
     if not everywhere:
         if not hours:
-            raise ScheduleError("В выходной перерыв не нужен")
+            raise ScheduleError(_("В выходной перерыв не нужен"))
         if start < hours[0] or end > hours[1]:
-            raise ScheduleError("Перерыв должен быть внутри рабочего времени")
+            raise ScheduleError(_("Перерыв должен быть внутри рабочего времени"))
     targets = [d for d in range(7) if schedule.weekly.get(d)] if everywhere else [wd]
     plans: dict[int, list[tuple[int, int]]] = {}
     for d in targets:
@@ -154,12 +158,12 @@ async def add_break(db: Database, owner: int, schedule: Schedule, wd: int, start
             continue   # в этот день перерыв целиком вне рабочих часов
         new = merge_ranges(schedule.weekday_breaks(d) + piece)
         if sum(e - s for s, e in new) >= h[1] - h[0]:
-            raise ScheduleError(f"Перерыв занял бы весь день ({WEEKDAYS_SHORT[d]}) — лучше сделать его выходным")
+            raise ScheduleError(_("Перерыв занял бы весь день ({day}) — лучше сделать его выходным", day=wd_short(d)))
         if len(new) > MAX_BREAKS:
-            raise ScheduleError(f"Не больше {MAX_BREAKS} перерывов в день")
+            raise ScheduleError(_("Не больше {n} перерывов в день", n=MAX_BREAKS))
         plans[d] = new
     if not plans:
-        raise ScheduleError("Это время не попадает в рабочие часы")
+        raise ScheduleError(_("Это время не попадает в рабочие часы"))
     for d, new in plans.items():
         await db.set_weekly_breaks(owner, d, new)
         schedule.breaks[d] = new
@@ -170,7 +174,7 @@ async def remove_break(db: Database, owner: int, schedule: Schedule, wd: int, st
     """Убирает перерыв (или его часть) из дня недели."""
     _check_break(start, end)
     if not 0 <= wd <= 6:
-        raise ScheduleError("Неверный день недели")
+        raise ScheduleError(_("Неверный день недели"))
     new = subtract_range(schedule.weekday_breaks(wd), start, end)
     await db.set_weekly_breaks(owner, wd, new)
     schedule.breaks[wd] = new

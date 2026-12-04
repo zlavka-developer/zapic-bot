@@ -4,32 +4,32 @@ MESSAGES: dict[str, str] = {
     # ── handlers ──
     "Отметьте хотя бы одну услугу": "Select at least one service",
     "Отменить запись": "Cancel booking",
-    "Заявка отправлена мастеру": "Request sent to the master",
+    "Заявка отправлена мастеру": "Request sent to the specialist",
     "друг": "friend",
-    "Режим мастера доступен только мастеру": "Master mode is only available to the master",
-    "Вы в режиме мастера": "You're in master mode",
+    "Режим мастера доступен только мастеру": "Specialist mode is only available to the specialist",
+    "Вы в режиме мастера": "You're in specialist mode",
     "Вы в режиме клиента": "You're in client mode",
     "Ваш Telegram ID: {id}": "Your Telegram ID: {id}",
     "Чтобы получать заявки как мастер, впишите его в ADMIN_IDS в файле .env и перезапустите бота.":
-        "To receive requests as the master, add it to ADMIN_IDS in the .env file and restart the bot.",
+        "To receive requests as the specialist, add it to ADMIN_IDS in the .env file and restart the bot.",
     "Я бот онлайн-записи и понимаю кнопки. Выберите, что нужно:":
         "I'm an online booking bot and I work with buttons. Choose what you need:",
     "Кнопка устарела — откройте меню заново: /start": "This button is outdated — open the menu again: /start",
     "пример": "sample",
-    "Панель мастера": "Master panel",
+    "Панель мастера": "Specialist panel",
     "Демо, вы в режиме мастера: здесь ваши тестовые записи и несколько примеров. Настоящий мастер видит всех "
     "клиентов. Чтобы записаться самому — «Режим клиента».":
-        "Demo, you're in master mode: here are your test bookings and a few samples. The real master sees all "
+        "Demo, you're in specialist mode: here are your test bookings and a few samples. The real specialist sees all "
         "clients. To book yourself, tap “Client mode”.",
     "Всё то же самое — удобнее в <b>кабинете мастера</b>: кнопка ниже.":
-        "All of this is handier in the <b>master dashboard</b>: button below.",
+        "All of this is handier in the <b>specialist dashboard</b>: button below.",
     "Сегодня:": "Today:",
     "На 7 дней:": "Next 7 days:",
     "Ждут подтверждения:": "Awaiting confirmation:",
     "Ожидаемая выручка за 7 дней:": "Expected revenue for 7 days:",
     "Часовой пояс:": "Time zone:",
-    "Раздел доступен только мастеру": "This section is only available to the master",
-    "Панель доступна только мастеру.": "The panel is only available to the master.",
+    "Раздел доступен только мастеру": "This section is only available to the specialist",
+    "Панель доступна только мастеру.": "The panel is only available to the specialist.",
     "выходной": "day off",
     "записей нет": "no bookings",
     "запись|записи|записей": "booking|bookings|bookings",
@@ -142,7 +142,7 @@ MESSAGES: dict[str, str] = {
     "Выберите язык:": "Choose a language:",
     "Назад": "Back",
     "Готово: язык — {lang}.": "Done: language — {lang}.",
-    "Часовой пояс меняет мастер": "Only the master can change the time zone",
+    "Часовой пояс меняет мастер": "Only the specialist can change the time zone",
     "Часовой пояс": "Time zone",
     "Сейчас: {tz}": "Current: {tz}",
     "Выберите город в том же поясе, что и салон. Часы работы останутся прежними (например, 10:00–20:00) — но "
@@ -155,8 +155,8 @@ MESSAGES: dict[str, str] = {
     "Главное меню": "Main menu",
     "сейчас": "current",
     "Я клиент": "I'm a client",
-    "Я мастер": "I'm the master",
-    "Перейти в режим мастера": "Switch to master mode",
+    "Я мастер": "I'm a specialist",
+    "Перейти в режим мастера": "Switch to specialist mode",
     "Режим клиента": "Client mode",
     "Записаться": "Book",
     "Мои записи": "My bookings",
@@ -180,14 +180,14 @@ MESSAGES: dict[str, str] = {
     "Да, отменить": "Yes, cancel",
     "Нет, оставить": "No, keep it",
     "Показать на карте": "Show on map",
-    "Написать мастеру": "Message the master",
+    "Написать мастеру": "Message the specialist",
     "Попробовать записаться": "Try booking",
-    "Попробовать как мастер": "Try as the master",
+    "Попробовать как мастер": "Try as a specialist",
     "Выбрать другое время": "Choose another time",
     "Приду": "I'll be there",
     "Подтвердить": "Confirm",
     "Отклонить": "Decline",
-    "Открыть кабинет мастера": "Open master dashboard",
+    "Открыть кабинет мастера": "Open specialist dashboard",
     "Сегодня": "Today",
     "Неделя": "Week",
     "Язык и пояс": "Language & time zone",
@@ -209,15 +209,15 @@ MESSAGES: dict[str, str] = {
 
     # ── bot profile ──
     "Онлайн-запись к мастеру за минуту — без переписки в директе.":
-        "Book an appointment with the master in a minute — no back-and-forth messages.",
+        "Book an appointment with the specialist in a minute — no back-and-forth messages.",
     "Выберите услугу, день и свободное время": "Choose a service, a day and a free time",
-    "Мастер подтвердит запись, и вам придёт уведомление": "The master confirms the booking and you get a notification",
+    "Мастер подтвердит запись, и вам придёт уведомление": "The specialist confirms the booking and you get a notification",
     "За 24 часа до визита бот напомнит о записи": "The bot reminds you 24 hours before the visit",
     "Свои записи можно посмотреть и отменить в любой момент": "You can view and cancel your bookings at any time",
     "Нажмите «Старт», чтобы записаться.": "Tap “Start” to book.",
     "Онлайн-запись к мастеру 24/7: услуга, день, время — готово. Напоминание за сутки до визита.":
         "Online booking 24/7: service, day, time — done. A reminder one day before the visit.",
-    "Сменить роль: клиент или мастер": "Switch role: client or master",
+    "Сменить роль: клиент или мастер": "Switch role: client or specialist",
     "Настройки: язык и часовой пояс": "Settings: language and time zone",
     "Приложение": "App",
 
@@ -236,24 +236,24 @@ MESSAGES: dict[str, str] = {
     # ── messages ──
     "Подтверждена · клиент придёт": "Confirmed · client is coming",
     "Отменена клиентом": "Cancelled by the client",
-    "Отменена мастером": "Cancelled by the master",
-    "Ожидает подтверждения мастера": "Awaiting the master's confirmation",
+    "Отменена мастером": "Cancelled by the specialist",
+    "Ожидает подтверждения мастера": "Awaiting the specialist's confirmation",
     "Подтверждена": "Confirmed",
-    "Отклонена мастером": "Declined by the master",
+    "Отклонена мастером": "Declined by the specialist",
     "Отменена": "Cancelled",
     "Здравствуйте, {name}!": "Hello, {name}!",
     "Это онлайн-запись в <b>{salon}</b> — {tagline}.": "This is online booking at <b>{salon}</b> — {tagline}.",
     "Запишу вас к мастеру за минуту, без переписки в директе.":
-        "I'll book you with the master in a minute, no back-and-forth messages.",
-    "Мастер подтвердит запись — я пришлю уведомление": "The master confirms the booking — I'll notify you",
+        "I'll book you with the specialist in a minute, no back-and-forth messages.",
+    "Мастер подтвердит запись — я пришлю уведомление": "The specialist confirms the booking — I'll notify you",
     "Напомню о визите за 24 часа": "I'll remind you 24 hours before the visit",
     "Это демо-бот, вы в режиме клиента.": "This is a demo bot, you're in client mode.",
     "Запишитесь, а потом нажмите «Перейти в режим мастера» — увидите, как ваша заявка выглядит у мастера.":
-        "Make a booking, then tap “Switch to master mode” — you'll see how your request looks to the master.",
+        "Make a booking, then tap “Switch to specialist mode” — you'll see how your request looks to the specialist.",
     "Это демо-бот онлайн-записи в <b>{salon}</b>. Его можно попробовать с двух сторон — как клиент и как "
     "мастер. Кто вы?":
         "This is a demo online booking bot for <b>{salon}</b>. You can try it from both sides — as a client "
-        "and as the master. Who are you?",
+        "and as the specialist. Who are you?",
     "Выберите, в каком режиме открыть бота:": "Choose how to open the bot:",
     "Записаться на одну или несколько услуг, выбрать день и свободное время, посмотреть и отменить свои "
     "записи, узнать цены и адрес.":
@@ -262,20 +262,20 @@ MESSAGES: dict[str, str] = {
     "Получать заявки и подтверждать их одной кнопкой, смотреть расписание на сегодня и неделю, настраивать "
     "свой график и вести клиентов в кабинете мастера.":
         "Get requests and confirm them with one tap, see today's and the week's schedule, set up your working "
-        "hours and manage clients in the master dashboard.",
+        "hours and manage clients in the specialist dashboard.",
     "Роль можно сменить в любой момент: кнопкой в меню или командой /role.":
         "You can switch roles at any time: with a menu button or the /role command.",
     "Язык и часовой пояс — в /settings.": "Language and time zone — in /settings.",
     "Режим мастера доступен только мастеру. Вы пользуетесь ботом как клиент.":
-        "Master mode is only available to the master. You're using the bot as a client.",
+        "Specialist mode is only available to the specialist. You're using the bot as a client.",
     "Чем могу помочь?": "How can I help?",
     "Что умеет этот бот": "What this bot can do",
     "Бот принимает онлайн-запись к мастеру в Telegram. Клиенты записываются сами, без переписки в директе.":
-        "The bot takes online bookings for a master in Telegram. Clients book themselves, no back-and-forth "
+        "The bot takes online bookings for a beauty specialist in Telegram. Clients book themselves, no back-and-forth "
         "messages.",
     "Две роли:": "Two roles:",
     "клиент и мастер — у каждой своё меню и свои функции. Переключиться можно командой /role.":
-        "client and master — each has its own menu and features. Switch with the /role command.",
+        "client and specialist — each has its own menu and features. Switch with the /role command.",
     "Для кого:": "Who it's for:",
     "мастера маникюра, барберы, бровисты, массажисты, косметологи и все, кто сейчас записывает клиентов "
     "вручную.":
@@ -285,7 +285,7 @@ MESSAGES: dict[str, str] = {
     "Клиент сам выбирает одну или несколько услуг, день и свободное время, оставляет имя и телефон.":
         "The client picks one or several services, a day and a free time, and leaves a name and phone number.",
     "Мастеру сразу приходит готовая запись с кнопками «Подтвердить» и «Отклонить».":
-        "The master instantly gets the booking with “Confirm” and “Decline” buttons.",
+        "The specialist instantly gets the booking with “Confirm” and “Decline” buttons.",
     "Клиент получает уведомление о том, что запись подтверждена или отклонена.":
         "The client is notified when the booking is confirmed or declined.",
     "За 24 часа до визита бот напоминает клиенту, и тот отвечает «Приду» или «Отменить».":
@@ -295,22 +295,22 @@ MESSAGES: dict[str, str] = {
     "В разделах «Услуги и цены» и «Как нас найти» есть адрес, график и контакты.":
         "“Services & prices” and “How to find us” show the address, working hours and contacts.",
     "У мастера есть панель с расписанием на сегодня и на неделю.":
-        "The master has a panel with today's and the week's schedule.",
+        "The specialist has a panel with today's and the week's schedule.",
     "Мастер сам меняет график в боте: часы работы по дням, перерывы, выходные, отпуск, закрытые часы — "
     "клиенты видят только то время, когда можно записаться.":
-        "The master edits the schedule right in the bot: hours by day, breaks, days off, vacations, closed "
+        "The specialist edits the schedule right in the bot: hours by day, breaks, days off, vacations, closed "
         "hours — clients only see the time they can actually book.",
     "Мини-приложение прямо в Telegram: клиенту — запись в пару касаний, мастеру — кабинет с лентой записей, "
     "заявками, клиентами, графиком и записью клиента, который позвонил по телефону.":
-        "A mini app right in Telegram: booking in a couple of taps for clients, and a dashboard for the master "
+        "A mini app right in Telegram: booking in a couple of taps for clients, and a dashboard for the specialist "
         "with a bookings feed, requests, clients, the schedule and booking someone who called by phone.",
     "Три языка — русский, украинский и английский — и любой часовой пояс.":
         "Three languages — Russian, Ukrainian and English — and any time zone.",
-    "Что это даёт мастеру:": "What the master gets:",
+    "Что это даёт мастеру:": "What the specialist gets:",
     "меньше времени на переписку, меньше неявок благодаря напоминаниям, а запись работает 24/7 — даже когда "
     "мастер занят клиентом или спит.":
         "less time on messaging, fewer no-shows thanks to reminders, and booking works 24/7 — even when the "
-        "master is with a client or asleep.",
+        "specialist is with a client or asleep.",
     "График работы": "Working hours",
     "Шаг {n} из 4 · {title}": "Step {n} of 4 · {title}",
     "Отметьте одну или несколько услуг:": "Select one or several services:",
@@ -342,7 +342,7 @@ MESSAGES: dict[str, str] = {
     "Проверьте запись": "Check your booking",
     "Заявка отправлена!": "Request sent!",
     "Мастер подтвердит запись в ближайшее время — я сразу пришлю уведомление.":
-        "The master will confirm the booking shortly — I'll notify you right away.",
+        "The specialist will confirm the booking shortly — I'll notify you right away.",
     "Выберите, пожалуйста, другое:": "Please choose another one:",
     "Ой, это время только что заняли.": "Oops, this time was just taken.",
     "У вас уже {n} активные записи — это максимум.": "You already have {n} active bookings — that's the maximum.",
@@ -357,10 +357,10 @@ MESSAGES: dict[str, str] = {
         "Booking cancelled. The time is now free for other clients.",
     "Запись подтверждена!": "Booking confirmed!",
     "Напомню о визите за 24 часа. До встречи!": "I'll remind you 24 hours before. See you!",
-    "Мастер не сможет принять вас в это время": "The master can't see you at this time",
+    "Мастер не сможет принять вас в это время": "The specialist can't see you at this time",
     "Пожалуйста, выберите другое время — свободные окна ещё есть.":
         "Please choose another time — there are still free slots.",
-    "Мастер отменил вашу запись": "The master cancelled your booking",
+    "Мастер отменил вашу запись": "The specialist cancelled your booking",
     "Извините за неудобство! Выберите, пожалуйста, другое время.":
         "Sorry for the inconvenience! Please choose another time.",
     "Напоминание о записи": "Booking reminder",
@@ -372,9 +372,9 @@ MESSAGES: dict[str, str] = {
         "If your plans change, you can cancel in “My bookings”.",
     "Демо: так эту заявку видит мастер. Нажмите «Подтвердить» или «Отклонить» и посмотрите, какое "
     "уведомление придёт клиенту.":
-        "Demo: this is how the master sees the request. Tap “Confirm” or “Decline” and see which notification "
+        "Demo: this is how the specialist sees the request. Tap “Confirm” or “Decline” and see which notification "
         "the client gets.",
-    "Демо: такое уведомление получит мастер.": "Demo: this is the notification the master gets.",
+    "Демо: такое уведомление получит мастер.": "Demo: this is the notification the specialist gets.",
     "Новая запись #{id}": "New booking #{id}",
     "Запись #{id}": "Booking #{id}",
     "Клиент отменил запись #{id}": "The client cancelled booking #{id}",
@@ -397,7 +397,7 @@ MESSAGES: dict[str, str] = {
     "Откройте приложение из Telegram": "Open the app from Telegram",
     "Сессия устарела — закройте и снова откройте приложение": "Session expired — close and reopen the app",
     "Что-то пошло не так. Попробуйте ещё раз.": "Something went wrong. Please try again.",
-    "Кабинет доступен только мастеру": "The dashboard is only available to the master",
+    "Кабинет доступен только мастеру": "The dashboard is only available to the specialist",
     "Такого языка нет": "No such language",
     "Такого часового пояса нет в списке": "This time zone isn't on the list",
     "Выберите время": "Choose a time",
@@ -466,4 +466,15 @@ MESSAGES: dict[str, str] = {
     "Владивосток": "Vladivostok",
     "Магадан": "Magadan",
     "Камчатка": "Kamchatka",
+
+    # ── demo sample client names ──
+    "Мария": "Maria",
+    "Ольга": "Olga",
+    "Екатерина": "Ekaterina",
+    "Светлана": "Svetlana",
+    "Дарья": "Daria",
+    "Ирина": "Irina",
+    "Наталья": "Natalia",
+    "Алина": "Alina",
+    "Виктория": "Victoria",
 }

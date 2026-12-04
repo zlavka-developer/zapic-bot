@@ -35,11 +35,11 @@ def _booking_line(b: Booking, compact: bool = False) -> str:
     sample = " <i>(" + _("пример") + ")</i>" if b.is_demo_sample else ""
     title = esc(tr_title(b.service_title))
     if compact:  # неделя: одна строка на запись, чтобы влезть в лимит сообщения
-        return f"{_status_icon(b)} <b>{hm(b.start_min)}</b> {title} — {esc(b.client_name)}{sample}"
+        return f"{_status_icon(b)} <b>{hm(b.start_min)}</b> {title} — {esc(b.shown_name)}{sample}"
     phone = f" · {esc(b.phone)}" if not b.is_demo_sample else ""
     return (
         f"{_status_icon(b)} <b>{hm(b.start_min)}–{hm(b.end_min)}</b> {title}\n"
-        f"      {esc(b.client_name)}{sample}{phone}"
+        f"      {esc(b.shown_name)}{sample}{phone}"
     )
 
 

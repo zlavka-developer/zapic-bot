@@ -65,7 +65,7 @@
   const dayNum = (iso) => toDate(iso).getUTCDate();
   const addDays = (iso, n) => { const d = toDate(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const diffDays = (a, b) => Math.round((toDate(a) - toDate(b)) / 864e5);
-  const money = (n) => `${Number(n).toLocaleString({ uk: 'uk-UA', en: 'en-US' }[LANG] || 'ru-RU')} ₽`;
+  const money = (n) => `${Number(n).toLocaleString({ uk: 'uk-UA', en: 'en-US' }[LANG] || 'ru-RU')} ₽`;
 
   function dur(m) {
     const h = Math.floor(m / 60), r = m % 60;
@@ -1656,6 +1656,7 @@
     } catch (e) {
       haptic.err();
       toast(e.message || t('Ошибка'), 'error');
+      if (!S.mode) render();   // вернуть отметку на переключателе языка
     }
     refreshSettingsSheet();
   }

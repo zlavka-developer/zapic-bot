@@ -152,7 +152,7 @@ async def test_settings_api(env, web, settings):
     boot = await client.get("/bootstrap")
     assert boot["lang"] == "en" and boot["salon"]["address"] == "1 Primernaya St, office 12, Moscow"
     err = await client.put("/settings", {"tz": "Asia/Tokyo"}, status=403)
-    assert err["error"] == "Only the master can change the time zone"
+    assert err["error"] == "Only the specialist can change the time zone"
     err = await client.put("/settings", {"lang": "de"}, status=400)
     assert err["error"] == "No such language"
 

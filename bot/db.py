@@ -9,6 +9,7 @@ from pathlib import Path
 import aiosqlite
 
 from .utils import overlaps, utc_now_iso
+from .i18n import _
 
 ACTIVE = ("pending", "confirmed")
 
@@ -124,6 +125,13 @@ class Booking:
     def is_manual(self) -> bool:
         """Мастер добавил запись сам (клиент позвонил или написал в директ)."""
         return self.created_by is not None
+
+    @property
+    def shown_name(self) -> str:
+        """Имя клиента для показа: у примеров из демо — на языке интерфейса."""
+        if self.is_demo_sample:
+            return _(self.client_name)
+        return self.client_name
 
     @property
     def is_demo_sample(self) -> bool:

@@ -130,7 +130,7 @@ def booking_json(b: Booking, ctx: Ctx) -> dict:
         "status": b.status,
         "cancelled_by": b.cancelled_by,
         "answer": b.client_answer,
-        "name": b.client_name,
+        "name": b.shown_name,
         "phone": b.phone,
         "username": b.username,
         "telegram": b.user_id > 0,
@@ -527,7 +527,7 @@ async def api_clients(request: web.Request) -> web.Response:
         digits = re.sub(r"\D", "", b.phone)
         key = f"p{digits}" if digits and not b.is_demo_sample else f"n{b.client_name.lower()}"
         c = clients.setdefault(key, {
-            "key": key, "name": b.client_name, "phone": b.phone, "username": b.username,
+            "key": key, "name": b.shown_name, "phone": b.phone, "username": b.username,
             "telegram": False, "visits": 0, "spent": 0, "last": None, "next": None, "sample": b.is_demo_sample,
             "history": [],
         })
@@ -638,9 +638,9 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 
 
 def _asset_version() -> str:
-    """Меняется при каждом изменении app.js / app.css — Telegram не покажет старую версию из кэша."""
+    """Меняется при каждом изменении app.js / app.css / i18n.js — Telegram не покажет старую версию из кэша."""
     digest = hashlib.sha1()
-    for name in ("app.js", "app.css"):
+    for name in ("app.js", "app.css", "i18n.js"):
         digest.update((WEBAPP_DIR / name).read_bytes())
     return digest.hexdigest()[:10]
 

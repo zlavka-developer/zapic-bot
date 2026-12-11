@@ -425,7 +425,7 @@ def master_review(b: Booking, rating: int, today: date) -> str:
 
 def master_review_comment(b: Booking, rating: int, comment: str) -> str:
     return (
-        f"{E.chat_ok} <b>" + _("Отзыв от {name}", name=esc(b.client_name)) + f"</b> {stars(rating)}\n\n"
+        f"{E.chat_ok} <b>" + _("Новый отзыв · {name}", name=esc(b.client_name)) + f"</b> {stars(rating)}\n\n"
         + f"«{esc(comment)}»"
     )
 

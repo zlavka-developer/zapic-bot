@@ -493,7 +493,7 @@ MESSAGES: dict[str, str] = {
     'Не напоминать': "Don't remind me",
     'Новая оценка': 'New rating',
     'Опаздываете — позвоните: {phone}': 'Running late? Call: {phone}',
-    'Отзыв от {name}': 'Review from {name}',
+    'Новый отзыв · {name}': 'New review · {name}',
     'Отзывов пока нет. После визита бот попросит клиентов оценить работу мастера.': 'No reviews yet. After each visit the bot will ask clients to rate the specialist.',
     'Отзывы': 'Reviews',
     'Отзывы клиентов': 'Client reviews',

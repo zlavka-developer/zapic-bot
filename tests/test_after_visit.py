@@ -114,7 +114,7 @@ async def test_review_after_visit(env, client, master):
     await client.send("Очень аккуратно и быстро, спасибо!")
     assert said(s, 42, "Спасибо за отзыв!")
     assert "Записаться снова" in [x.text for x in client.buttons()]
-    assert any("Очень аккуратно и быстро" in t and "Отзыв от Анна" in t for t in s.texts_to(MASTER_ID))
+    assert any("Очень аккуратно и быстро" in t and "Новый отзыв · Анна" in t for t in s.texts_to(MASTER_ID))
     review = await db.get_review(b.id)
     assert review.rating == 5 and review.text == "Очень аккуратно и быстро, спасибо!" and review.is_public
 

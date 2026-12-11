@@ -49,6 +49,9 @@ class Settings:
     min_lead_minutes: int = 60
     max_active_per_user: int = 3
     remind_before_hours: int = 24
+    remind_soon_minutes: int = 120      # второе напоминание за 2 часа до визита; 0 — не слать
+    review_after_hours: int = 2         # через сколько часов после визита попросить отзыв; 0 — не просить
+    return_reminders: bool = True       # «Пора снова к мастеру» через срок из salon.py (repeat_days)
     # Кабинет мастера (Telegram Mini App): веб-сервер в том же процессе и его публичный https-адрес
     web_enabled: bool = True
     web_port: int = 8080
@@ -98,6 +101,9 @@ def get_settings() -> Settings:
         min_lead_minutes=_int("MIN_LEAD_MINUTES", 60),
         max_active_per_user=_int("MAX_ACTIVE_PER_USER", 3),
         remind_before_hours=_int("REMIND_BEFORE_HOURS", 24),
+        remind_soon_minutes=_int("REMIND_SOON_MINUTES", 120),
+        review_after_hours=_int("REVIEW_AFTER_HOURS", 2),
+        return_reminders=_bool("RETURN_REMINDERS", True),
         web_enabled=_bool("WEB_ENABLED", True),
         web_port=_int("PORT", 8080),
         webapp_url=_webapp_url(),

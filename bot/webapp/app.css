@@ -319,6 +319,15 @@ h1, h2, h3, p { margin: 0; }
 .row-value.strong { color: var(--text); font-weight: 600; }
 .row .chev { color: var(--hint); opacity: 0.6; }
 
+/* ── отзывы ───────────────────────────────────────────────────────────── */
+
+.row.review { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
+.rv-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.rv-stars { color: #f5b301; letter-spacing: 1px; font-size: 14px; }
+.rv-name { font-weight: 650; font-size: 15px; }
+.rv-date { color: var(--hint); font-size: 13px; margin-left: auto; }
+.rv-text { margin-top: 5px; font-size: 15px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; }
+
 /* ── заявки ───────────────────────────────────────────────────────────── */
 
 .req { padding: 14px; display: flex; flex-direction: column; gap: 12px; transition: opacity 0.3s, transform 0.3s var(--ease); }

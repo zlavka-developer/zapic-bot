@@ -1,4 +1,4 @@
-"""Фоновые задачи: напоминания за 24 часа и демонстрационные записи."""
+"""Фоновые задачи: напоминания, отзыв после визита, «пора снова к мастеру» и демонстрационные записи."""
 
 from __future__ import annotations
 
@@ -27,14 +27,16 @@ DEMO_NAMES = ("Мария", "Ольга", "Екатерина", "Светлан�
 
 async def send_due_reminders(bot: Bot, db: Database, settings: Settings, salon: Salon,
                              now: datetime | None = None) -> int:
-    """Шлёт напоминания тем, у кого визит в ближайшие REMIND_BEFORE_HOURS часов.
+    """Напоминания о визите: за REMIND_BEFORE_HOURS часов и второе — за REMIND_SOON_MINUTES минут.
 
-    Не напоминает, если запись подтвердили уже внутри этого окна (клиент и так только что
-    получил уведомление) или до визита меньше часа. Время визита считается в часовом поясе
+    Не напоминает, если клиент только что получил подтверждение (запись подтвердили уже внутри
+    окна напоминания) или до визита осталось слишком мало. Если бот пропустил первое напоминание
+    и уже пора второе — отправляет только второе. Время визита считается в часовом поясе
     графика, текст — на языке клиента.
     """
     now = now or now_local(settings.tz)
-    window = timedelta(hours=settings.remind_before_hours)
+    day_window = timedelta(hours=settings.remind_before_hours)
+    soon_window = timedelta(minutes=settings.remind_soon_minutes) if settings.remind_soon_minutes > 0 else None
     zones: dict[int, ZoneInfo] = {}
     sent = 0
     # на день раньше: у графика может быть пояс западнее того, что в TIMEZONE
@@ -44,20 +46,107 @@ async def send_due_reminders(bot: Bot, db: Database, settings: Settings, salon: 
             zones[owner] = await resolve_tz(db, settings, owner)
         tz = zones[owner]
         start = start_dt(b.day, b.start_min, tz)
-        remind_at = start - window
+        confirmed_at = datetime.fromisoformat(b.confirmed_at) if b.confirmed_at else None
+        if start <= now:
+            await db.mark(b.id, "reminded", "reminded_soon")
+            continue
+        if soon_window is None and not b.reminded_soon:
+            await db.mark(b.id, "reminded_soon")
+        if soon_window is not None and now >= start - soon_window:
+            # пора второе напоминание; первое после него уже не нужно
+            await db.mark(b.id, "reminded", "reminded_soon")
+            just_confirmed = confirmed_at is not None and now - confirmed_at < soon_window
+            if b.reminded_soon or just_confirmed or start - now < timedelta(minutes=20):
+                continue
+            async with speaking_to(db, b.user_id):
+                text, markup = T.reminder_soon(b, salon, now.astimezone(tz).date()), K.reminder_soon_kb(b.id)
+            if await safe_send(bot, b.user_id, text, markup):
+                sent += 1
+            continue
+        if b.reminded:
+            continue
+        remind_at = start - day_window
         if now < remind_at:
             continue
-        confirmed_at = datetime.fromisoformat(b.confirmed_at) if b.confirmed_at else None
+        await db.mark(b.id, "reminded")
         if start - now < timedelta(hours=1) or (confirmed_at and confirmed_at >= remind_at):
-            await db.mark_reminded(b.id)
             continue
-        await db.mark_reminded(b.id)
         async with speaking_to(db, b.user_id):
             text, markup = T.reminder(b, salon, now.astimezone(tz).date()), K.reminder_kb(b.id)
         if await safe_send(bot, b.user_id, text, markup):
             sent += 1
     if sent:
         log.info("Отправлено напоминаний: %s", sent)
+    return sent
+
+
+# Сообщения «после визита» не шлём ночью: только с 10:00 до 21:00 по времени мастера
+QUIET_UNTIL, QUIET_FROM = 10, 21
+REVIEW_TOO_LATE = timedelta(days=2)    # дольше — уже не спрашиваем, как прошёл визит
+RETURN_TOO_LATE = timedelta(days=7)    # бот был выключен дольше — не догоняем старые визиты
+
+
+def _awake(local: datetime) -> bool:
+    return QUIET_UNTIL <= local.hour < QUIET_FROM
+
+
+async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Salon,
+                           now: datetime | None = None) -> int:
+    """Просьба оценить визит (через REVIEW_AFTER_HOURS часов) и «пора снова к мастеру» (через repeat_days услуги)."""
+    now = now or now_local(settings.tz)
+    zones: dict[int, ZoneInfo] = {}
+
+    async def tz_of(b) -> ZoneInfo:
+        owner = owner_for(settings, b.user_id)
+        if owner not in zones:
+            zones[owner] = await resolve_tz(db, settings, owner)
+        return zones[owner]
+
+    sent = 0
+    today = now.date()
+    if settings.review_after_hours > 0:
+        delay = timedelta(hours=settings.review_after_hours)
+        for b in await db.after_visit_candidates("review_asked", (today - timedelta(days=4)).isoformat(),
+                                                 today.isoformat()):
+            tz = await tz_of(b)
+            due = start_dt(b.day, b.end_min, tz) + delay
+            if now < due:
+                continue
+            if now - due > REVIEW_TOO_LATE or await db.get_review(b.id):
+                await db.mark(b.id, "review_asked")
+                continue
+            if not _awake(now.astimezone(tz)):
+                continue
+            await db.mark(b.id, "review_asked")
+            async with speaking_to(db, b.user_id):
+                text, markup = T.review_ask(b, now.astimezone(tz).date()), K.review_kb(b.id)
+            if await safe_send(bot, b.user_id, text, markup):
+                sent += 1
+
+    if settings.return_reminders:
+        longest = max((s.repeat_days for s in salon.services), default=0)
+        day_from = (today - timedelta(days=longest + RETURN_TOO_LATE.days + 1)).isoformat()
+        for b in await db.after_visit_candidates("return_asked", day_from, today.isoformat()):
+            combo = salon.combo(b.service_id.split(","))
+            repeat = combo.repeat_days if combo else 0
+            tz = await tz_of(b)
+            due = start_dt(b.day, b.end_min, tz) + timedelta(days=repeat)
+            if repeat and now < due:
+                continue
+            if (not repeat or now - due > RETURN_TOO_LATE or await db.no_return(b.user_id)
+                    or await db.has_booking_after(b.user_id, b.day, b.start_min)):
+                await db.mark(b.id, "return_asked")
+                continue
+            if not _awake(now.astimezone(tz)):
+                continue
+            await db.mark(b.id, "return_asked")
+            async with speaking_to(db, b.user_id):
+                local_today = now.astimezone(tz).date()
+                text, markup = T.return_ask(b, local_today), K.return_kb(b.id)
+            if await safe_send(bot, b.user_id, text, markup):
+                sent += 1
+    if sent:
+        log.info("Отправлено сообщений после визита: %s", sent)
     return sent
 
 
@@ -99,6 +188,7 @@ async def background_loop(bot: Bot, db: Database, settings: Settings, salon: Sal
             if settings.demo_mode and settings.demo_seed:
                 await seed_demo_bookings(db, settings, salon)
             await send_due_reminders(bot, db, settings, salon)
+            await send_after_visit(bot, db, settings, salon)
         except asyncio.CancelledError:
             raise
         except Exception:

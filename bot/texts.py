@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import date
 
-from .db import Booking
+from .db import Booking, Review
 from .emoji import E, by_name
-from .i18n import _, tr_title
+from .i18n import _, get_lang, plural, tr_title
 from .salon import Combo, Salon, Service
 from .utils import (
     esc,
@@ -94,6 +94,11 @@ def about() -> str:
         + f"{E.megaphone} " + _("Мастеру сразу приходит готовая запись с кнопками «Подтвердить» и «Отклонить».") + "\n"
         + f"{E.chat_ok} " + _("Клиент получает уведомление о том, что запись подтверждена или отклонена.") + "\n"
         + f"{E.remind} " + _("За 24 часа до визита бот напоминает клиенту, и тот отвечает «Приду» или «Отменить».") + "\n"
+        + f"{E.remind_hour} " + _("За 2 часа — ещё одно короткое напоминание с адресом.") + "\n"
+        + f"{E.star_filled} " + _("После визита бот просит оценить работу мастера и оставить отзыв: хорошие видят "
+                                  "другие клиенты, а о плохой оценке мастер узнаёт сразу.") + "\n"
+        + f"{E.calendar} " + _("Через 3–6 недель (у каждой услуги свой срок) бот сам напоминает: "
+                               "«Пора снова к мастеру» — и записывает на те же услуги в пару касаний.") + "\n"
         + f"{E.lock} " + _("Занятое время скрыто, поэтому двойных записей не бывает.") + "\n"
         + f"{E.checkbox} " + _("Клиент может посмотреть и отменить свои записи.") + "\n"
         + f"{E.pin} " + _("В разделах «Услуги и цены» и «Как нас найти» есть адрес, график и контакты.") + "\n"
@@ -347,6 +352,131 @@ def reminder_coming(b: Booking, today: date) -> str:
         + f" · {esc(tr_title(b.service_title))}\n\n"
         + _("Если планы изменятся — отменить запись можно в «Моих записях».")
     )
+
+
+def reminder_soon(b: Booking, salon: Salon, today: date) -> str:
+    text = (
+        f"{E.remind_hour} <b>" + _("Скоро ваш визит") + "</b>\n\n"
+        + _("Ждём вас <b>{date} в {time}</b>", date=fmt_date(b.day, today), time=hm(b.start_min)) + "\n"
+        + f"{E.brush} {esc(tr_title(b.service_title))}\n"
+        + f"{E.pin} {esc(_(salon.address))}"
+    )
+    if salon.directions:
+        text += f"\n{E.forward} {esc(_(salon.directions))}"
+    return text + (
+        "\n\n" + _("Опаздываете — позвоните: {phone}", phone=esc(salon.phone)) + "\n"
+        + _("Планы поменялись — нажмите «Отменить», мастер сразу узнает.")
+    )
+
+
+# ── отзыв после визита ───────────────────────────────────────────────────
+
+
+def stars(rating: int) -> str:
+    return "★" * rating + "☆" * (5 - rating)
+
+
+def fmt_rating(avg: float) -> str:
+    """4.9 -> '4,9' (en: '4.9')."""
+    text = f"{avg:.1f}"
+    return text if get_lang() == "en" else text.replace(".", ",")
+
+
+def review_ask(b: Booking, today: date) -> str:
+    return (
+        f"{E.star_filled} <b>" + _("Как прошёл визит?") + "</b>\n\n"
+        + when_line(b, today) + "\n\n"
+        + _("Оцените, пожалуйста, работу мастера от 1 до 5 — это пара секунд, а мастеру очень важно.")
+    )
+
+
+def review_rated(rating: int) -> str:
+    if rating >= 4:
+        return (
+            f"{stars(rating)}\n<b>" + _("Спасибо за оценку!") + "</b>\n\n"
+            + f"{E.edit} " + _("Напишите пару слов о визите одним сообщением — отзыв увидят другие клиенты. "
+                               "Или нажмите «Пропустить».")
+        )
+    return (
+        f"{stars(rating)}\n<b>" + _("Спасибо за честную оценку") + "</b>\n\n"
+        + f"{E.edit} " + _("Напишите, что пошло не так, — мастер прочитает и постарается исправить. "
+                           "Этот отзыв увидит только мастер. Или нажмите «Пропустить».")
+    )
+
+
+def review_thanks() -> str:
+    return f"{E.heart} <b>" + _("Спасибо за отзыв!") + "</b>\n\n" + _("Будем рады видеть вас снова.")
+
+
+def review_bad_text() -> str:
+    return f"{E.warning} " + _("Напишите отзыв текстом — до 1000 символов. Или нажмите «Пропустить».")
+
+
+def master_review(b: Booking, rating: int, today: date) -> str:
+    text = (
+        f"{E.star_filled} <b>" + _("Новая оценка") + f": {stars(rating)}</b>\n\n"
+        + when_line(b, today) + "\n"
+        + f"{E.person_circle} {client_link(b)}"
+    )
+    if rating <= 3:
+        text += f"\n\n{E.warning} " + _("Клиент недоволен — лучше написать ему и разобраться.")
+    return text
+
+
+def master_review_comment(b: Booking, rating: int, comment: str) -> str:
+    return (
+        f"{E.chat_ok} <b>" + _("Отзыв от {name}", name=esc(b.client_name)) + f"</b> {stars(rating)}\n\n"
+        + f"«{esc(comment)}»"
+    )
+
+
+def _review_item(r: Review, today: date, for_master: bool) -> str:
+    when = fmt_date(r.day, today) if r.day else ""
+    head = f"{stars(r.rating)} <b>{esc(r.client_name)}</b>" + (f" · {when}" if when else "")
+    lines = [head]
+    if r.service_title:
+        lines.append(f"<i>{esc(tr_title(r.service_title))}</i>")
+    if r.text:
+        body = r.text if len(r.text) <= 400 else r.text[:400].rstrip() + "…"
+        lines.append(f"«{esc(body)}»")
+    if for_master and not r.is_public:
+        lines.append(f"{E.lock} <i>" + _("видите только вы") + "</i>")
+    return "\n".join(lines)
+
+
+def reviews_page(items: list[Review], count: int, avg: float, today: date, for_master: bool = False) -> str:
+    head = f"{E.star_filled} <b>" + (_("Отзывы клиентов") if for_master else _("Отзывы")) + "</b>"
+    if not count:
+        return head + "\n\n" + _("Отзывов пока нет. После визита бот попросит клиентов оценить работу мастера.")
+    parts = [head + "\n" + f"<b>{fmt_rating(avg)}</b> {stars(round(avg))} · "
+             + plural(count, "оценка", "оценки", "оценок")]
+    if for_master:
+        parts[0] += "\n<i>" + _("Клиентам видны только оценки 4–5 с текстом.") + "</i>"
+    parts += [_review_item(r, today, for_master) for r in items]
+    return "\n\n".join(parts)
+
+
+# ── «пора снова к мастеру» ───────────────────────────────────────────────
+
+
+def return_ask(b: Booking, today: date) -> str:
+    days = (today - date.fromisoformat(b.day)).days
+    weeks = max(1, round(days / 7))
+    return (
+        f"{E.calendar} <b>" + _("Пора снова к мастеру?") + "</b>\n\n"
+        + _("С прошлого визита прошло {weeks}:", weeks=plural(weeks, "неделя", "недели", "недель")) + "\n"
+        + f"{E.brush} {esc(tr_title(b.service_title))}\n"
+        + f"{E.clock} {fmt_date(b.day, today)}\n\n"
+        + _("Запишитесь в пару касаний: услуги уже выбраны, осталось выбрать удобное время.")
+    )
+
+
+def return_off() -> str:
+    return f"{E.check} " + _("Хорошо, больше не буду напоминать. Записаться можно в любой момент — кнопка ниже.")
+
+
+def demo_when_note(when: str) -> str:
+    return f"{E.robot} <i>" + _("Демо: это сообщение клиент получит {when}.", when=when) + "</i>\n\n"
 
 
 # ── мастеру ──────────────────────────────────────────────────────────────

@@ -21,7 +21,7 @@ from aiogram import Bot
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
-from . import actions
+from . import actions, reviews
 from .config import Settings
 from .db import ACTIVE, Booking, Database, SlotTaken
 from .emoji import by_name
@@ -278,7 +278,18 @@ async def api_bootstrap(request: web.Request) -> web.Response:
             for x in salon.services
         ],
         "stats": await _stats(ctx) if ctx.can_master else None,
+        "reviews": await _reviews_json(ctx),
     })
+
+
+async def _reviews_json(ctx: Ctx) -> dict:
+    """Отзывы для вкладки «Салон»: только хорошие оценки с текстом."""
+    found = await reviews.for_clients(ctx.db, ctx.settings, ctx.salon, ctx.uid, ctx.today, limit=6)
+    return {
+        "count": found.count, "avg": round(found.avg, 1),
+        "items": [{"name": r.client_name, "rating": r.rating, "text": r.text, "day": r.day,
+                   "title": tr_title(r.service_title) if r.service_title else ""} for r in found.items],
+    }
 
 
 def tz_json(tz) -> dict:

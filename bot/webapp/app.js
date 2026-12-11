@@ -1574,12 +1574,29 @@
           ${s.instagram ? `<button class="row icon-left press" data-act="open-link" data-url="https://instagram.com/${esc(s.instagram)}"><span class="row-ic">${icon('insta', 'ic-sm')}</span>
             <div class="row-main"><div class="row-sub" style="margin:0">Instagram</div><div class="row-title" style="font-weight:600">@${esc(s.instagram)}</div></div></button>` : ''}
         </div>
+        ${reviewsBlock()}
         <div class="sec-title">${t('График работы')}</div>
         <div class="group">${salonRows(s).map((r) => `<div class="row"><div class="row-main"><div class="row-title">${esc(r.days)}</div>${r.note ? `<div class="row-note">${esc(r.note)}</div>` : ''}</div>
             <span class="row-value ${r.off ? '' : 'strong'} num">${esc(r.hours)}</span></div>`).join('')}</div>
         <div class="sec-title">${t('Услуги и цены')} <span class="hint">${t('нажмите, чтобы записаться')}</span></div>
         <div class="group">${services}</div>
       </section>`;
+  }
+
+  // отзывы клиентов: сервер присылает только оценки 4–5 с текстом
+  function reviewsBlock() {
+    const rv = S.boot.reviews;
+    if (!rv || !rv.count || !rv.items.length) return '';
+    const avg = LANG === 'en' ? rv.avg.toFixed(1) : rv.avg.toFixed(1).replace('.', ',');
+    const starsOf = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
+    const items = rv.items.map((r) => `
+        <div class="row review"><div class="row-main">
+          <div class="rv-head"><span class="rv-stars">${starsOf(r.rating)}</span><span class="rv-name">${esc(r.name)}</span>${r.day ? `<span class="rv-date">${dm(r.day)}</span>` : ''}</div>
+          <div class="rv-text">${esc(r.text)}</div>
+          ${r.title ? `<div class="row-note">${esc(r.title)}</div>` : ''}
+        </div></div>`).join('');
+    return `<div class="sec-title">${t('Отзывы')} <span class="hint">★ ${avg} · ${plural(rv.count, t('оценка|оценки|оценок'))}</span></div>
+        <div class="group">${items}</div>`;
   }
 
   // строки графика: с сервера готовыми полями (schedule_rows); у старого сервера — разбираем текст

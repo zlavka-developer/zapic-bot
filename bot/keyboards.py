@@ -28,7 +28,7 @@ class Role(CallbackData, prefix="role"):
 
 
 class Menu(CallbackData, prefix="m"):
-    action: str  # home | book | my | services | contacts | map | about | master
+    action: str  # home | book | my | services | contacts | map | about | reviews | master
 
 
 class Svc(CallbackData, prefix="s"):
@@ -57,7 +57,7 @@ class My(CallbackData, prefix="my"):
 
 
 class Master(CallbackData, prefix="ms"):
-    action: str  # panel | today | week | pending | accept | decline | remind
+    action: str  # panel | today | week | pending | accept | decline | reviews | remind | after
     id: int = 0
 
 
@@ -76,6 +76,21 @@ class Sch(CallbackData, prefix="sc"):
 class Remind(CallbackData, prefix="r"):
     action: str  # yes | no
     id: int
+
+
+class Rate(CallbackData, prefix="rv"):
+    """Отзыв после визита."""
+
+    action: str  # rate | skip
+    id: int
+    n: int = 0   # оценка 1–5
+
+
+class Again(CallbackData, prefix="ag"):
+    """«Пора снова к мастеру»."""
+
+    action: str  # off — больше не напоминать
+    id: int = 0
 
 
 class Cfg(CallbackData, prefix="cfg"):
@@ -156,10 +171,11 @@ def main_menu(can_master: bool, demo: bool, webapp: str | None = None) -> Inline
         [ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")],
         [ib(_("Мои записи"), E.checkbox, cb=Menu(action="my")),
          ib(_("Услуги и цены"), E.wallet, cb=Menu(action="services"))],
-        [ib(_("Как нас найти"), E.pin, cb=Menu(action="contacts"))],
+        [ib(_("Как нас найти"), E.pin, cb=Menu(action="contacts")),
+         ib(_("Отзывы"), E.star_filled, cb=Menu(action="reviews"))],
     ]
     if demo:
-        rows[-1].append(ib(_("Что умеет бот"), E.bulb, cb=Menu(action="about")))
+        rows.append([ib(_("Что умеет бот"), E.bulb, cb=Menu(action="about"))])
     if webapp:
         rows.append([ib(_("Записаться в приложении"), E.diamond, web_app=webapp)])
     if can_master:
@@ -308,6 +324,41 @@ def reminder_kb(booking_id: int) -> InlineKeyboardMarkup:
     )
 
 
+def reminder_soon_kb(booking_id: int) -> InlineKeyboardMarkup:
+    return kb(
+        [ib(_("Как нас найти"), E.pin, cb=Menu(action="contacts")),
+         ib(_("Отменить"), E.cross, cb=Remind(action="no", id=booking_id), style="danger")],
+    )
+
+
+def review_kb(booking_id: int) -> InlineKeyboardMarkup:
+    return kb([ib(str(n), E.star_filled, cb=Rate(action="rate", id=booking_id, n=n),
+                  style="success" if n == 5 else None) for n in range(1, 6)])
+
+
+def review_skip_kb(booking_id: int) -> InlineKeyboardMarkup:
+    return kb([ib(_("Пропустить"), E.forward, cb=Rate(action="skip", id=booking_id))])
+
+
+def again_kb(booking_id: int) -> InlineKeyboardMarkup:
+    """После отзыва: записаться на те же услуги или в меню."""
+    return kb(
+        [ib(_("Записаться снова"), E.calendar, cb=Rebook(id=booking_id), style="primary")],
+        [home_btn()],
+    )
+
+
+def return_kb(booking_id: int) -> InlineKeyboardMarkup:
+    return kb(
+        [ib(_("Записаться снова"), E.calendar, cb=Rebook(id=booking_id), style="primary")],
+        [ib(_("Не напоминать"), E.cross, cb=Again(action="off", id=booking_id))],
+    )
+
+
+def reviews_kb() -> InlineKeyboardMarkup:
+    return kb([ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")], [home_btn()])
+
+
 # ── мастер ───────────────────────────────────────────────────────────────
 
 
@@ -325,16 +376,22 @@ def master_panel_kb(pending_count: int, demo: bool, webapp_url: str | None = Non
          ib(_("Неделя"), E.calendar, cb=Master(action="week"))],
         [ib(_("Ждут подтверждения") + f" · {pending_count}", E.pending, cb=Master(action="pending"))],
         [ib(_("Мой график"), E.calendar, cb=Sch(action="menu")),
-         ib(_("Язык и пояс"), E.gear, cb=Cfg(action="menu"))],
+         ib(_("Отзывы"), E.star_filled, cb=Master(action="reviews"))],
+        [ib(_("Язык и пояс"), E.gear, cb=Cfg(action="menu"))],
     ]
     if demo:
-        rows.append([ib(_("Прислать тестовое напоминание"), E.remind, cb=Master(action="remind"))])
+        rows.append([ib(_("Тест: напоминания"), E.remind, cb=Master(action="remind")),
+                     ib(_("Тест: после визита"), E.star_filled, cb=Master(action="after"))])
     rows.append([ib(_("Обновить"), E.refresh, cb=Master(action="panel")), to_client_btn()])
     return kb(*rows)
 
 
 def master_home_kb() -> InlineKeyboardMarkup:
     return kb([ib(_("Панель мастера"), E.briefcase, cb=Master(action="panel"), style="primary")], [to_client_btn()])
+
+
+def master_reviews_kb() -> InlineKeyboardMarkup:
+    return kb([ib(_("Панель мастера"), E.back, cb=Master(action="panel"))])
 
 
 def master_back_kb() -> InlineKeyboardMarkup:

@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS users (
     created_at  TEXT NOT NULL,
     role        TEXT,                        -- client / master: кем человек пользуется ботом
     lang        TEXT,                        -- ru / uk / en: выбранный язык (NULL — по языку Telegram)
-    tg_lang     TEXT                         -- язык по настройке Telegram: им пишем, пока человек не выбрал сам
+    tg_lang     TEXT,                        -- язык по настройке Telegram: им пишем, пока человек не выбрал сам
+    no_return   INTEGER NOT NULL DEFAULT 0   -- 1: попросил не напоминать «пора снова к мастеру»
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
@@ -46,7 +47,10 @@ CREATE TABLE IF NOT EXISTS bookings (
     created_at    TEXT NOT NULL,
     confirmed_at  TEXT,
     updated_at    TEXT,
-    created_by    INTEGER                    -- кто добавил вручную в кабинете мастера (NULL — клиент через бота)
+    created_by    INTEGER,                   -- кто добавил вручную в кабинете мастера (NULL — клиент через бота)
+    reminded_soon INTEGER NOT NULL DEFAULT 0,  -- второе напоминание (за пару часов) отправлено или уже не нужно
+    review_asked  INTEGER NOT NULL DEFAULT 0,  -- после визита попросили оценку
+    return_asked  INTEGER NOT NULL DEFAULT 0   -- позвали записаться снова
 );
 CREATE INDEX IF NOT EXISTS ix_bookings_day ON bookings(day, status);
 CREATE INDEX IF NOT EXISTS ix_bookings_user ON bookings(user_id, status);
@@ -88,6 +92,16 @@ CREATE TABLE IF NOT EXISTS prefs (
     owner_id INTEGER PRIMARY KEY,
     tz       TEXT
 );
+-- отзывы после визита: одна оценка на запись, текст — по желанию клиента
+CREATE TABLE IF NOT EXISTS reviews (
+    booking_id  INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL,
+    client_name TEXT NOT NULL,
+    rating      INTEGER NOT NULL,          -- 1–5
+    text        TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT
+);
 -- перерывы по дням недели: "780-840,960-990"; пустая строка — перерывов нет (перекрывает нижний слой)
 CREATE TABLE IF NOT EXISTS weekly_breaks (
     owner_id INTEGER NOT NULL,
@@ -120,6 +134,9 @@ class Booking:
     confirmed_at: str | None
     updated_at: str | None
     created_by: int | None = None
+    reminded_soon: int = 0
+    review_asked: int = 0
+    return_asked: int = 0
 
     @property
     def is_manual(self) -> bool:
@@ -136,6 +153,23 @@ class Booking:
     @property
     def is_demo_sample(self) -> bool:
         return self.user_id == 0 and not self.is_manual
+
+
+@dataclass(frozen=True)
+class Review:
+    booking_id: int
+    user_id: int
+    client_name: str
+    rating: int
+    text: str | None
+    created_at: str
+    day: str = ""             # дата визита
+    service_title: str = ""
+
+    @property
+    def is_public(self) -> bool:
+        """Хорошая оценка с текстом — её показываем другим клиентам."""
+        return self.rating >= 4 and bool(self.text)
 
 
 @dataclass(frozen=True)
@@ -179,6 +213,15 @@ class Database:
             columns = {row[1] for row in await cur.fetchall()}
         if "created_by" not in columns:
             await self.conn.execute("ALTER TABLE bookings ADD COLUMN created_by INTEGER")
+        for flag in ("reminded_soon", "review_asked", "return_asked"):
+            if flag not in columns:
+                await self.conn.execute(f"ALTER TABLE bookings ADD COLUMN {flag} INTEGER NOT NULL DEFAULT 0")
+                if flag == "reminded_soon":
+                    # прошедшие визиты не трогаем: второе напоминание — только для будущих
+                    await self.conn.execute("UPDATE bookings SET reminded_soon=1 WHERE day < date('now')")
+                if flag in ("review_asked", "return_asked"):
+                    # после обновления не просим отзыв за старые визиты и не зовём тех, кто был давно
+                    await self.conn.execute(f"UPDATE bookings SET {flag}=1 WHERE day < date('now', '-2 day')")
         async with self.conn.execute("PRAGMA table_info(users)") as cur:
             columns = {row[1] for row in await cur.fetchall()}
         if "role" not in columns:
@@ -187,6 +230,8 @@ class Database:
             await self.conn.execute("ALTER TABLE users ADD COLUMN lang TEXT")
         if "tg_lang" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN tg_lang TEXT")
+        if "no_return" not in columns:
+            await self.conn.execute("ALTER TABLE users ADD COLUMN no_return INTEGER NOT NULL DEFAULT 0")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -335,6 +380,15 @@ class Database:
     async def mark_reminded(self, booking_id: int) -> None:
         await self.conn.execute("UPDATE bookings SET reminded=1 WHERE id=?", (booking_id,))
 
+    FLAGS = ("reminded", "reminded_soon", "review_asked", "return_asked")
+
+    async def mark(self, booking_id: int, *flags: str) -> None:
+        """Ставит отметки «уже отправлено» (из FLAGS)."""
+        if not flags or any(f not in self.FLAGS for f in flags):
+            raise ValueError(f"Неизвестная отметка: {flags}")
+        sets = ", ".join(f"{f}=1" for f in flags)
+        await self.conn.execute(f"UPDATE bookings SET {sets} WHERE id=?", (booking_id,))
+
     async def _select(self, where: str, params: tuple, order: str = "day, start_min") -> list[Booking]:
         async with self.conn.execute(f"SELECT * FROM bookings WHERE {where} ORDER BY {order}", params) as cur:
             return [Booking(**dict(r)) for r in await cur.fetchall()]
@@ -378,7 +432,83 @@ class Database:
                                   order="day DESC, start_min DESC")
 
     async def reminder_candidates(self, today: str) -> list[Booking]:
-        return await self._select("status='confirmed' AND reminded=0 AND user_id<>0 AND day>=?", (today,))
+        """Подтверждённые записи клиентов, которым ещё не отправлено хотя бы одно напоминание."""
+        return await self._select(
+            "status='confirmed' AND (reminded=0 OR reminded_soon=0) AND user_id>0 AND day>=?", (today,)
+        )
+
+    async def after_visit_candidates(self, flag: str, day_from: str, day_to: str) -> list[Booking]:
+        """Подтверждённые визиты клиентов за эти дни, где ещё не было сообщения flag (review_asked / return_asked)."""
+        if flag not in ("review_asked", "return_asked"):
+            raise ValueError(flag)
+        return await self._select(
+            f"status='confirmed' AND {flag}=0 AND user_id>0 AND day BETWEEN ? AND ?", (day_from, day_to)
+        )
+
+    async def has_booking_after(self, user_id: int, day: str, start_min: int) -> bool:
+        """Есть ли у клиента запись позже этой (будущая или уже прошедшая) — тогда звать снова не нужно."""
+        async with self.conn.execute(
+            """SELECT 1 FROM bookings WHERE user_id=? AND status IN ('pending','confirmed')
+                   AND (day>? OR (day=? AND start_min>?)) LIMIT 1""",
+            (user_id, day, day, start_min),
+        ) as cur:
+            return await cur.fetchone() is not None
+
+    async def no_return(self, user_id: int) -> bool:
+        async with self.conn.execute("SELECT no_return FROM users WHERE user_id=?", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return bool(row and row[0])
+
+    async def set_no_return(self, user_id: int, value: bool = True) -> None:
+        await self.conn.execute(
+            """INSERT INTO users(user_id, no_return, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET no_return=excluded.no_return""",
+            (user_id, int(value), utc_now_iso()),
+        )
+
+    # ── отзывы ───────────────────────────────────────────────────────────
+
+    async def save_rating(self, booking: Booking, rating: int) -> bool:
+        """Сохраняет оценку. True — оценка новая (а не исправленная)."""
+        now = utc_now_iso()
+        cur = await self.conn.execute(
+            "UPDATE reviews SET rating=?, updated_at=? WHERE booking_id=?", (rating, now, booking.id)
+        )
+        if cur.rowcount:
+            return False
+        await self.conn.execute(
+            """INSERT INTO reviews(booking_id, user_id, client_name, rating, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (booking.id, booking.user_id, booking.client_name, rating, now, now),
+        )
+        return True
+
+    async def save_review_text(self, booking_id: int, text: str) -> None:
+        await self.conn.execute(
+            "UPDATE reviews SET text=?, updated_at=? WHERE booking_id=?", (text, utc_now_iso(), booking_id)
+        )
+
+    async def get_review(self, booking_id: int) -> Review | None:
+        found = await self.reviews(where="r.booking_id=?", params=(booking_id,), limit=1)
+        return found[0] if found else None
+
+    async def reviews(self, *, where: str = "1=1", params: tuple = (), limit: int = 20) -> list[Review]:
+        """Отзывы с датой и услугами визита, новые сверху."""
+        async with self.conn.execute(
+            f"""SELECT r.booking_id, r.user_id, r.client_name, r.rating, r.text, r.created_at,
+                       COALESCE(b.day, '') AS day, COALESCE(b.service_title, '') AS service_title
+                FROM reviews r LEFT JOIN bookings b ON b.id = r.booking_id
+                WHERE {where} ORDER BY r.created_at DESC, r.booking_id DESC LIMIT {int(limit)}""",
+            params,
+        ) as cur:
+            return [Review(**dict(row)) for row in await cur.fetchall()]
+
+    async def review_stats(self, user_id: int | None = None) -> tuple[int, float]:
+        """(сколько оценок, средняя). user_id — только оценки этого человека (для демо)."""
+        where, params = ("user_id=?", (user_id,)) if user_id is not None else ("1=1", ())
+        async with self.conn.execute(f"SELECT COUNT(*), AVG(rating) FROM reviews WHERE {where}", params) as cur:
+            count, avg = await cur.fetchone()
+        return int(count or 0), float(avg or 0)
 
     # ── карточки для мастера ─────────────────────────────────────────────
 

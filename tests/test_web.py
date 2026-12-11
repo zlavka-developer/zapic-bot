@@ -381,3 +381,29 @@ async def test_role_switch_in_mini_app_changes_bot_menu(env, client, web):
     await client.send("/start")
     assert "Записаться" in [b.text for b in client.buttons()]
     await anna.put("/role", {"role": "boss"}, status=403)
+
+
+async def test_reviews_in_mini_app(env, web, settings):
+    from dataclasses import replace
+
+    db = env["db"]
+    token = settings.bot_token
+    boot = await Api(await web(), token, 77).get("/bootstrap")
+    assert boot["reviews"]["count"] == 3 and len(boot["reviews"]["items"]) == 3   # демо: примеры
+
+    prod = replace(settings, demo_mode=False)
+    http = await web(prod)
+    assert (await Api(http, token, 77).get("/bootstrap"))["reviews"] == {"count": 0, "avg": 0.0, "items": []}
+    good = await db.get_booking(await db.create_booking(
+        user_id=5, username=None, client_name="Ира", phone="+7", service_id="mani", service_title="Маникюр без покрытия",
+        price=1200, duration=60, day="2026-01-10", start_min=600, status="confirmed"))
+    bad = await db.get_booking(await db.create_booking(
+        user_id=6, username=None, client_name="Оля", phone="+7", service_id="mani", service_title="Маникюр без покрытия",
+        price=1200, duration=60, day="2026-01-11", start_min=600, status="confirmed"))
+    await db.save_rating(good, 5)
+    await db.save_review_text(good.id, "Супер!")
+    await db.save_rating(bad, 2)
+    await db.save_review_text(bad.id, "Долго ждала")
+    rv = (await Api(http, token, 77, language_code="en").get("/bootstrap"))["reviews"]
+    assert rv["count"] == 2 and rv["avg"] == 3.5
+    assert [(r["name"], r["text"], r["title"]) for r in rv["items"]] == [("Ира", "Супер!", "Manicure, no polish")]

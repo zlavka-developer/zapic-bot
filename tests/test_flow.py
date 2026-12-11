@@ -248,8 +248,9 @@ async def test_demo_test_reminder_button(env, client):
     await client.press("Подтвердить", s.last_with_buttons(42))
     assert any("Запись подтверждена" in t for t in s.texts_to(42))
     await client.send("/master")
-    await client.press("Прислать тестовое напоминание")
-    assert "Напоминание о записи" in s.texts_to(42)[-1]
+    await client.press("Тест: напоминания")
+    assert "Напоминание о записи" in s.texts_to(42)[-2]
+    assert "Скоро ваш визит" in s.texts_to(42)[-1] and "за 2 часа до визита" in s.texts_to(42)[-1]
     await client.press("Отменить")
     assert "Отменить запись?" in s.texts_to(42)[-1]
     await client.press("Да, отменить")

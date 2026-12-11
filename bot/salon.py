@@ -17,6 +17,7 @@ class Service:
     icon: str         # имя эмодзи из bot.emoji.E
     description: str = ""
     emoji: str = ""   # обычный эмодзи для мини-приложения; по умолчанию — запасной вариант премиум-иконки
+    repeat_days: int = 0  # через сколько дней после визита напомнить «пора снова»; 0 — не напоминать
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,11 @@ class Combo:
     def icon(self) -> str:
         return self.services[0].icon if len(self.services) == 1 else "brush"
 
+    @property
+    def repeat_days(self) -> int:
+        """Когда звать клиента снова: по услуге, которую обновлять раньше всех; 0 — не звать."""
+        return min((s.repeat_days for s in self.services if s.repeat_days > 0), default=0)
+
 
 SALON = Salon(
     name="Nail & Brow Studio",
@@ -97,17 +103,18 @@ SALON = Salon(
         6: None,
     },
     services=(
+        # repeat_days — через сколько дней бот напомнит «пора снова к мастеру»
         Service("mani", "Маникюр без покрытия", 1200, 60, "brush",
-                "Обработка кутикулы, форма, уход."),
+                "Обработка кутикулы, форма, уход.", repeat_days=21),
         Service("mani_gel", "Маникюр + гель-лак", 2200, 120, "paint",
-                "Снятие, маникюр, покрытие в один тон."),
+                "Снятие, маникюр, покрытие в один тон.", repeat_days=21),
         Service("extension", "Наращивание ногтей", 3500, 180, "diamond",
-                "Любая длина и форма, покрытие включено."),
+                "Любая длина и форма, покрытие включено.", repeat_days=21),
         Service("pedi", "Педикюр с покрытием", 2800, 120, "star",
-                "Аппаратный педикюр + гель-лак.", emoji="🦶"),
+                "Аппаратный педикюр + гель-лак.", emoji="🦶", repeat_days=28),
         Service("brows", "Коррекция и окрашивание бровей", 1500, 60, "eye",
-                "Подбор формы, коррекция, окрашивание."),
+                "Подбор формы, коррекция, окрашивание.", repeat_days=28),
         Service("brow_lami", "Ламинирование бровей", 2500, 90, "star_filled",
-                "Долговременная укладка, держится 4–6 недель.", emoji="✨"),
+                "Долговременная укладка, держится 4–6 недель.", emoji="✨", repeat_days=42),
     ),
 )

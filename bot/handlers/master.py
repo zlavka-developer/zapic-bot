@@ -10,6 +10,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as K
+from .. import reviews as R
 from .. import texts as T
 from ..actions import can_manage, decide, scope_for
 from ..config import Settings
@@ -210,21 +211,62 @@ async def on_decide(cb: CallbackQuery, callback_data: K.Master, db: Database, se
         await render_pending(cb, db, settings, prefix=prefix)
 
 
-# ── демо: напоминание прямо сейчас ───────────────────────────────────────
+# ── отзывы ───────────────────────────────────────────────────────────────
+
+
+@router.callback_query(K.Master.filter(F.action == "reviews"))
+async def on_master_reviews(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon) -> None:
+    if not await _guard(cb, settings):
+        return
+    d0 = today(settings)
+    found = await R.for_master(db, settings, salon, cb.from_user.id, d0)
+    await show(cb, T.reviews_page(found.items, found.count, found.avg, d0, for_master=True), K.master_reviews_kb())
+    await cb.answer()
+
+
+# ── демо: напоминания и сообщения после визита прямо сейчас ───────────────
+
+
+async def _own_confirmed(cb: CallbackQuery, db: Database, settings: Settings, upcoming_only: bool) -> Booking | None:
+    d0 = today(settings)
+    since = d0.isoformat() if upcoming_only else "0000-01-01"
+    found = await db.bookings_between(since, "9999-12-31", cb.from_user.id, statuses=("confirmed",))
+    now = now_local(settings.tz)
+    own = [b for b in found if b.user_id == cb.from_user.id
+           and (not upcoming_only or start_dt(b.day, b.start_min, settings.tz) > now)]
+    return own[0] if own else None
 
 
 @router.callback_query(K.Master.filter(F.action == "remind"))
 async def on_test_reminder(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon) -> None:
     if not await _guard(cb, settings):
         return
-    d0 = today(settings)
-    upcoming = await db.bookings_between(d0.isoformat(), "9999-12-31", cb.from_user.id, statuses=("confirmed",))
-    now = now_local(settings.tz)
-    own = [b for b in upcoming if b.user_id == cb.from_user.id and start_dt(b.day, b.start_min, settings.tz) > now]
-    if not own:
+    b = await _own_confirmed(cb, db, settings, upcoming_only=True)
+    if b is None:
         return await cb.answer(
             _("Сначала запишитесь и подтвердите заявку в панели — потом пришлю напоминание."), show_alert=True
         )
-    b = own[0]
+    d0 = today(settings)
     await cb.answer(_("Отправляю напоминание"))
     await safe_send(cb.bot, cb.from_user.id, T.reminder(b, salon, d0), K.reminder_kb(b.id))
+    if settings.remind_soon_minutes > 0:
+        note = T.demo_when_note(_("за 2 часа до визита"))
+        await safe_send(cb.bot, cb.from_user.id, note + T.reminder_soon(b, salon, d0), K.reminder_soon_kb(b.id))
+
+
+@router.callback_query(K.Master.filter(F.action == "after"))
+async def on_test_after_visit(cb: CallbackQuery, db: Database, settings: Settings) -> None:
+    if not await _guard(cb, settings):
+        return
+    b = await _own_confirmed(cb, db, settings, upcoming_only=False)
+    if b is None:
+        return await cb.answer(
+            _("Сначала запишитесь и подтвердите заявку в панели — потом пришлю напоминание."), show_alert=True
+        )
+    d0 = today(settings)
+    await cb.answer(_("Отправляю сообщения после визита"))
+    await safe_send(cb.bot, cb.from_user.id, T.demo_when_note(_("через пару часов после визита")) + T.review_ask(b, d0),
+                    K.review_kb(b.id))
+    await safe_send(cb.bot, cb.from_user.id,
+                    T.demo_when_note(_("через несколько недель, когда пора обновить")) + T.return_ask(b, d0),
+                    K.return_kb(b.id))

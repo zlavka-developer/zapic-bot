@@ -1,6 +1,6 @@
 from aiogram import Router
 
-from . import booking, common, fallback, master, my_bookings, reminders, schedule_edit, settings
+from . import booking, common, fallback, master, my_bookings, reminders, reviews, schedule_edit, settings
 
 
 def build_router() -> Router:
@@ -13,6 +13,7 @@ def build_router() -> Router:
         master.router,
         schedule_edit.router,
         reminders.router,
+        reviews.router,
         booking.router,
         fallback.router,
     )

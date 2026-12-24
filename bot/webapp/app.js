@@ -160,11 +160,14 @@
 
   function applyTheme() {
     const scheme = (tg && tg.colorScheme) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    document.documentElement.dataset.scheme = scheme;
+    const root = document.documentElement;
+    root.dataset.scheme = scheme;
+    // слабый Android (Telegram пишет это в User-Agent) или «Понижение прозрачности» — без размытия
+    if (/Telegram-Android[^)]*;\s*LOW\)/.test(navigator.userAgent) || matchMedia('(prefers-reduced-transparency: reduce)').matches) root.dataset.glass = 'off';
     if (!tg) return;
     try {
       if (has('6.1')) { tg.setHeaderColor('secondary_bg_color'); tg.setBackgroundColor('secondary_bg_color'); }
-      if (has('7.10')) tg.setBottomBarColor('bg_color');
+      if (has('7.10')) tg.setBottomBarColor('secondary_bg_color');
     } catch (e) { /* старые клиенты Telegram */ }
   }
 
@@ -326,14 +329,53 @@
       requests: S.mode === 'master' && S.boot.stats ? [S.boot.stats.pending, ''] : [0],
       my: S.mode === 'client' && S.my ? [S.my.upcoming.length, 'soft'] : [0],
     };
-    bar.style.gridTemplateColumns = `repeat(${tabs.length}, 1fr)`;
-    bar.innerHTML = tabs.map(([id, ic, tabLabel]) => {
-      const label = tabLabel();
-      const [n, cls] = badges[id] || [0];
-      return `<button class="tab ${S.tab === id ? 'active' : ''}" data-act="tab" data-tab="${id}" aria-label="${label}">
-        ${icon(ic)}${n ? `<span class="badge ${cls}">${n}</span>` : ''}<span>${label}</span>
-      </button>`;
-    }).join('');
+    // кнопки создаём один раз на режим и язык: тогда «линза» плавно перетекает между вкладками
+    const key = `${S.mode}-${LANG}`;
+    if (bar.dataset.key !== key) {
+      bar.dataset.key = key;
+      bar.style.setProperty('--n', tabs.length);
+      bar.innerHTML = '<i class="lens"></i>' + tabs.map(([id, ic, tabLabel]) =>
+        `<button class="tab" data-act="tab" data-tab="${id}" aria-label="${tabLabel()}">${icon(ic)}<b class="badge" hidden></b><span>${tabLabel()}</span></button>`).join('');
+    }
+    bar.style.setProperty('--i', tabs.findIndex(([id]) => id === S.tab));
+    for (const el of bar.querySelectorAll('.tab')) {
+      const [n, cls] = badges[el.dataset.tab] || [0];
+      const badge = $('.badge', el);
+      el.classList.toggle('active', el.dataset.tab === S.tab);
+      badge.hidden = !n;
+      badge.textContent = n || '';
+      badge.className = `badge ${cls || ''}`;
+    }
+  }
+
+  // линзу можно вести пальцем вдоль панели — вкладка откроется там, где палец отпустили
+  function enableTabDrag() {
+    const bar = $('#tabbar');
+    let from = null, at = 0;
+    const count = () => MODES[S.mode].tabs.length;
+    const mark = (i) => bar.querySelectorAll('.tab').forEach((el, k) => el.classList.toggle('active', k === i));
+    const stop = (open) => {
+      if (from == null) return;
+      const dragged = bar.classList.contains('drag');
+      from = null;
+      bar.classList.remove('drag');
+      if (!dragged) return;
+      const next = MODES[S.mode].tabs[Math.round(at)][0];
+      if (open && next !== S.tab) switchTab(next); else renderTabbar();
+    };
+    bar.addEventListener('pointerdown', (e) => { from = e.clientX; });
+    bar.addEventListener('pointermove', (e) => {
+      if (from == null || (!bar.classList.contains('drag') && Math.abs(e.clientX - from) < 10)) return;
+      if (!bar.classList.contains('drag')) { bar.classList.add('drag'); bar.setPointerCapture(e.pointerId); }
+      const box = bar.getBoundingClientRect();
+      const was = Math.round(at);
+      at = Math.min(count() - 1, Math.max(0, (e.clientX - box.left) / (box.width / count()) - 0.5));
+      bar.style.setProperty('--i', at);
+      if (Math.round(at) !== was) haptic.select();
+      mark(Math.round(at));
+    });
+    bar.addEventListener('pointerup', () => stop(true));
+    bar.addEventListener('pointercancel', () => stop(false));
   }
 
   const VIEWS = {
@@ -343,10 +385,25 @@
 
   function render({ keepScroll = true } = {}) {
     const y = window.scrollY;
-    $('#view').innerHTML = S.mode ? VIEWS[S.tab]() : viewPicker();
+    const view = $('#view');
+    const enter = enterFrom(!!$('.sk', view));
+    if (enter) view.dataset.enter = enter; else delete view.dataset.enter;
+    view.innerHTML = S.mode ? VIEWS[S.tab]() : viewPicker();
     if (keepScroll) window.scrollTo(0, y);
     afterRender();
     syncBackButton();
+  }
+
+  // откуда приезжает экран: справа или слева — по порядку вкладок; '' — то же место, просто новые данные
+  let shown = null;
+  function enterFrom(wasLoading) {
+    const step = S.tab === 'book' && C.step === 'time' ? 0.5 : 0;
+    const now = { mode: S.mode, at: S.mode ? MODES[S.mode].tabs.findIndex(([id]) => id === S.tab) + step : 0 };
+    const was = shown;
+    shown = now;
+    if (!was || was.mode !== now.mode) return 'fade';
+    if (was.at !== now.at) return now.at > was.at ? 'right' : 'left';
+    return wasLoading ? 'fade' : '';
   }
 
   function afterRender() {
@@ -766,6 +823,7 @@
       set(part, html) { $(`.sheet-${part}`, el).innerHTML = html; },
       close: () => closeSheet(sheet),
     };
+    if (stack.length) stack[stack.length - 1].el.classList.add('behind');
     stack.push(sheet);
     backdrop.addEventListener('click', () => closeSheet(sheet));
     enableDrag(sheet);
@@ -781,7 +839,8 @@
     stack.splice(i, 1);
     sheet.el.classList.remove('open');
     sheet.backdrop.classList.remove('open');
-    setTimeout(() => { sheet.el.remove(); sheet.backdrop.remove(); }, 320);
+    setTimeout(() => { sheet.el.remove(); sheet.backdrop.remove(); }, 420);
+    if (stack.length) stack[stack.length - 1].el.classList.remove('behind');
     if (!stack.length) document.body.classList.remove('sheet-open');
     syncBackButton();
     if (sheet.onClose) sheet.onClose();
@@ -1853,6 +1912,7 @@
   async function start() {
     applyTheme();
     setLang(LANG);
+    enableTabDrag();
     if (!tg || !tg.initData) return fatal(t('Откройте приложение из Telegram'));
     tg.ready();
     tg.expand();

@@ -86,14 +86,7 @@
   const lc = (s) => (LANG === 'en' ? s.replace(/^(Today|Tomorrow|Yesterday)\b/, (w) => w.toLowerCase()) : s.toLowerCase());
   const phoneHref = (p) => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
   const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-  const AVATAR = [['#ff8a65', '#f4511e'], ['#ba68c8', '#8e24aa'], ['#4fc3f7', '#039be5'], ['#81c784', '#43a047'],
-    ['#ffb74d', '#fb8c00'], ['#f06292', '#d81b60'], ['#7986cb', '#3949ab'], ['#4db6ac', '#00897b']];
-  function avatar(name, cls = '') {
-    let h = 0;
-    for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    const [a, b] = AVATAR[h % AVATAR.length];
-    return `<div class="avatar ${cls}" style="background:linear-gradient(135deg,${a},${b})">${esc(initials(name))}</div>`;
-  }
+  const avatar = (name, cls = '') => `<div class="avatar ${cls}">${esc(initials(name))}</div>`;
 
   // ── иконки ────────────────────────────────────────────────────────────
 
@@ -132,6 +125,19 @@
   const icon = (name, cls = '') =>
     `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name] || ''}</svg>`;
 
+  // залитые значки для панели вкладок и крупных строк
+  const G = {
+    calendar: '<path d="M7.75 2.25a1 1 0 0 1 1 1V4.5h6.5V3.25a1 1 0 1 1 2 0v1.29A4 4 0 0 1 21 8.5v.25H3V8.5a4 4 0 0 1 3.75-3.96V3.25a1 1 0 0 1 1-1zM3 10.5h18v6.75a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/>',
+    inbox: '<path fill-rule="evenodd" d="M7.1 3.75h9.8a3 3 0 0 1 2.77 1.85l2.1 5.1c.15.37.23.76.23 1.15v5.4a3.5 3.5 0 0 1-3.5 3.5h-13A3.5 3.5 0 0 1 2 17.25v-5.4c0-.39.08-.78.23-1.15l2.1-5.1A3 3 0 0 1 7.1 3.75zm0 2a1 1 0 0 0-.92.62L4.2 11.25h3.3c.6 0 1.12.36 1.36.9a3.43 3.43 0 0 0 6.28 0c.24-.54.77-.9 1.36-.9h3.3l-1.98-4.88a1 1 0 0 0-.92-.62z"/>',
+    users: '<circle cx="8.75" cy="7.75" r="3.75"/><path d="M1.75 18.4c0-3.2 3.1-5.4 7-5.4s7 2.2 7 5.4c0 1-.8 1.6-1.8 1.6H3.55c-1 0-1.8-.6-1.8-1.6z"/><path d="M15.2 11.1a3.25 3.25 0 1 0-1.1-6.1 5.7 5.7 0 0 1 1.1 6.1zM17.6 18.4c0-2.2-1-4-2.6-5.2.4-.1.8-.1 1.2-.1 3.4 0 6.05 1.9 6.05 4.7 0 .9-.7 1.45-1.6 1.45h-3.1c.05-.27.05-.56.05-.85z"/>',
+    clock: '<path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm.95 4.75a.95.95 0 0 0-1.9 0V12c0 .33.17.64.45.81l3.25 2a.95.95 0 0 0 1-1.62l-2.8-1.72z"/>',
+    check: '<path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm4.62 7.1a1 1 0 0 0-1.6-1.2l-4.1 5.42-2-2.03a1 1 0 0 0-1.43 1.4l2.83 2.88a1 1 0 0 0 1.51-.1z"/>',
+    pin: '<path fill-rule="evenodd" d="M12 2a7.75 7.75 0 0 0-7.75 7.75c0 5.1 5.02 10.1 6.98 11.86.44.4 1.1.4 1.54 0 1.96-1.76 6.98-6.76 6.98-11.86A7.75 7.75 0 0 0 12 2zm0 10.6a2.9 2.9 0 1 0 0-5.8 2.9 2.9 0 0 0 0 5.8z"/>',
+    user: '<circle cx="12" cy="7.5" r="4.25"/><path d="M3.75 19.2c0-3.6 3.7-6.1 8.25-6.1s8.25 2.5 8.25 6.1c0 1.2-.9 2.05-2.1 2.05H5.85c-1.2 0-2.1-.85-2.1-2.05z"/>',
+    briefcase: '<path fill-rule="evenodd" d="M10 2.75A2.75 2.75 0 0 0 7.25 5.5v.75H5.5a3.5 3.5 0 0 0-3.5 3.5V12h20V9.75a3.5 3.5 0 0 0-3.5-3.5h-1.75V5.5A2.75 2.75 0 0 0 14 2.75zm4.9 3.5V5.5a.9.9 0 0 0-.9-.9h-4a.9.9 0 0 0-.9.9v.75zM2 13.75h20v3.5a3.5 3.5 0 0 1-3.5 3.5h-13a3.5 3.5 0 0 1-3.5-3.5z"/>',
+  };
+  const glyph = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${G[name] || ''}</svg>`;
+
   // ── Telegram: тактильный отклик, диалоги, тема ────────────────────────
 
   const haptic = {
@@ -158,16 +164,32 @@
     toastTimer = setTimeout(() => { el.className = `toast ${kind}`; }, 2300);
   }
 
+  // Оформление человек выбирает в настройках; копия лежит на телефоне, чтобы экран не мигал при запуске
+  const THEMES = [['blue', () => t('Синий')], ['graphite', () => t('Графит')], ['sage', () => t('Шалфей')], ['sea', () => t('Море')],
+    ['rose', () => t('Роза')], ['cherry', () => t('Вишня')], ['coffee', () => t('Кофе')], ['lavender', () => t('Лаванда')]];
+  const LOOK = { theme: 'blue', mode: 'auto' };
+  try { Object.assign(LOOK, JSON.parse(localStorage.getItem('look') || '{}')); } catch (e) { /* хранилище закрыто */ }
+
+  const systemScheme = () => (tg && tg.colorScheme) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const currentScheme = () => (LOOK.mode === 'auto' ? systemScheme() : LOOK.mode);
+
+  function setLook(look) {
+    Object.assign(LOOK, look);
+    try { localStorage.setItem('look', JSON.stringify(LOOK)); } catch (e) { /* хранилище закрыто */ }
+    applyTheme();
+  }
+
   function applyTheme() {
-    const scheme = (tg && tg.colorScheme) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     const root = document.documentElement;
-    root.dataset.scheme = scheme;
+    root.dataset.theme = LOOK.theme;
+    root.dataset.scheme = currentScheme();
     // слабый Android (Telegram пишет это в User-Agent) или «Понижение прозрачности» — без размытия
     if (/Telegram-Android[^)]*;\s*LOW\)/.test(navigator.userAgent) || matchMedia('(prefers-reduced-transparency: reduce)').matches) root.dataset.glass = 'off';
     if (!tg) return;
+    const bg = getComputedStyle(root).getPropertyValue('--bg').trim();
     try {
-      if (has('6.1')) { tg.setHeaderColor('secondary_bg_color'); tg.setBackgroundColor('secondary_bg_color'); }
-      if (has('7.10')) tg.setBottomBarColor('secondary_bg_color');
+      if (has('6.1')) { tg.setHeaderColor(has('6.9') ? bg : 'secondary_bg_color'); tg.setBackgroundColor(bg); }
+      if (has('7.10')) tg.setBottomBarColor(bg);
     } catch (e) { /* старые клиенты Telegram */ }
   }
 
@@ -239,7 +261,7 @@
   function statusChip(b) {
     const over = overLabel(b, t('Без ответа'));
     if (over) return `<span class="chip">${over}</span>`;
-    if (b.status === 'confirmed' && b.answer === 'coming') return `<span class="chip green">${icon('check', 'ic-xs')}${t('Придёт')}</span>`;
+    if (b.status === 'confirmed' && b.answer === 'coming') return `<span class="chip green">${t('Придёт')}</span>`;
     if (b.status === 'cancelled' && b.cancelled_by === 'client') return `<span class="chip red">${t('Отменил клиент')}</span>`;
     const [label, color] = STATUS()[b.status] || [b.status, ''];
     return `<span class="chip ${color}">${label}</span>`;
@@ -251,6 +273,7 @@
     S.boot = await api('/bootstrap');
     S.bootAt = Date.now();
     setLang(S.boot.lang || LANG);
+    if (S.boot.look) setLook(S.boot.look);
     if (!S.day) S.day = S.boot.today;
   }
   async function loadDays() {
@@ -322,6 +345,8 @@
 
   function renderTabbar() {
     const bar = $('#tabbar');
+    $('#plus').hidden = !S.boot || S.mode !== 'master';
+    $('#plus').setAttribute('aria-label', t('Новая запись'));
     if (!S.boot || !S.mode) { bar.hidden = true; return; }
     bar.hidden = false;
     const tabs = MODES[S.mode].tabs;
@@ -335,7 +360,7 @@
       bar.dataset.key = key;
       bar.style.setProperty('--n', tabs.length);
       bar.innerHTML = '<i class="lens"></i>' + tabs.map(([id, ic, tabLabel]) =>
-        `<button class="tab" data-act="tab" data-tab="${id}" aria-label="${tabLabel()}">${icon(ic)}<b class="badge" hidden></b><span>${tabLabel()}</span></button>`).join('');
+        `<button class="tab" data-act="tab" data-tab="${id}" aria-label="${tabLabel()}">${glyph(ic)}<b class="badge" hidden></b><span>${tabLabel()}</span></button>`).join('');
     }
     bar.style.setProperty('--i', tabs.findIndex(([id]) => id === S.tab));
     for (const el of bar.querySelectorAll('.tab')) {
@@ -394,16 +419,12 @@
     syncBackButton();
   }
 
-  // откуда приезжает экран: справа или слева — по порядку вкладок; '' — то же место, просто новые данные
+  // экран сменился — мягко проявляем; если просто обновились данные, не мигаем
   let shown = null;
   function enterFrom(wasLoading) {
-    const step = S.tab === 'book' && C.step === 'time' ? 0.5 : 0;
-    const now = { mode: S.mode, at: S.mode ? MODES[S.mode].tabs.findIndex(([id]) => id === S.tab) + step : 0 };
     const was = shown;
-    shown = now;
-    if (!was || was.mode !== now.mode) return 'fade';
-    if (was.at !== now.at) return now.at > was.at ? 'right' : 'left';
-    return wasLoading ? 'fade' : '';
+    shown = `${S.mode}/${S.tab}/${S.tab === 'book' ? C.step : ''}`;
+    return was !== shown || wasLoading ? 'fade' : '';
   }
 
   function afterRender() {
@@ -416,7 +437,10 @@
   }
 
   function switchTab(tab) {
-    if (tab === S.tab) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (tab === S.tab) {   // повторное нажатие: наверх и свежие данные
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return refreshTab(tab);
+    }
     S.tab = tab;
     haptic.select();
     renderTabbar();
@@ -426,10 +450,10 @@
   }
 
   function fatal(message, ic = 'info') {
-    $('#tabbar').hidden = true;
+    $('#tabbar').hidden = $('#plus').hidden = true;
     $('#view').innerHTML = `
       <div class="fatal"><div class="empty">
-        <div class="empty-ic ${ic === 'lock' ? 'gray' : ''}">${icon(ic)}</div>
+        <div class="empty-ic">${icon(ic)}</div>
         <h3>${esc(message)}</h3>
         <p>${t('Приложение открывается из бота: кнопка «Приложение» рядом с полем ввода.')}</p>
       </div></div>`;
@@ -439,32 +463,22 @@
 
   function viewPicker() {
     const b = S.boot;
-    const item = (text) => `<li>${icon('check', 'ic-xs')}<span>${text}</span></li>`;
+    const role = (id, ic, title, sub) => `<button class="row role" data-act="pick-role" data-role="${id}">
+        <span class="role-ic">${glyph(ic)}</span>
+        <div class="row-main"><div class="row-title">${title}</div><div class="row-sub wrap">${sub}</div></div>
+        <span class="chev">${icon('chevron', 'ic-sm')}</span></button>`;
     return `<section class="page picker">
-      ${langSwitch()}
-      <div class="picker-head">
-        <div class="picker-logo">${icon('spark')}</div>
+      <header class="hero">
         <div class="hero-kicker">${esc(b.salon.name)}</div>
-        <h1 class="hero-title">${t('Здравствуйте, {name}!', { name: esc(b.user.first_name) })}</h1>
-        <p class="hero-sub">${b.demo ? t('Это демо онлайн-записи. Попробуйте его с двух сторон — кто вы?') : t('Выберите, в каком режиме открыть приложение.')}</p>
+        <h1 class="hero-title">${t('Здравствуйте, {name}', { name: esc(b.user.first_name) })}</h1>
+        <p class="hero-sub">${b.demo ? t('Это демо онлайн-записи. Посмотрите его с обеих сторон.') : t('Как открыть приложение?')}</p>
+      </header>
+      <div class="group">
+        ${role('client', 'user', t('Я клиент'), t('Выбрать услугу и записаться'))}
+        ${role('master', 'briefcase', t('Я мастер'), t('Заявки, расписание и клиенты'))}
       </div>
-      <button class="role-card press" data-act="pick-role" data-role="client">
-        <span class="role-ic">${icon('user')}</span>
-        <span class="role-main">
-          <span class="role-title">${t('Я клиент')}</span>
-          <ul class="role-list">${item(t('Услуги, день и время — за минуту'))}${item(t('Мои записи и отмена'))}${item(t('Цены, адрес и график'))}</ul>
-        </span>
-        <span class="chev">${icon('chevron')}</span>
-      </button>
-      <button class="role-card master press" data-act="pick-role" data-role="master">
-        <span class="role-ic">${icon('briefcase')}</span>
-        <span class="role-main">
-          <span class="role-title">${t('Я мастер')}</span>
-          <ul class="role-list">${item(t('Заявки: подтвердить или отклонить'))}${item(t('Расписание и свободные окна'))}${item(t('Клиенты и рабочий график'))}</ul>
-        </span>
-        <span class="chev">${icon('chevron')}</span>
-      </button>
-      <p class="picker-foot">${t('Роль можно сменить в любой момент — кнопкой вверху экрана или командой /role в боте.')}</p>
+      <p class="fine">${t('Сменить роль можно в любой момент кнопкой вверху экрана или командой /role в боте.')}</p>
+      ${langSwitch()}
     </section>`;
   }
 
@@ -472,20 +486,19 @@
   function langSwitch() {
     const langs = S.boot.langs || [];
     if (langs.length < 2) return '';
-    return `<div class="lang-seg" role="group" aria-label="${t('Язык')}">${langs.map((l) =>
-      `<button class="press ${l.code === LANG ? 'on' : ''}" data-act="set-lang" data-lang="${esc(l.code)}" lang="${esc(l.code)}" aria-pressed="${l.code === LANG}">${esc(l.name)}</button>`).join('')}</div>`;
+    return `<div class="seg" role="group" aria-label="${t('Язык')}">${langs.map((l) =>
+      `<button class="${l.code === LANG ? 'on' : ''}" data-act="set-lang" data-lang="${esc(l.code)}" lang="${esc(l.code)}" aria-pressed="${l.code === LANG}">${esc(l.name)}</button>`).join('')}</div>`;
   }
 
   // шапка экрана: подпись слева, переключатель роли (и другие кнопки) справа, заголовок — во всю ширину
-  function heroTop(kicker, extra = '') {
-    return `<div class="hero-top"><div class="hero-kicker">${kicker}</div><div class="hero-actions">${roleSwitch()}${extra}<button class="icon-btn sm press" data-act="settings" aria-label="${t('Настройки')}">${icon('gear', 'ic-sm')}</button></div></div>`;
+  function heroTop(kicker) {
+    return `<div class="nav"><div class="hero-kicker">${kicker}</div><div class="nav-actions">${roleSwitch()}<button class="nav-btn round" data-act="settings" aria-label="${t('Настройки')}">${icon('gear')}</button></div></div>`;
   }
 
   function roleSwitch() {
     if (!S.boot.can_master) return '';
     const to = S.mode === 'master' ? 'client' : 'master';
-    return `<button class="role-pill press" data-act="switch-role" data-role="${to}">
-      ${icon(to === 'master' ? 'briefcase' : 'user', 'ic-sm')}${to === 'master' ? t('Я мастер') : t('Я клиент')}</button>`;
+    return `<button class="nav-btn" data-act="switch-role" data-role="${to}">${to === 'master' ? t('Я мастер') : t('Я клиент')}</button>`;
   }
 
   async function setMode(mode, { sync = true } = {}) {
@@ -512,62 +525,44 @@
 
   function demoNote() {
     if (!S.boot.demo) return '';
-    const text = S.boot.is_admin
-      ? t('Вы мастер: здесь все записи, а изменения графика видят все клиенты.')
-      : t('Демо: вы видите свои тестовые записи и примеры. График — ваша личная копия, другие её не видят.');
-    return `<div class="note">${icon('spark', 'ic-sm')}<div>${text}</div></div>`;
+    return `<p class="fine">${S.boot.is_admin
+      ? t('Вы видите все записи. Изменения графика сразу видны клиентам.')
+      : t('Демо-режим: здесь ваши пробные записи и примеры. Другие люди их не видят.')}</p>`;
   }
 
   // ── экран «Записи» ────────────────────────────────────────────────────
-
-  function greeting() {
-    const h = Math.floor(nowMin() / 60);
-    return h < 5 ? t('Доброй ночи') : h < 12 ? t('Доброе утро') : h < 18 ? t('Добрый день') : t('Добрый вечер');
-  }
 
   function viewHome() {
     const st = S.boot.stats;
     const loading = !S.days.length;
     return `
       <section class="page">
-        <header class="hero stack">
-          ${heroTop(esc(S.boot.salon.name), `<button class="icon-btn sm press" data-act="refresh" aria-label="${t('Обновить')}">${icon('refresh', 'ic-sm')}</button>`)}
-          <h1 class="hero-title">${greeting()}, ${esc(S.boot.user.first_name)}</h1>
-        </header>
-        ${demoNote() ? `<div style="margin-bottom:12px">${demoNote()}</div>` : ''}
-        <div class="stats">
-          <button class="stat stat-accent press" data-act="pick-day" data-day="${S.boot.today}">
-            <span class="stat-label">${t('Сегодня')}</span>
-            <span class="stat-value num">${st.today}</span>
-            <span class="stat-sub">${plural(st.today, t('запись|записи|записей'), false)}</span>
-          </button>
-          <div class="stat">
-            <span class="stat-label">${t('7 дней')}</span>
-            <span class="stat-value small num">${money(st.week_revenue)}</span>
-            <span class="stat-sub">${plural(st.week, t('запись|записи|записей'))}</span>
+        <header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Записи')}</h1></header>
+        <div class="group">
+          <div class="sum">
+            <div><span>${t('Сегодня')}</span><b>${st.today}</b></div>
+            <div><span>${t('7 дней')}</span><b>${st.week}</b></div>
+            <div><span>${t('Доход за 7 дней')}</span><b>${money(st.week_revenue)}</b></div>
           </div>
-          <button class="stat press ${st.pending ? 'stat-warn' : ''}" data-act="tab" data-tab="requests">
-            <span class="stat-label">${t('Заявки')}</span>
-            <span class="stat-value num">${st.pending}</span>
-            <span class="stat-sub">${st.pending ? t('ждут ответа') : t('всё разобрано')}</span>
-          </button>
+          ${st.pending ? `<button class="row" data-act="tab" data-tab="requests">
+            <div class="row-main"><div class="row-title">${t('Новые заявки')}</div></div>
+            <span class="count">${st.pending}</span><span class="chev">${icon('chevron', 'ic-sm')}</span></button>` : ''}
         </div>
         <div class="strip" id="strip">${loading ? skeletonStrip() : S.days.map(dayChip).join('')}</div>
         <div id="day">${loading ? skeletonDay() : viewDay()}</div>
-      </section>
-      <button class="fab" data-act="new-booking">${icon('plus')}<span>${t('Запись##новая')}</span></button>`;
+        ${demoNote()}
+      </section>`;
   }
 
-  const skeletonStrip = () => Array.from({ length: 7 }, () => '<div class="dchip sk" style="box-shadow:none"></div>').join('');
-  const skeletonDay = () => `<div class="dayhead"><div class="sk" style="width:180px;height:24px"></div></div>
-    <div class="timeline">${[78, 56, 78].map((h) => `<div class="sk" style="height:${h}px;margin-left:54px"></div>`).join('')}</div>`;
+  const skeletonStrip = () => Array.from({ length: 7 }, () => '<div class="dchip"><span class="sk" style="width:38px;height:62px"></span></div>').join('');
+  const skeletonDay = () => '<div class="dayhead"><div class="sk" style="width:210px;height:26px"></div></div><div class="sk" style="height:240px"></div>';
 
   function dayChip(d) {
     const n = d.bookings.length;
     const dots = Array.from({ length: Math.min(n, 3) }, () => '<i></i>').join('') + (d.blocked.length && !n ? '<i class="warn"></i>' : '');
-    const cls = [d.day === S.day ? 'sel' : '', d.day_off ? 'off' : '', d.weekend && !d.day_off ? 'weekend' : ''].join(' ');
+    const cls = [d.day === S.day ? 'sel' : '', d.day_off ? 'off' : '', d.weekend && !d.day_off ? 'weekend' : '', d.day === S.boot.today ? 'today' : ''].join(' ');
     return `<button class="dchip ${cls}" data-act="pick-day" data-day="${d.day}">
-      <span class="dchip-wd">${d.day === S.boot.today ? t('сег') : WD()[weekday(d.day)]}</span>
+      <span class="dchip-wd">${WD()[weekday(d.day)]}</span>
       <span class="dchip-num num">${dayNum(d.day)}</span>
       <span class="dchip-dots">${dots}</span>
     </button>`;
@@ -591,7 +586,7 @@
     else sub = d.day_off ? t('День закрыт для записи') : t('Выходной по графику');
     const head = `<div class="dayhead">
         <div><h2>${dayLong(d.day)}</h2><p>${sub}</p></div>
-        <button class="pill-btn press" data-act="edit-day" data-day="${d.day}">${icon('sliders', 'ic-sm')}${t('Часы')}</button>
+        <button class="link" data-act="edit-day" data-day="${d.day}">${t('Часы')}</button>
       </div>`;
 
     const items = [];
@@ -605,10 +600,10 @@
     if (!items.length) {
       if (!d.hours) {
         return head + (d.day_off
-          ? emptyState('lock', t('День закрыт'), t('Клиенты не видят этот день при записи.'), `<button class="btn soft press" data-act="day-open" data-day="${d.day}">${t('Открыть для записи')}</button>`, 'gray')
-          : emptyState('moon', t('Выходной'), t('{day} — выходной по графику. Можно сделать рабочим днём.', { day: WD_FULL()[weekday(d.day)] }), `<button class="btn soft press" data-act="edit-day" data-day="${d.day}">${t('Настроить день')}</button>`, 'gray'));
+          ? emptyState('lock', t('День закрыт'), t('Клиенты не видят этот день при записи.'), `<button class="btn soft" data-act="day-open" data-day="${d.day}">${t('Открыть для записи')}</button>`)
+          : emptyState('moon', t('Выходной'), t('Клиенты не видят этот день при записи.'), `<button class="btn soft" data-act="edit-day" data-day="${d.day}">${t('Настроить день')}</button>`));
       }
-      return head + emptyState('check', t('Рабочий день закончился'), t('Свободного времени на сегодня больше нет.'), '', 'green');
+      return head + emptyState('check', t('Рабочий день закончился'), t('Свободного времени на сегодня больше нет.'));
     }
 
     const isToday = d.day === S.boot.today;
@@ -617,81 +612,64 @@
     const rows = [];
     for (const it of items) {
       if (!nowShown && it.s >= now) {
-        rows.push(`<div class="now-line"><span>${hm(now)}</span><i></i></div>`);
+        rows.push(`<div class="now"><span>${hm(now)}</span><i></i></div>`);
         nowShown = true;
       }
-      rows.push(`<div class="tl-row"><div class="tl-time">${hm(it.s)}</div><div>${timelineItem(it, d)}</div></div>`);
+      rows.push(timelineRow(it, d));
     }
-    if (!nowShown) rows.push(`<div class="now-line"><span>${hm(now)}</span><i></i></div>`);
-    return head + `<div class="timeline">${rows.join('')}</div>`;
+    if (!nowShown) rows.push(`<div class="now"><span>${hm(now)}</span><i></i></div>`);
+    return head + `<div class="group timeline">${rows.join('')}</div>`;
   }
 
-  function timelineItem(it, d) {
-    if (it.kind === 'bk') return bookingCard(it.b);
+  // строка дня, как в Календаре: время, цветная метка, кто и что
+  function timelineRow(it, d) {
+    const line = (tag, attrs, s, e, tone, title, sub = '', side = '') => `<${tag} class="ev ${tone}" ${attrs}>
+        <span class="ev-time"><b>${hm(s)}</b><span>${hm(e)}</span></span><i class="ev-bar"></i>
+        <span class="ev-main"><span class="ev-name">${title}</span>${sub}</span>${side}</${tag}>`;
+    if (it.kind === 'bk') {
+      const b = it.b;
+      const state = b.sample ? `<span class="chip">${t('Пример')}</span>` : b.status === 'confirmed' && b.answer !== 'coming' && !isOver(b) ? '' : statusChip(b);
+      return line('button', `data-act="open-booking" data-id="${b.id}"`, b.start, b.end, b.status, esc(b.name),
+        `<span class="ev-sub">${esc(b.title)}</span>${state}`, `<span class="ev-side">${money(b.price)}</span>`);
+    }
     if (it.kind === 'free') {
-      return `<button class="free press" data-act="new-booking" data-day="${d.day}" data-start="${it.s}">
-        <span class="free-plus">${icon('plus', 'ic-sm')}</span>
-        <span>${t('Свободно до {time}', { time: hm(it.e) })}</span>
-        <span class="free-dur">${dur(it.e - it.s)}</span>
-      </button>`;
+      return line('button', `data-act="new-booking" data-day="${d.day}" data-start="${it.s}"`, it.s, it.e, 'free', t('Свободно'), '', `<span class="ev-side">${icon('plus')}</span>`);
     }
-    if (it.kind === 'closed') {
-      return `<button class="closed press" data-act="edit-day" data-day="${d.day}">${icon('lock', 'ic-sm')}${t('Закрыто {range}', { range: range(it.s, it.e) })}</button>`;
-    }
-    if (it.kind === 'break') {
-      return `<button class="closed brk press" data-act="goto-tab" data-tab="schedule">${icon('coffee', 'ic-sm')}${t('Перерыв {range}', { range: range(it.s, it.e) })}</button>`;
-    }
-    const who = S.boot.demo && !S.boot.is_admin ? t('запись другого тестера') : t('занято');
-    return `<div class="busy">${icon('user', 'ic-sm')}${hm(it.s)}–${hm(it.e)} · ${who}</div>`;
+    if (it.kind === 'closed') return line('button', `data-act="edit-day" data-day="${d.day}"`, it.s, it.e, 'off', t('Закрыто'));
+    if (it.kind === 'break') return line('button', 'data-act="goto-tab" data-tab="schedule"', it.s, it.e, 'off', t('Перерыв'));
+    return line('div', '', it.s, it.e, 'off', S.boot.demo && !S.boot.is_admin ? t('Запись другого тестера') : t('Занято'));
   }
 
-  function bookingCard(b) {
-    const tags = [statusChip(b)];
-    if (b.sample) tags.push(`<span class="chip">${t('пример')}</span>`);
-    if (b.manual) tags.push(`<span class="chip accent">${t('добавлена вами')}</span>`);
-    return `<button class="bk press ${b.status} ${b.sample ? 'sample' : ''}" data-act="open-booking" data-id="${b.id}">
-      <div class="bk-top"><span class="bk-name">${esc(b.name)}</span><span class="bk-price">${money(b.price)}</span></div>
-      <div class="bk-title">${esc(b.title)}</div>
-      <div class="bk-meta"><span class="bk-time">${hm(b.start)}–${hm(b.end)}</span>${tags.join('')}</div>
-    </button>`;
-  }
 
-  function emptyState(ic, title, text, action = '', tone = '') {
-    return `<div class="empty"><div class="empty-ic ${tone}">${icon(ic)}</div><h3>${title}</h3><p>${text}</p>${action}</div>`;
+
+  function emptyState(ic, title, text, action = '') {
+    return `<div class="empty"><div class="empty-ic">${icon(ic)}</div><h3>${title}</h3><p>${text}</p>${action}</div>`;
   }
 
   // ── экран «Заявки» ────────────────────────────────────────────────────
 
   function viewRequests() {
     const list = S.pending;
-    const head = `<header class="hero stack">${heroTop(t('Кабинет мастера'))}
-        <h1 class="hero-title">${t('Заявки')}</h1>
-        <p class="hero-sub">${list && list.length ? t('Подтвердите или отклоните — клиент сразу получит уведомление в Telegram.') : t('Новые записи от клиентов появятся здесь.')}</p>
-      </header>`;
-    if (list == null) return `<section class="page">${head}${[1, 2].map(() => '<div class="sk" style="height:150px;margin-bottom:10px"></div>').join('')}</section>`;
-    if (!list.length) {
-      return `<section class="page">${head}${emptyState('party', t('Все заявки разобраны'), t('Когда клиент запишется, заявка придёт сюда и сообщением в бот.'), '', 'green')}</section>`;
-    }
-    return `<section class="page">${head}${list.map(requestCard).join('')}</section>`;
+    const head = `<header class="hero">${heroTop(t('Кабинет мастера'))}<h1 class="hero-title">${t('Заявки')}</h1></header>`;
+    if (list == null) return `<section class="page">${head}${[1, 2].map(() => '<div class="sk" style="height:160px;margin-bottom:16px"></div>').join('')}</section>`;
+    if (!list.length) return `<section class="page">${head}${emptyState('inbox', t('Новых заявок нет'), t('Когда клиент запишется, заявка появится здесь и придёт сообщением в бот.'))}</section>`;
+    return `<section class="page">${head}${list.map(requestCard).join('')}
+      <p class="fine">${t('О вашем решении клиент узнает сразу, в Telegram.')}</p></section>`;
   }
 
   function requestCard(b) {
-    const when = relDay(b.day) || `${WD()[weekday(b.day)]}, ${dm(b.day)}`;
     const actions = b.can_manage
       ? `<div class="btn-row">
-          <button class="btn sm danger" data-act="decline" data-id="${b.id}">${icon('x', 'ic-sm')}${t('Отклонить')}</button>
-          <button class="btn sm success" data-act="confirm" data-id="${b.id}">${icon('check', 'ic-sm')}${t('Подтвердить')}</button>
+          <button class="btn sm danger" data-act="decline" data-id="${b.id}">${t('Отклонить')}</button>
+          <button class="btn sm primary" data-act="confirm" data-id="${b.id}">${t('Подтвердить')}</button>
         </div>`
-      : `<div class="note">${icon('info', 'ic-sm')}<div>${t('Это пример заявки для демо — им управлять нельзя.')}</div></div>`;
-    return `<article class="card req" id="req-${b.id}">
-      <div class="req-head press" data-act="open-booking" data-id="${b.id}">
-        <div class="req-when"><b>${hm(b.start)}</b><span>${when}</span></div>
-        <div class="req-main">
-          <div class="req-name">${esc(b.name)}</div>
-          <div class="req-title">${esc(b.title)}</div>
-          <div class="req-meta"><b>${money(b.price)}</b><span>${dur(b.duration)}</span>${b.phone ? `<span>${esc(b.phone)}</span>` : ''}</div>
-        </div>
-      </div>
+      : `<p class="fine in">${t('Это пример заявки, им управлять нельзя.')}</p>`;
+    return `<article class="group req" id="req-${b.id}">
+      <button class="req-head" data-act="open-booking" data-id="${b.id}">
+        <span class="req-when">${dayShort(b.day)}, ${range(b.start, b.end)}</span>
+        <span class="req-line"><b>${esc(b.name)}</b><span>${money(b.price)}</span></span>
+        <span class="req-sub">${esc(b.title)}</span>
+      </button>
       ${actions}
     </article>`;
   }
@@ -700,14 +678,9 @@
 
   function viewClients() {
     const list = S.clients;
-    const head = `<header class="hero stack">${heroTop(t('Кабинет мастера'))}
-        <h1 class="hero-title">${t('Клиенты')}</h1>
-        <p class="hero-sub">${list ? (list.length ? t('{clients} · контакты и история визитов', { clients: plural(list.length, t('клиент|клиента|клиентов')) }) : t('Пока никого')) : t('Загружаю…')}</p>
-      </header>`;
-    if (list == null) return `<section class="page">${head}<div class="sk" style="height:300px"></div></section>`;
-    if (!list.length) {
-      return `<section class="page">${head}${emptyState('users', t('Клиентов пока нет'), t('Каждый, кто запишется через бота или кого вы добавите вручную, появится здесь.'))}</section>`;
-    }
+    const head = `<header class="hero">${heroTop(t('Кабинет мастера'))}<h1 class="hero-title">${t('Клиенты')}</h1></header>`;
+    if (list == null) return `<section class="page">${head}<div class="sk" style="height:420px"></div></section>`;
+    if (!list.length) return `<section class="page">${head}${emptyState('users', t('Клиентов пока нет'), t('Здесь появится каждый, кто запишется через бота или кого вы добавите сами.'))}</section>`;
     return `<section class="page">${head}
       <div class="search"><label>${icon('search', 'ic-sm')}<input id="q" type="search" placeholder="${t('Имя или телефон')}" value="${esc(S.query)}" autocomplete="off" enterkeyhint="search"></label></div>
       <div id="client-list">${clientRows()}</div>
@@ -718,16 +691,14 @@
     const q = S.query.trim().toLowerCase();
     const qd = q.replace(/\D/g, '');
     const list = S.clients.filter((c) => !q || c.name.toLowerCase().includes(q) || (qd && c.phone.replace(/\D/g, '').includes(qd)));
-    if (!list.length) return emptyState('search', t('Никого не нашёл'), t('Попробуйте часть имени или последние цифры телефона.'), '', 'gray');
-    return `<div class="group">${list.map((c) => {
-      const next = c.next ? `<span class="chip accent">${whenShort(c.next.day, c.next.start)}</span>` : `<span class="chev">${icon('chevron', 'ic-sm')}</span>`;
-      const sub = [c.sample ? '' : c.phone, c.visits ? plural(c.visits, t('визит|визита|визитов')) : t('нет визитов')].filter(Boolean).join(' · ');
-      return `<button class="row press" data-act="open-client" data-key="${esc(c.key)}">
+    if (!list.length) return emptyState('search', t('Ничего не найдено'), t('Попробуйте часть имени или последние цифры телефона.'));
+    return `<div class="group people">${list.map((c) => `<button class="row" data-act="open-client" data-key="${esc(c.key)}">
         ${avatar(c.name)}
-        <div class="row-main"><div class="row-title">${esc(c.name)}${c.sample ? ` <span class="chip">${t('пример')}</span>` : ''}</div><div class="row-sub">${esc(sub)}</div></div>
-        ${next}
-      </button>`;
-    }).join('')}</div>`;
+        <div class="row-main"><div class="row-title">${esc(c.name)}</div>
+          <div class="row-sub">${c.sample ? t('Пример') : c.next ? whenShort(c.next.day, c.next.start) : c.visits ? plural(c.visits, t('визит|визита|визитов')) : t('нет визитов')}</div></div>
+        <span class="chev">${icon('chevron', 'ic-sm')}</span>
+      </button>`).join('')}</div>
+      <p class="fine center">${plural(list.length, t('клиент|клиента|клиентов'))}</p>`;
   }
 
   // ── экран «График» ────────────────────────────────────────────────────
@@ -740,16 +711,11 @@
 
   function viewSchedule() {
     const sc = S.schedule;
-    const head = `<header class="hero stack">${heroTop(t('Кабинет мастера'))}
-        <h1 class="hero-title">${t('График')}</h1>
-        <p class="hero-sub">${t('Клиенты видят только рабочее и незакрытое время. Изменения действуют сразу.')}</p>
-      </header>`;
-    if (!sc) return `<section class="page">${head}<div class="sk" style="height:380px"></div></section>`;
+    const head = `<header class="hero">${heroTop(t('Кабинет мастера'))}<h1 class="hero-title">${t('График')}</h1></header>`;
+    if (!sc) return `<section class="page">${head}<div class="sk" style="height:460px"></div></section>`;
 
-    const sandbox = sc.sandbox ? `<div class="note" style="margin-bottom:4px">${icon('spark', 'ic-sm')}<div>
-        ${t('Демо: это ваша копия графика — изменения видите только вы. Запишитесь в боте как клиент и проверьте, что закрытое время пропало.')}
-        <div class="note-action"><button class="btn sm soft press" style="width:auto" data-act="sched-reset">${icon('refresh', 'ic-sm')}${t('Вернуть исходный график')}</button></div>
-      </div></div>` : '';
+    const sandbox = sc.sandbox ? `<div class="group"><button class="row" data-act="sched-reset"><div class="row-main"><div class="row-title accent">${t('Вернуть исходный график')}</div></div></button></div>
+      <p class="fine">${t('Демо-режим: это ваша копия графика, другие люди её не видят. Закройте время и запишитесь как клиент: в боте оно пропадёт.')}</p>` : '';
 
     const weekly = sc.weekly.map((h, wd) => {
       const controls = h
@@ -759,29 +725,28 @@
             <span class="sel-wrap"><select data-change="wk-close" data-wd="${wd}" aria-label="${t('Конец')}">${timeOptions(h[0] + 60, 1440, h[1])}</select></span>
           </div>`
         : `<span class="wk-off">${t('Выходной')}</span>`;
-      const breaks = h ? (sc.breaks[wd] || []).map(([s, e]) => `<button class="brk-chip press" data-act="brk-remove" data-wd="${wd}" data-s="${s}" data-e="${e}" aria-label="${t('Убрать перерыв {range}', { range: range(s, e) })}">
-          ${icon('coffee', 'ic-xs')}<span class="num">${hm(s)}–${hm(e)}</span>${icon('x', 'ic-xs x')}</button>`).join('') : '';
-      const add = h && breakStarts(wd).length && (sc.breaks[wd] || []).length < 6
-        ? `<button class="brk-add press" data-act="brk-new" data-wd="${wd}">${icon('plus', 'ic-xs')}${t('Перерыв')}</button>` : '';
+      const breaks = h ? (sc.breaks[wd] || []).map(([s, e]) => `<button class="brk" data-act="brk-remove" data-wd="${wd}" data-s="${s}" data-e="${e}" aria-label="${t('Убрать перерыв {range}', { range: range(s, e) })}">
+          ${t('Перерыв')} ${range(s, e)}${icon('x', 'ic-xs')}</button>`).join('') : '';
       return `<div class="wk-item"><div class="wk-row">
         <div class="wk-name ${h ? '' : 'off'}">${WD_FULL()[wd]}</div>
         ${controls}
         <label class="switch" aria-label="${t('Рабочий день')}"><input type="checkbox" data-change="wk-toggle" data-wd="${wd}" ${h ? 'checked' : ''}><span></span></label>
-      </div>${h ? `<div class="wk-breaks">${breaks}${add}</div>` : ''}</div>`;
+      </div>${breaks ? `<div class="wk-breaks">${breaks}</div>` : ''}</div>`;
     }).join('');
 
-    return `<section class="page">${head}${sandbox}
-      <div class="sec-title">${t('Рабочие часы и перерывы')}</div>
-      <div class="group">${weekly}</div>
-      <p class="sec-note">${icon('coffee', 'ic-xs')}${t('В перерыв клиенты не могут записаться. Он повторяется каждую неделю; нажмите на перерыв, чтобы убрать его.')}</p>
-      <div class="sec-title">${t('Закрыть дни и часы')} <span class="hint">${t('нажмите на дату')}</span></div>
-      <div class="card cal">${calendar(sc.days)}</div>
+    return `<section class="page">${head}
+      <div class="sec-title first">${t('Рабочие часы')}</div>
+      <div class="group">${weekly}
+        ${breakDays().length ? `<button class="row" data-act="brk-new"><div class="row-title accent">${t('Добавить перерыв')}</div></button>` : ''}</div>
+      <p class="fine">${t('Перерыв повторяется каждую неделю. Нажмите на него, чтобы убрать.')}</p>
+      <div class="sec-title">${t('Закрыть день или часы')}</div>
+      <div class="group cal">${calendar(sc.days)}</div>
       <div class="legend">
-        <span><i style="background:var(--red-soft);box-shadow:inset 0 0 0 1.5px var(--red)"></i>${t('закрыт')}</span>
-        <span><i style="background:var(--amber);border-radius:50%"></i>${t('закрыты часы')}</span>
-        <span><i style="background:var(--accent);border-radius:50%"></i>${t('есть записи')}</span>
-        <span><i style="border:1px dashed var(--hint)"></i>${t('выходной')}</span>
+        <span><s>12</s>${t('закрыт')}</span>
+        <span><i class="warn"></i>${t('закрыты часы')}</span>
+        <span><i></i>${t('есть записи')}</span>
       </div>
+      ${sandbox}
     </section>`;
   }
 
@@ -814,7 +779,7 @@
     el.setAttribute('role', 'dialog');
     el.innerHTML = `
       <div class="sheet-grab"><i></i></div>
-      <div class="sheet-head"><h2 class="sheet-title">${title}</h2><button class="sheet-close" data-act="close-sheet" aria-label="${t('Закрыть')}">${icon('x')}</button></div>
+      <div class="sheet-head"><h2 class="sheet-title">${title}</h2><button class="nav-btn round sheet-close" data-act="close-sheet" aria-label="${t('Закрыть')}">${icon('x')}</button></div>
       <div class="sheet-body">${body}</div>
       <div class="sheet-foot">${foot}</div>`;
     $('#sheets').append(backdrop, el);
@@ -884,9 +849,9 @@
   function contactButtons(c) {
     const tgLink = c.username ? `https://t.me/${c.username}` : '';
     return `<div class="contacts">
-      <a class="cbtn press ${c.phone ? '' : 'disabled'}" href="${c.phone ? phoneHref(c.phone) : '#'}">${icon('phone')}${t('Позвонить')}</a>
-      <button class="cbtn press ${tgLink ? '' : 'disabled'}" data-act="open-tg" data-url="${esc(tgLink)}">${icon('send')}${t('Написать')}</button>
-      <button class="cbtn press ${c.phone ? '' : 'disabled'}" data-act="copy" data-text="${esc(c.phone)}">${icon('copy')}${t('Номер')}</button>
+      <a class="cbtn ${c.phone ? '' : 'disabled'}" href="${c.phone ? phoneHref(c.phone) : '#'}">${icon('phone')}${t('Позвонить')}</a>
+      <button class="cbtn ${tgLink ? '' : 'disabled'}" data-act="open-tg" data-url="${esc(tgLink)}">${icon('send')}${t('Написать')}</button>
+      <button class="cbtn ${c.phone ? '' : 'disabled'}" data-act="copy" data-text="${esc(c.phone)}">${icon('copy')}${t('Номер')}</button>
     </div>`;
   }
 
@@ -896,39 +861,46 @@
     haptic.tap();
     const future = b.day > S.boot.today || (b.day === S.boot.today && b.end > nowMin());
     const notes = [];
-    if (b.sample) notes.push(t('Это пример записи для демо — управлять им нельзя.'));
+    if (b.sample) notes.push(t('Это пример записи, им управлять нельзя.'));
     const missed = b.status === 'pending' && isOver(b);
-    if (missed) notes.push(t('На заявку не ответили до начала визита — подтвердить её уже нельзя.'));
-    if (b.answer === 'coming') notes.push(t('Клиент ответил на напоминание: «Приду».'));
-    if (b.manual) notes.push(t('Вы добавили эту запись сами — клиенту бот ничего не присылает.'));
-    else if (b.telegram && !b.sample && !missed) notes.push(t('Клиент записался через бота — о решении ему придёт сообщение.'));
+    if (missed) notes.push(t('На заявку не ответили до начала визита. Подтвердить её уже нельзя.'));
+    if (b.answer === 'coming') notes.push(t('На напоминание клиент ответил «Приду».'));
+    if (b.manual) notes.push(t('Вы добавили эту запись сами. Бот клиенту ничего не присылает.'));
+    else if (b.telegram && !b.sample && !missed && b.status === 'pending') notes.push(t('О вашем решении клиент узнает сразу, в Telegram.'));
 
     const body = `
-      <div class="profile">${avatar(b.name, 'lg')}<div><div class="profile-name">${esc(b.name)}</div>
-        <div class="profile-sub">${esc(b.phone || t('без телефона'))}${b.username ? ' · @' + esc(b.username) : ''}</div></div></div>
+      ${profile(b)}
       ${b.sample ? '' : contactButtons(b)}
       <div class="group">
-        ${infoRow('calendar', t('Когда'), `${dayLong(b.day)}<br>${hm(b.start)}–${hm(b.end)}`)}
-        ${infoRow('scissors', t('Услуги'), esc(b.title))}
-        ${infoRow('wallet', t('Стоимость'), `${money(b.price)} · ${dur(b.duration)}`)}
-        ${infoRow('info', t('Статус'), statusChip(b))}
+        ${infoRow(t('День'), dayLong(b.day))}
+        ${infoRow(t('Время'), range(b.start, b.end))}
+        ${infoRow(t('Стоимость'), money(b.price))}
+        ${infoRow(t('Статус'), statusChip(b))}
+        ${infoRow(t('Услуги'), esc(b.title), true)}
       </div>
-      ${notes.map((n) => `<div class="note" style="margin-top:10px">${icon('info', 'ic-sm')}<div>${n}</div></div>`).join('')}`;
+      ${notes.map((n) => `<p class="fine">${n}</p>`).join('')}`;
 
     let foot = '';
     if (b.can_manage && b.status === 'pending' && !missed) {
       foot = `<div class="btn-row">
         <button class="btn danger" data-act="decline" data-id="${b.id}">${t('Отклонить')}</button>
-        <button class="btn success" data-act="confirm" data-id="${b.id}">${icon('check', 'ic-sm')}${t('Подтвердить')}</button></div>`;
+        <button class="btn primary" data-act="confirm" data-id="${b.id}">${t('Подтвердить')}</button></div>`;
     } else if (b.can_manage && b.status === 'confirmed' && future) {
       foot = `<button class="btn danger" data-act="cancel" data-id="${b.id}">${t('Отменить запись')}</button>`;
     }
     openSheet({ title: t('Запись #{id}', { id: b.id }), body, foot });
   }
 
-  function infoRow(ic, label, value) {
-    return `<div class="row icon-left"><span class="row-ic">${icon(ic, 'ic-sm')}</span>
-      <div class="row-main"><div class="row-sub" style="margin:0">${label}</div><div class="row-title" style="font-weight:600">${value}</div></div></div>`;
+  // строка «подпись — значение»; длинное значение (адрес, услуги) идёт под подписью
+  function infoRow(label, value, long = false) {
+    return long
+      ? `<div class="row long"><div class="row-main"><div class="row-sub">${label}</div><div class="row-title">${value}</div></div></div>`
+      : `<div class="row"><div class="row-title">${label}</div><div class="row-value">${value}</div></div>`;
+  }
+
+  function profile(c) {
+    return `<div class="profile">${avatar(c.name, 'lg')}<div class="profile-name">${esc(c.name)}</div>
+      <div class="profile-sub">${esc(c.phone || t('без телефона'))}${c.username ? ' · @' + esc(c.username) : ''}</div></div>`;
   }
 
   async function bookingAction(id, action, btn) {
@@ -966,21 +938,21 @@
     const c = (S.clients || []).find((x) => x.key === key);
     if (!c) return;
     haptic.tap();
-    const history = c.history.map((b) => `<button class="row press" data-act="open-booking" data-id="${b.id}">
+    const history = c.history.map((b) => `<button class="row" data-act="open-booking" data-id="${b.id}">
         <div class="row-main"><div class="row-title">${dayShort(b.day)}, ${hm(b.start)}</div><div class="row-sub">${esc(b.title)}</div></div>
         ${statusChip(b)}</button>`).join('');
     const body = `
-      <div class="profile">${avatar(c.name, 'lg')}<div><div class="profile-name">${esc(c.name)}</div>
-        <div class="profile-sub">${esc(c.phone || t('без телефона'))}${c.username ? ' · @' + esc(c.username) : ''}</div></div></div>
+      ${profile(c)}
       ${c.sample ? '' : contactButtons(c)}
-      <div class="tiles">
-        <div class="tile"><b class="num">${c.visits}</b><span>${plural(c.visits, t('визит|визита|визитов'), false)}</span></div>
-        <div class="tile"><b class="num">${money(c.spent)}</b><span>${t('сумма')}</span></div>
-        <div class="tile"><b>${c.next ? relDay(c.next.day) || dm(c.next.day) : c.last ? dm(c.last) : '—'}</b><span>${c.next ? t('визит в {time}', { time: hm(c.next.start) }) : t('последний визит')}</span></div>
+      <div class="group">
+        ${c.next ? infoRow(t('Ближайший визит'), whenShort(c.next.day, c.next.start)) : ''}
+        ${c.last ? infoRow(t('Последний визит'), dm(c.last)) : ''}
+        ${infoRow(t('Визитов'), c.visits)}
+        ${infoRow(t('На сумму'), money(c.spent))}
       </div>
       <div class="sec-title">${t('История')}</div>
       <div class="group">${history}</div>`;
-    const foot = c.sample ? '' : `<button class="btn primary" data-act="rebook" data-key="${esc(c.key)}">${icon('plus', 'ic-sm')}${t('Записать снова')}</button>`;
+    const foot = c.sample ? '' : `<button class="btn primary" data-act="rebook" data-key="${esc(c.key)}">${t('Записать снова')}</button>`;
     openSheet({ title: t('Клиент'), body, foot });
   }
 
@@ -998,36 +970,31 @@
 
   function dayEditorBody(day) {
     const d = S.schedule.days.find((x) => x.day === day);
-    if (!d) return emptyState('calendar', t('Дата вне графика'), t('Можно настроить ближайшие две недели.'), '', 'gray');
+    if (!d) return emptyState('calendar', t('Дата вне графика'), t('Можно настроить ближайшие две недели.'));
     const wd = weekday(day);
     if (d.weekend) {
       return emptyState('moon', t('Выходной по графику'), t('{day} у вас нерабочий день. Включите, если работаете {days}.', { day: WD_FULL()[wd], days: WD_PLURAL()[wd] }),
-        `<button class="btn primary press" data-act="wk-enable" data-wd="${wd}">${t('Работать {days}', { days: WD_PLURAL()[wd] })}</button>`, 'gray');
+        `<button class="btn soft" data-act="wk-enable" data-wd="${wd}">${t('Работать {days}', { days: WD_PLURAL()[wd] })}</button>`);
     }
     const open = !d.day_off;
     const hoursText = range(d.hours[0], d.hours[1]);
-    const brk = `<b class="num">${d.breaks.map(([s, e]) => range(s, e)).join(', ')}</b>`;
+    const brk = d.breaks.map(([s, e]) => range(s, e)).join(', ');
     let html = `<div class="group"><div class="row">
         <div class="row-main"><div class="row-title">${t('Принимать записи')}</div>
         <div class="row-sub">${open ? hoursText : t('Клиенты не видят этот день')}${d.bookings ? ' · ' + plural(d.bookings, t('запись|записи|записей')) : ''}</div></div>
         <label class="switch"><input type="checkbox" data-change="day-open" data-day="${day}" ${open ? 'checked' : ''}><span></span></label>
       </div></div>`;
     if (open) {
-      html += `<div class="sec-title">${t('Закрыть часы')} <span class="hint">${t('нажмите на час')}</span></div>
-        ${d.breaks.length ? `<div class="note note-warn" style="margin-bottom:10px">${icon('coffee', 'ic-sm')}<div>${d.breaks.length === 1 ? t('Перерыв по графику: {ranges}. Меняются во вкладке «График».', { ranges: brk }) : t('Перерывы по графику: {ranges}. Меняются во вкладке «График».', { ranges: brk })}</div></div>` : ''}
+      html += `<div class="sec-title">${t('Закрыть часы')}</div>
         <div class="hours-grid">${d.chunks.map((m) => {
-          if (d.break_chunks.includes(m)) {
-            return `<button class="hour brk" data-act="brk-hour" aria-label="${t('{time} — перерыв', { time: hm(m) })}">${icon('coffee', 'ic-xs')}<span>${hm(m)}</span></button>`;
-          }
+          if (d.break_chunks.includes(m)) return `<button class="hour brk-hour" data-act="brk-hour" aria-label="${t('{time}, перерыв', { time: hm(m) })}"><span>${hm(m)}</span></button>`;
           const closed = d.blocked.includes(m), booked = d.booked.includes(m);
-          return `<button class="hour ${closed ? 'closed' : ''}" data-act="toggle-hour" data-day="${day}" data-start="${m}" aria-pressed="${closed}">
-            ${closed ? icon('lock', 'ic-xs') : ''}<span>${hm(m)}</span>${booked ? '<i class="booked-dot"></i>' : ''}</button>`;
+          return `<button class="hour ${closed ? 'closed' : ''}" data-act="toggle-hour" data-day="${day}" data-start="${m}" aria-pressed="${closed}"><span>${hm(m)}</span>${booked ? '<i class="booked-dot"></i>' : ''}</button>`;
         }).join('')}</div>
-        <div class="legend"><span><i style="background:var(--red)"></i>${t('закрыто для записи')}</span>${d.break_chunks.length ? `<span><i style="background:var(--amber-soft);box-shadow:inset 0 0 0 1.5px var(--amber)"></i>${t('перерыв')}</span>` : ''}<span><i style="background:var(--accent);border-radius:50%"></i>${t('есть запись — она останется в силе')}</span></div>`;
+        <div class="legend"><span><s>10:00</s>${t('закрыто')}</span><span><i></i>${t('есть запись, она останется')}</span></div>
+        ${d.breaks.length ? `<p class="fine">${t('Перерыв: {ranges}. Изменить его можно в «Графике».', { ranges: brk })}</p>` : ''}`;
     }
-    if (d.day_off && d.bookings) {
-      html += `<div class="note note-warn" style="margin-top:12px">${icon('info', 'ic-sm')}<div>${t('На этот день уже есть записи — закрытие их не отменяет.')}</div></div>`;
-    }
+    if (d.day_off && d.bookings) html += `<p class="fine">${t('На этот день уже есть записи. Они остаются в силе.')}</p>`;
     return html;
   }
 
@@ -1076,27 +1043,40 @@
     return out;
   }
 
-  function openBreakSheet(wd) {
+  // дни, куда ещё можно добавить перерыв
+  const breakDays = () => S.schedule.weekly.map((_, wd) => wd).filter((wd) => breakStarts(wd).length && (S.schedule.breaks[wd] || []).length < 6);
+
+  function openBreakSheet() {
     haptic.tap();
-    const starts = breakStarts(wd);
-    if (!starts.length) return;
-    const start = starts.includes(780) ? 780 : (starts.find((m) => m >= 720) ?? starts[0]);
-    const h = S.schedule.weekly[wd];
+    const days = breakDays();
+    if (!days.length) return;
+    const today = weekday(S.boot.today);
+    const wd = days.includes(today) ? today : days[0];
     const working = S.schedule.weekly.map((x, i) => (x ? WD()[i] : null)).filter(Boolean);
     const body = `
-      <p class="hero-sub" style="margin:0 4px 12px">${t('{day}: работаете {hours}. На время перерыва клиенты не смогут записаться — например, обед.', { day: WD_FULL()[wd], hours: range(h[0], h[1]) })}</p>
       <div class="group">
-        <div class="row"><div class="row-main"><div class="row-title">${t('Начало')}</div></div>
-          <span class="sel-wrap"><select id="brk-s" data-change="brk-s" data-wd="${wd}" aria-label="${t('Начало перерыва')}">${starts.map((m) => `<option value="${m}" ${m === start ? 'selected' : ''}>${hm(m)}</option>`).join('')}</select></span></div>
-        <div class="row"><div class="row-main"><div class="row-title">${t('Конец')}</div></div>
-          <span class="sel-wrap"><select id="brk-e" data-change="brk-e" aria-label="${t('Конец перерыва')}"></select></span></div>
+        <div class="row"><div class="row-title">${t('День')}</div>
+          <span class="sel-wrap end"><select id="brk-wd" data-change="brk-wd" aria-label="${t('День')}">${days.map((i) => `<option value="${i}" ${i === wd ? 'selected' : ''}>${WD_FULL()[i]}</option>`).join('')}</select></span></div>
+        <div class="row"><div class="row-title">${t('Начало')}</div>
+          <span class="sel-wrap end"><select id="brk-s" data-change="brk-s" aria-label="${t('Начало перерыва')}"></select></span></div>
+        <div class="row"><div class="row-title">${t('Конец')}</div>
+          <span class="sel-wrap end"><select id="brk-e" data-change="brk-e" aria-label="${t('Конец перерыва')}"></select></span></div>
+        ${working.length > 1 ? `<div class="row"><div class="row-main"><div class="row-title">${t('Во все рабочие дни')}</div><div class="row-sub">${working.join(', ')}</div></div>
+          <label class="switch"><input type="checkbox" id="brk-all"><span></span></label></div>` : ''}
       </div>
-      ${working.length > 1 ? `<div class="group" style="margin-top:12px"><div class="row">
-        <div class="row-main"><div class="row-title">${t('Во все рабочие дни')}</div><div class="row-sub">${working.join(', ')}</div></div>
-        <label class="switch"><input type="checkbox" id="brk-all"><span></span></label></div></div>` : ''}`;
-    const sheet = openSheet({ title: t('Новый перерыв'), body, foot: `<button class="btn primary" id="brk-save" data-act="brk-save" data-wd="${wd}">${t('Добавить')}</button>` });
+      <p class="fine" id="brk-note"></p>`;
+    openSheet({ title: t('Новый перерыв'), body, foot: `<button class="btn primary" id="brk-save" data-act="brk-save">${t('Добавить')}</button>` });
+    breakFillStarts();
+  }
+
+  const breakDay = () => Number($('#brk-wd').value);
+
+  function breakFillStarts() {
+    const wd = breakDay(), starts = breakStarts(wd), h = S.schedule.weekly[wd];
+    const start = starts.includes(780) ? 780 : (starts.find((m) => m >= 720) ?? starts[0]);
+    $('#brk-s').innerHTML = starts.map((m) => `<option value="${m}" ${m === start ? 'selected' : ''}>${hm(m)}</option>`).join('');
+    $('#brk-note').textContent = t('{day}, рабочее время {hours}. В перерыв клиенты не смогут записаться.', { day: WD_FULL()[wd], hours: range(h[0], h[1]) });
     breakFillEnds(wd, start, start + 60);
-    return sheet;
   }
 
   function breakFillEnds(wd, start, want) {
@@ -1112,7 +1092,7 @@
   }
 
   async function breakSave(el) {
-    const wd = Number(el.dataset.wd);
+    const wd = breakDay();
     const start = Number($('#brk-s').value), end = Number($('#brk-e').value);
     const all = !!($('#brk-all') || {}).checked;
     el.classList.add('loading');
@@ -1150,11 +1130,11 @@
     const days = Array.from({ length: S.boot.booking_days }, (_, i) => addDays(S.boot.today, i));
     const closedDays = new Set(S.days.filter((d) => !d.hours).map((d) => d.day));
     const body = `
-      <div class="sec-title">${t('Услуги')}</div>
-      <div class="svc-list" id="nb-svc">${nbServices()}</div>
+      <div class="sec-title first">${t('Услуги')}</div>
+      <div class="group" id="nb-svc">${nbServices()}</div>
       <div class="sec-title">${t('День')}</div>
-      <div class="strip" id="nb-days" style="margin-top:0">${days.map((d) => `<button class="dchip sm ${d === nb.day ? 'sel' : ''} ${closedDays.has(d) ? 'weekend' : ''}" data-act="nb-day" data-day="${d}">
-          <span class="dchip-wd">${d === S.boot.today ? t('сег') : WD()[weekday(d)]}</span><span class="dchip-num num">${dayNum(d)}</span></button>`).join('')}</div>
+      <div class="strip" id="nb-days">${days.map((d) => `<button class="dchip ${d === nb.day ? 'sel' : ''} ${closedDays.has(d) ? 'weekend' : ''} ${d === S.boot.today ? 'today' : ''}" data-act="nb-day" data-day="${d}">
+          <span class="dchip-wd">${WD()[weekday(d)]}</span><span class="dchip-num num">${dayNum(d)}</span></button>`).join('')}</div>
       <div class="sec-title">${t('Время')} <span class="hint" id="nb-dur"></span></div>
       <div id="nb-times"></div>
       <div class="sec-title">${t('Клиент')}</div>
@@ -1162,7 +1142,7 @@
         <input class="field" id="nb-name" placeholder="${t('Имя')}" autocomplete="off" value="${esc(pre.name || '')}" maxlength="60">
         <input class="field" id="nb-phone" type="tel" inputmode="tel" placeholder="${t('Телефон (необязательно)')}" value="${esc(pre.phone || '')}" maxlength="25">
       </div>
-      <p class="hero-sub" style="font-size:13px;margin:8px 4px 0">${t('Запись сразу станет подтверждённой, а это время пропадёт у клиентов в боте.')}</p>`;
+      <p class="fine">${t('Запись сразу станет подтверждённой, а это время пропадёт у клиентов в боте.')}</p>`;
     const sheet = openSheet({ title: t('Новая запись'), body, foot: `<button class="btn primary" data-act="nb-save" id="nb-save" disabled>${t('Записать')}</button>` });
     const strip = $('#nb-days', sheet.el);
     const sel = $('.dchip.sel', strip);
@@ -1171,10 +1151,12 @@
     nbLoadSlots();
   }
 
+  const checkMark = () => `<span class="svc-check">${icon('check', 'ic-xs')}</span>`;
+
   function nbServices() {
-    return S.boot.services.map((s) => `<button class="svc ${S.nb.services.has(s.id) ? 'sel' : ''}" data-act="nb-svc" data-id="${s.id}">
-        <div class="svc-main"><div class="svc-title">${esc(s.title)}</div><div class="svc-sub">${money(s.price)} · ${dur(s.duration)}</div></div>
-        <span class="svc-check">${icon('check', 'ic-xs')}</span></button>`).join('');
+    return S.boot.services.map((s) => `<button class="row svc ${S.nb.services.has(s.id) ? 'sel' : ''}" data-act="nb-svc" data-id="${s.id}">
+        ${checkMark()}<div class="row-main"><div class="row-title">${esc(s.title)}</div><div class="row-sub">${dur(s.duration)}</div></div>
+        <span class="row-value">${money(s.price)}</span></button>`).join('');
   }
 
   function nbTotals() {
@@ -1188,9 +1170,9 @@
     if (!box) return;
     const tot = nbTotals();
     $('#nb-dur').textContent = tot.n ? t('визит {dur}', { dur: dur(tot.duration) }) : '';
-    if (!tot.n) box.innerHTML = `<div class="muted-box">${t('Сначала отметьте услуги — покажу свободное время под их длительность')}</div>`;
+    if (!tot.n) box.innerHTML = `<div class="muted-box">${t('Сначала выберите услуги')}</div>`;
     else if (nb.loading && !nb.slots) box.innerHTML = '<div class="times">' + Array.from({ length: 8 }, () => '<div class="sk" style="height:44px"></div>').join('') + '</div>';
-    else if (!nb.slots || !nb.slots.length) box.innerHTML = `<div class="muted-box">${t('На этот день свободного времени нет — выберите другой день')}</div>`;
+    else if (!nb.slots || !nb.slots.length) box.innerHTML = `<div class="muted-box">${t('В этот день свободного времени нет')}</div>`;
     else {
       box.innerHTML = '<div class="times">' + nb.slots.map((m) => `<button class="time ${m === nb.start ? 'sel' : ''}" data-act="nb-time" data-start="${m}">${hm(m)}</button>`).join('') + '</div>';
     }
@@ -1277,11 +1259,7 @@
     };
   }
 
-  function clientNote() {
-    if (!S.boot.demo || !S.boot.can_master) return '';
-    return `<div class="note" style="margin-bottom:14px">${icon('spark', 'ic-sm')}<div>
-      ${t('Демо: запишитесь, а потом нажмите «Я мастер» вверху — увидите свою заявку в кабинете мастера.')}</div></div>`;
-  }
+
 
   // ── «Запись»: шаг 1 — услуги ──────────────────────────────────────────
 
@@ -1291,28 +1269,23 @@
 
   function viewBookServices() {
     const tot = clTotals();
+    const demo = S.boot.demo && S.boot.can_master;
     return `<section class="page">
-        <header class="hero stack">
-          ${heroTop(t('Здравствуйте, {name}', { name: esc(S.boot.user.first_name) }))}
-          <h1 class="hero-title">${t('Запись к мастеру')}</h1>
-          <p class="hero-sub">${t('Отметьте услуги — можно несколько. Подберу свободное время под весь визит.')}</p>
+        <header class="hero">${heroTop(esc(S.boot.salon.name))}
+          <h1 class="hero-title">${t('Запись')}</h1>
+          <p class="hero-sub">${demo ? t('Демо: запишитесь, потом нажмите «Я мастер» и посмотрите на свою заявку глазами мастера.') : t('Выберите одну или несколько услуг.')}</p>
         </header>
-        ${clientNote()}
-        <div class="steps"><span class="on">${t('Услуги')}</span><i></i><span>${t('Время')}</span><i></i><span>${t('Контакты')}</span></div>
-        <div class="svc-list" id="cl-svc">${S.boot.services.map(clServiceCard).join('')}</div>
+        <div class="group" id="cl-svc">${S.boot.services.map(clServiceCard).join('')}</div>
       </section>
       <div class="cta-bar ${tot.n ? 'show' : ''}" id="cl-cta">${clCta()}</div>`;
   }
 
   function clServiceCard(s) {
-    return `<button class="svc svc-lg ${C.services.has(s.id) ? 'sel' : ''}" data-act="cl-svc" data-id="${s.id}">
-        <span class="svc-emoji">${esc(s.emoji)}</span>
-        <div class="svc-main">
-          <div class="svc-title">${esc(s.title)}</div>
-          ${s.description ? `<div class="svc-desc">${esc(s.description)}</div>` : ''}
-          <div class="svc-price"><b>${money(s.price)}</b><span>${dur(s.duration)}</span></div>
-        </div>
-        <span class="svc-check">${icon('check', 'ic-xs')}</span>
+    return `<button class="row svc ${C.services.has(s.id) ? 'sel' : ''}" data-act="cl-svc" data-id="${s.id}">
+        ${checkMark()}
+        <div class="row-main"><div class="row-title">${esc(s.title)}</div>
+          <div class="row-sub wrap">${s.description ? esc(s.description) + '<br>' : ''}${dur(s.duration)}</div></div>
+        <span class="row-value strong">${money(s.price)}</span>
       </button>`;
   }
 
@@ -1321,7 +1294,7 @@
     if (!tot.n) return '';
     return `<button class="btn primary cta" data-act="cl-next">
         <span>${t('Выбрать время')}</span>
-        <span class="cta-sum">${plural(tot.n, t('услуга|услуги|услуг'))} · ${dur(tot.duration)} · ${money(tot.price)}</span>
+        <span class="cta-sum">${dur(tot.duration)} · ${money(tot.price)}</span>
       </button>`;
   }
 
@@ -1386,28 +1359,25 @@
   function viewBookTime() {
     const tot = clTotals();
     const sl = C.slots;
-    const head = `<header class="hero hero-step">
-        <button class="icon-btn press" data-act="cl-back" aria-label="${t('Назад')}">${icon('back')}</button>
-        <div><div class="hero-kicker">${t('Шаг 2 из 3')}</div><h1 class="hero-title">${t('День и время')}</h1></div>
-      </header>
-      <button class="picked press" data-act="cl-back">
-        <div class="picked-main"><div class="picked-title">${esc(tot.title)}</div><div class="picked-sub">${dur(tot.duration)} · ${money(tot.price)}</div></div>
-        <span class="picked-edit">${t('Изменить')}</span>
-      </button>`;
+    const head = `<header class="hero"><div class="nav"><button class="nav-btn round" data-act="cl-back" aria-label="${t('Назад')}">${icon('back')}</button></div>
+        <h1 class="hero-title">${t('День и время')}</h1></header>
+      <div class="group"><button class="row" data-act="cl-back">
+        <div class="row-main"><div class="row-title wrap">${esc(tot.title)}</div><div class="row-sub">${dur(tot.duration)} · ${money(tot.price)}</div></div>
+        <span class="row-value accent">${t('Изменить')}</span></button></div>`;
     if (!sl) {
       return `<section class="page">${head}<div class="strip">${skeletonStrip()}</div>
-        <div class="times" style="margin-top:22px">${Array.from({ length: 8 }, () => '<div class="sk" style="height:44px"></div>').join('')}</div></section>`;
+        <div class="times" style="margin-top:28px">${Array.from({ length: 8 }, () => '<div class="sk" style="height:44px"></div>').join('')}</div></section>`;
     }
     const open = sl.days.filter((d) => d.starts.length);
     if (!open.length) {
       return `<section class="page">${head}${emptyState('calendar', t('Свободного времени нет'),
-        t('На ближайшие две недели под этот визит всё занято. Попробуйте выбрать меньше услуг или напишите мастеру.'),
-        `<button class="btn soft press" data-act="cl-back">${t('Изменить услуги')}</button>`, 'gray')}</section>`;
+        t('На ближайшие две недели всё занято. Выберите меньше услуг или напишите мастеру.'),
+        `<button class="btn soft" data-act="cl-back">${t('Изменить услуги')}</button>`)}</section>`;
     }
     const day = sl.days.find((d) => d.day === C.day) || open[0];
     return `<section class="page">${head}
         <div class="strip" id="strip">${sl.days.map(clDayChip).join('')}</div>
-        <div id="cl-day">${clDayTimes(day, tot)}</div>
+        <div id="cl-day">${clDayTimes(day)}</div>
       </section>`;
   }
 
@@ -1416,22 +1386,22 @@
     const dots = n ? Array.from({ length: n >= 8 ? 3 : n >= 4 ? 2 : 1 }, () => '<i></i>').join('') : '';
     const cls = [d.day === C.day ? 'sel' : '', n ? '' : 'disabled', d.off ? 'weekend' : ''].join(' ');
     return `<button class="dchip ${cls}" data-act="cl-day" data-day="${d.day}">
-        <span class="dchip-wd">${d.day === S.boot.today ? t('сег') : WD()[weekday(d.day)]}</span>
+        <span class="dchip-wd">${WD()[weekday(d.day)]}</span>
         <span class="dchip-num num">${dayNum(d.day)}</span>
         <span class="dchip-dots">${dots}</span>
       </button>`;
   }
 
-  function clDayTimes(d, tot = clTotals()) {
+  function clDayTimes(d) {
     const groups = [[t('Утро'), 0, 720], [t('День##время суток'), 720, 1020], [t('Вечер'), 1020, 1440]];
     const blocks = groups.map(([label, a, b]) => {
       const list = d.starts.filter((m) => m >= a && m < b);
       if (!list.length) return '';
       return `<div class="tgroup"><div class="tgroup-label">${label}</div><div class="times">${list.map((m) =>
-        `<button class="time press" data-act="cl-time" data-start="${m}">${hm(m)}</button>`).join('')}</div></div>`;
+        `<button class="time" data-act="cl-time" data-start="${m}">${hm(m)}</button>`).join('')}</div></div>`;
     }).join('');
     return `<div class="dayhead"><div><h2>${dayLong(d.day)}</h2>
-        <p>${t('{options} · визит {dur}', { options: plural(d.starts.length, t('вариант начала|варианта начала|вариантов начала')), dur: dur(tot.duration) })}</p></div></div>${blocks}`;
+        </div></div>${blocks}`;
   }
 
   // ── шаг 3 — подтверждение ─────────────────────────────────────────────
@@ -1441,27 +1411,23 @@
     C.start = start;
     const tot = clTotals();
     const p = S.boot.profile || {};
-    const d = toDate(C.day);
     const body = `
-      <div class="ticket">
-        <div class="ticket-date"><b class="num">${d.getUTCDate()}</b><span>${MONTHS_SHORT()[d.getUTCMonth()]}</span></div>
-        <div><div class="ticket-when">${dayLong(C.day)}</div><div class="ticket-time">${range(start, start + tot.duration)}</div></div>
-      </div>
+      <div class="when"><b>${dmLong(C.day)}, ${hm(start)}</b><span>${relDay(C.day) || WD_FULL()[weekday(C.day)]}, ${dur(tot.duration)}</span></div>
       <div class="group">
-        ${infoRow('scissors', t('Услуги'), esc(tot.title))}
-        ${infoRow('wallet', t('Стоимость'), `${money(tot.price)} · ${dur(tot.duration)}`)}
-        ${infoRow('pin', t('Адрес'), esc(S.boot.salon.address))}
+        ${infoRow(t('Услуги'), esc(tot.title), true)}
+        ${infoRow(t('Адрес'), esc(S.boot.salon.address), true)}
+        ${infoRow(t('Стоимость'), money(tot.price))}
       </div>
       <div class="sec-title">${t('Ваши контакты')}</div>
       <div class="group fields">
         <input class="field" id="cl-name" placeholder="${t('Имя')}" autocomplete="given-name" maxlength="40" value="${esc(p.name || S.boot.user.first_name || '')}">
-        <input class="field" id="cl-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" placeholder="${t('Телефон, например +7 900 123-45-67')}" value="${esc(p.phone || '')}">
+        <input class="field" id="cl-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" placeholder="${t('Телефон')}" value="${esc(p.phone || '')}">
       </div>
-      <p class="fine">${t('Мастер подтвердит запись — уведомление придёт в чат с ботом. За сутки до визита бот напомнит о записи.')}</p>`;
+      <p class="fine">${t('Когда мастер подтвердит запись, бот пришлёт сообщение. За сутки до визита он напомнит о нём.')}</p>`;
     const sheet = openSheet({
-      title: t('Шаг 3 из 3 · Подтверждение'),
+      title: t('Подтверждение'),
       body,
-      foot: `<button class="btn primary" id="cl-send" data-act="cl-send">${t('Записаться на {time} · {price}', { time: hm(start), price: money(tot.price) })}</button>`,
+      foot: `<button class="btn primary" id="cl-send" data-act="cl-send">${t('Записаться')}</button>`,
     });
     sheet.el.addEventListener('input', clValidate);
     clValidate();
@@ -1504,14 +1470,15 @@
   function showBooked(b) {
     const body = `
       <div class="done">
-        <div class="done-ic">${icon('check')}</div>
+        <div class="done-ic">${glyph('check')}</div>
         <h3>${t('Заявка отправлена')}</h3>
-        <p>${t('Мастер подтвердит запись — пришлю уведомление в чат с ботом.')}</p>
+        <p>${t('Когда мастер подтвердит запись, бот пришлёт вам сообщение.')}</p>
       </div>
       <div class="group">
-        ${infoRow('calendar', t('Когда'), `${dayLong(b.day)}, ${hm(b.start)}–${hm(b.end)}`)}
-        ${infoRow('scissors', t('Услуги'), esc(b.title))}
-        ${infoRow('wallet', t('Стоимость'), money(b.price))}
+        ${infoRow(t('День'), dayLong(b.day))}
+        ${infoRow(t('Время'), range(b.start, b.end))}
+        ${infoRow(t('Стоимость'), money(b.price))}
+        ${infoRow(t('Услуги'), esc(b.title), true)}
       </div>`;
     openSheet({
       title: '',
@@ -1532,7 +1499,7 @@
   function clientStatus(b) {
     const over = overLabel(b, t('Мастер не ответил'));
     if (over) return `<span class="chip">${over}</span>`;
-    if (b.status === 'confirmed' && b.answer === 'coming') return `<span class="chip green">${icon('check', 'ic-xs')}${t('Вы придёте')}</span>`;
+    if (b.status === 'confirmed' && b.answer === 'coming') return `<span class="chip green">${t('Вы придёте')}</span>`;
     if (b.status === 'cancelled') return `<span class="chip red">${b.cancelled_by === 'master' ? t('Отменил мастер') : t('Вы отменили')}</span>`;
     const [label, color] = CLIENT_STATUS()[b.status] || [b.status, ''];
     return `<span class="chip ${color}">${label}</span>`;
@@ -1540,46 +1507,31 @@
 
   function viewMy() {
     const m = S.my;
-    const head = `<header class="hero stack">${heroTop(esc(S.boot.salon.name))}
-        <h1 class="hero-title">${t('Мои записи')}</h1>
-        <p class="hero-sub">${m && m.upcoming.length ? t('Мастер подтвердит заявку — пришлю уведомление в чат с ботом.') : t('Здесь будут ваши визиты и их статус.')}</p>
-      </header>`;
-    if (!m) return `<section class="page">${head}${[1, 2].map(() => '<div class="sk" style="height:150px;margin-bottom:10px"></div>').join('')}</section>`;
-    const bookBtn = `<button class="btn primary press" data-act="goto-tab" data-tab="book">${t('Записаться')}</button>`;
-    if (!m.upcoming.length && !m.history.length) {
-      return `<section class="page">${head}${emptyState('calendar', t('Записей пока нет'), t('Выберите услуги, день и свободное время — это займёт минуту.'), bookBtn)}</section>`;
-    }
-    const upcoming = m.upcoming.length
-      ? m.upcoming.map(myCard).join('')
-      : `<div class="card">${emptyState('calendar', t('Предстоящих визитов нет'), t('Запишитесь снова — мастер будет рад.'), bookBtn)}</div>`;
+    const head = `<header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Мои записи')}</h1></header>`;
+    if (!m) return `<section class="page">${head}${[1, 2].map(() => '<div class="sk" style="height:170px;margin-bottom:16px"></div>').join('')}</section>`;
+    const bookBtn = `<button class="btn soft" data-act="goto-tab" data-tab="book">${t('Записаться')}</button>`;
+    if (!m.upcoming.length && !m.history.length) return `<section class="page">${head}${emptyState('calendar', t('Записей пока нет'), t('Выберите услугу, день и время.'), bookBtn)}</section>`;
+    const upcoming = m.upcoming.length ? m.upcoming.map(myCard).join('') : emptyState('calendar', t('Предстоящих визитов нет'), t('Запишитесь, когда будет удобно.'), bookBtn);
     const history = m.history.length ? `<div class="sec-title">${t('История')}</div><div class="group">${m.history.map((b) => `
-        <div class="row">
+        <button class="row" data-act="cl-repeat" data-id="${b.id}">
           <div class="row-main"><div class="row-title">${dayShort(b.day)}, ${hm(b.start)}</div><div class="row-sub">${esc(b.title)}</div></div>
-          ${clientStatus(b)}
-          <button class="mini-btn press" data-act="cl-repeat" data-id="${b.id}" aria-label="${t('Записаться снова')}">${icon('repeat', 'ic-sm')}</button>
-        </div>`).join('')}</div>` : '';
+          ${clientStatus(b)}</button>`).join('')}</div><p class="fine">${t('Нажмите на запись, чтобы записаться на то же самое.')}</p>` : '';
     return `<section class="page">${head}${upcoming}${history}</section>`;
   }
 
   function myCard(b) {
-    const d = toDate(b.day);
-    const hint = b.status === 'pending'
-      ? t('Мастер ещё не ответил — как только подтвердит, придёт сообщение в чат.')
-      : t('Запись подтверждена. За сутки бот напомнит о визите.');
-    return `<article class="card my" id="my-${b.id}">
-        <div class="my-top">
-          <div class="my-date ${b.status}"><b class="num">${d.getUTCDate()}</b><span>${MONTHS_SHORT()[d.getUTCMonth()]}</span></div>
-          <div class="my-main">
-            <div class="my-when">${relDay(b.day) || WD_FULL()[weekday(b.day)]}, ${range(b.start, b.end)}</div>
-            <div class="my-title">${esc(b.title)}</div>
-            <div class="my-meta"><b>${money(b.price)}</b>${clientStatus(b)}</div>
+    const hint = b.status === 'pending' ? t('Мастер ещё не ответил. Когда подтвердит, бот пришлёт сообщение.') : t('За сутки до визита бот напомнит о нём.');
+    return `<article class="my" id="my-${b.id}">
+        <div class="group">
+          <div class="my-head">
+            <div class="my-when">${dayLong(b.day)}<br>${range(b.start, b.end)}</div>
+            <div class="my-line"><span>${esc(b.title)}</span><span>${money(b.price)}</span></div>
+            ${clientStatus(b)}
           </div>
+          <button class="row" data-act="cl-route"><div class="row-title accent">${t('Маршрут')}</div></button>
+          <button class="row" data-act="cl-cancel" data-id="${b.id}"><div class="row-title red">${t('Отменить запись')}</div></button>
         </div>
-        <div class="my-hint">${icon(b.status === 'pending' ? 'clock' : 'check', 'ic-xs')}<span>${hint}</span></div>
-        <div class="btn-row">
-          <button class="btn sm soft" data-act="cl-route">${icon('route', 'ic-sm')}${t('Маршрут')}</button>
-          <button class="btn sm danger" data-act="cl-cancel" data-id="${b.id}">${t('Отменить')}</button>
-        </div>
+        <p class="fine">${hint}</p>
       </article>`;
   }
 
@@ -1621,32 +1573,30 @@
     const s = S.boot.salon;
     const tgUrl = s.telegram ? `https://t.me/${s.telegram}` : '';
     const services = S.boot.services.map((x) => `
-        <button class="row press" data-act="cl-quick" data-id="${x.id}">
-          <span class="svc-emoji sm">${esc(x.emoji)}</span>
-          <div class="row-main"><div class="row-title">${esc(x.title)}</div><div class="row-sub">${dur(x.duration)}${x.description ? ' · ' + esc(x.description) : ''}</div></div>
-          <span class="row-value strong num">${money(x.price)}</span>
+        <button class="row" data-act="cl-quick" data-id="${x.id}">
+          <div class="row-main"><div class="row-title">${esc(x.title)}</div><div class="row-sub">${dur(x.duration)}</div></div>
+          <span class="row-value">${money(x.price)}</span><span class="chev">${icon('chevron', 'ic-sm')}</span>
         </button>`).join('');
     return `<section class="page">
-        <header class="hero stack">${heroTop(t('Мастер {name}', { name: esc(s.master) }))}
+        <header class="hero">${heroTop(t('Мастер {name}', { name: esc(s.master) }))}
           <h1 class="hero-title">${esc(s.name)}</h1>
           <p class="hero-sub">${esc(s.tagline.charAt(0).toUpperCase() + s.tagline.slice(1))}</p>
         </header>
         <div class="contacts">
-          <a class="cbtn press" href="${phoneHref(s.phone)}">${icon('phone')}${t('Позвонить')}</a>
-          <button class="cbtn press" data-act="cl-route">${icon('route')}${t('Маршрут')}</button>
-          <button class="cbtn press ${tgUrl ? '' : 'disabled'}" data-act="open-tg" data-url="${esc(tgUrl)}">${icon('send')}${t('Написать')}</button>
+          <a class="cbtn" href="${phoneHref(s.phone)}">${icon('phone')}${t('Позвонить')}</a>
+          <button class="cbtn" data-act="cl-route">${icon('route')}${t('Маршрут')}</button>
+          <button class="cbtn ${tgUrl ? '' : 'disabled'}" data-act="open-tg" data-url="${esc(tgUrl)}">${icon('send')}${t('Написать')}</button>
         </div>
         <div class="group">
-          ${infoRow('pin', t('Адрес'), `${esc(s.address)}${s.directions ? `<div class="row-note">${esc(s.directions)}</div>` : ''}`)}
-          ${infoRow('phone', t('Телефон'), esc(s.phone))}
-          ${s.instagram ? `<button class="row icon-left press" data-act="open-link" data-url="https://instagram.com/${esc(s.instagram)}"><span class="row-ic">${icon('insta', 'ic-sm')}</span>
-            <div class="row-main"><div class="row-sub" style="margin:0">Instagram</div><div class="row-title" style="font-weight:600">@${esc(s.instagram)}</div></div></button>` : ''}
+          ${infoRow(t('Адрес'), `${esc(s.address)}${s.directions ? `<div class="row-note">${esc(s.directions)}</div>` : ''}`, true)}
+          ${infoRow(t('Телефон'), esc(s.phone))}
+          ${s.instagram ? `<button class="row" data-act="open-link" data-url="https://instagram.com/${esc(s.instagram)}"><div class="row-title">Instagram</div><div class="row-value accent">@${esc(s.instagram)}</div></button>` : ''}
         </div>
         ${reviewsBlock()}
         <div class="sec-title">${t('График работы')}</div>
         <div class="group">${salonRows(s).map((r) => `<div class="row"><div class="row-main"><div class="row-title">${esc(r.days)}</div>${r.note ? `<div class="row-note">${esc(r.note)}</div>` : ''}</div>
             <span class="row-value ${r.off ? '' : 'strong'} num">${esc(r.hours)}</span></div>`).join('')}</div>
-        <div class="sec-title">${t('Услуги и цены')} <span class="hint">${t('нажмите, чтобы записаться')}</span></div>
+        <div class="sec-title">${t('Услуги и цены')}</div>
         <div class="group">${services}</div>
       </section>`;
   }
@@ -1659,11 +1609,12 @@
     const starsOf = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
     const items = rv.items.map((r) => `
         <div class="row review"><div class="row-main">
-          <div class="rv-head"><span class="rv-stars">${starsOf(r.rating)}</span><span class="rv-name">${esc(r.name)}</span>${r.day ? `<span class="rv-date">${dm(r.day)}</span>` : ''}</div>
+          <div class="rv-head"><span class="rv-name">${esc(r.name)}</span>${r.day ? `<span class="rv-date">${dm(r.day)}</span>` : ''}</div>
+          <div class="rv-stars" aria-label="${r.rating}">${starsOf(r.rating)}</div>
           <div class="rv-text">${esc(r.text)}</div>
           ${r.title ? `<div class="row-note">${esc(r.title)}</div>` : ''}
         </div></div>`).join('');
-    return `<div class="sec-title">${t('Отзывы')} <span class="hint">★ ${avg} · ${plural(rv.count, t('оценка|оценки|оценок'))}</span></div>
+    return `<div class="sec-title">${t('Отзывы')} <span class="hint">${avg} · ${plural(rv.count, t('оценка|оценки|оценок'))}</span></div>
         <div class="group">${items}</div>`;
   }
 
@@ -1684,22 +1635,42 @@
 
   function settingsBody() {
     const b = S.boot;
-    const langs = (b.langs || []).map((l) => `<button class="row press" data-act="set-lang" data-lang="${esc(l.code)}" aria-pressed="${l.code === LANG}">
+    const langs = (b.langs || []).map((l) => `<button class="row" data-act="set-lang" data-lang="${esc(l.code)}" aria-pressed="${l.code === LANG}">
         <div class="row-main"><div class="row-title" lang="${esc(l.code)}">${esc(l.name)}</div></div>
         <span class="set-check">${l.code === LANG ? icon('check', 'ic-sm') : ''}</span></button>`).join('');
-    let html = `<div class="sec-title" style="margin-top:0">${t('Язык')}</div><div class="group">${langs}</div>`;
+    let html = `<div class="sec-title first">${t('Тема')}</div>${themePicker()}
+      <div class="sec-title">${t('Язык')}</div><div class="group">${langs}</div>`;
     if (S.mode === 'master' && (b.tz_options || []).length) {
       const cur = b.tz || {};
       // пояс из окружения может не входить в список — тогда показываем его первым
       const own = b.tz_options.some((o) => o.id === cur.id) ? '' : `<option value="" selected disabled>${esc(cur.label || '')}</option>`;
       const opts = b.tz_options.map((o) => `<option value="${esc(o.id)}" ${o.id === cur.id ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
       html += `<div class="sec-title">${t('Часовой пояс')}</div>
-        <div class="group"><label class="row set-tz"><span class="row-ic">${icon('clock', 'ic-sm')}</span>
+        <div class="group"><label class="row set-tz">
           <select data-change="set-tz" aria-label="${t('Часовой пояс')}">${own}${opts}</select>
           <span class="chev">${icon('chevron', 'ic-sm')}</span></label></div>
-        <p class="fine">${t('По этому поясу считаются рабочие часы, «сегодня» и напоминания клиентам.')}</p>`;
+        <p class="fine">${t('По этому времени работают график и напоминания клиентам.')}</p>`;
     }
     return html;
+  }
+
+  // темы: маленький экран в каждом цвете, под ними — светлая, тёмная или как в телефоне
+  function themePicker() {
+    const modes = [['auto', t('Авто')], ['light', t('Светлая')], ['dark', t('Тёмная')]];
+    return `<div class="group themes"><div class="th-grid">${THEMES.map(([id, name]) => `
+        <button class="th ${id === LOOK.theme ? 'on' : ''}" data-act="set-theme" data-id="${id}" aria-pressed="${id === LOOK.theme}">
+          <span class="th-pic" data-theme="${id}" data-scheme="${currentScheme()}"><b></b><i></i><i></i><em></em></span>
+          <span class="th-name">${name()}</span></button>`).join('')}</div>
+        <div class="seg" role="group">${modes.map(([id, name]) => `<button class="${id === LOOK.mode ? 'on' : ''}" data-act="set-mode" data-id="${id}" aria-pressed="${id === LOOK.mode}">${name}</button>`).join('')}</div></div>`;
+  }
+
+  // меняем сразу, на сервер сохраняем следом — чтобы тема была той же и на другом телефоне
+  function chooseLook(look) {
+    haptic.select();
+    setLook(look);
+    const box = $('.themes');
+    if (box) box.outerHTML = themePicker();
+    api('/settings', { method: 'PUT', body: look }).catch((e) => handleError(e));
   }
 
   function openSettings() {
@@ -1776,6 +1747,8 @@
     'open-link': (el) => openLink(el.dataset.url),
     'settings': () => openSettings(),
     'set-lang': (el) => setLanguage(el.dataset.lang, el),
+    'set-theme': (el) => chooseLook({ theme: el.dataset.id }),
+    'set-mode': (el) => chooseLook({ mode: el.dataset.id }),
     // клиент
     'cl-svc': (el) => clToggleService(el),
     'cl-next': () => clGoTime(),
@@ -1796,13 +1769,6 @@
     },
     'cl-quick': (el) => clStartWith([el.dataset.id]),
     // мастер
-    'refresh': async (el) => {
-      el.classList.add('spin');
-      haptic.tap();
-      try { await loadBoot(); await loadDays(); render(); renderTabbar(); toast(t('Обновлено')); }
-      catch (e) { handleError(e); }
-      finally { el.classList.remove('spin'); }
-    },
     'pick-day': (el) => {
       S.day = el.dataset.day;
       haptic.select();
@@ -1856,10 +1822,10 @@
       haptic.select();
       scheduleCall('/schedule/hour', { day: el.dataset.day, start: Number(el.dataset.start), closed });
     },
-    'brk-new': (el) => openBreakSheet(Number(el.dataset.wd)),
+    'brk-new': () => openBreakSheet(),
     'brk-save': (el) => breakSave(el),
     'brk-remove': (el) => breakRemove(el),
-    'brk-hour': () => { haptic.select(); toast(t('Это перерыв по графику — он меняется во вкладке «График»')); },
+    'brk-hour': () => { haptic.select(); toast(t('Это перерыв. Изменить его можно в «Графике».')); },
     'wk-enable': (el) => scheduleCall('/schedule/weekly', { wd: Number(el.dataset.wd), hours: [600, 1140] }, { okText: t('Готово: 10:00–19:00, время можно поменять в «Графике»') }),
     'sched-reset': async () => {
       if (!(await confirmDialog(t('Вернуть исходный график? Ваши изменения в демо-копии пропадут.')))) return;
@@ -1868,7 +1834,8 @@
   };
 
   const CHANGES = {
-    'brk-s': (el) => breakFillEnds(Number(el.dataset.wd), Number(el.value), Number(el.value) + 60),
+    'brk-wd': () => breakFillStarts(),
+    'brk-s': (el) => breakFillEnds(breakDay(), Number(el.value), Number(el.value) + 60),
     'brk-e': () => breakUpdateFoot(),
     'wk-toggle': (el) => {
       const wd = Number(el.dataset.wd);

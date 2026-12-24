@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import re
 import time
 from dataclasses import replace
 from datetime import date, timedelta
@@ -13,6 +14,7 @@ from aiohttp.test_utils import TestClient
 
 from bot.salon import SALON
 from bot.ui import today
+from bot.web import THEMES, WEBAPP_DIR
 from tests.conftest import MASTER_ID
 from tests.test_flow import book, start_as_client
 
@@ -441,3 +443,31 @@ async def test_unanswered_request_in_chat(env, client, master):
     assert "Без ответа" in edit.text and edit.reply_markup is None
     async with db.conn.execute("SELECT status FROM bookings") as cur:
         assert [r[0] for r in await cur.fetchall()] == ["pending"]
+
+
+async def test_theme_is_personal(env, web):
+    """Тему каждый выбирает себе; неизвестную не принимаем, а выбранная одна часть не стирает другую."""
+    token = env["settings"].bot_token
+    http = await web()
+    anna, ira = Api(http, token, 42), Api(http, token, 43)
+    assert (await anna.get("/bootstrap"))["look"] is None
+    await anna.put("/settings", {"theme": "rose"})
+    data = await anna.put("/settings", {"mode": "dark"})
+    assert data["look"] == {"theme": "rose", "mode": "dark"}
+    assert (await anna.get("/bootstrap"))["look"] == {"theme": "rose", "mode": "dark"}
+    assert (await ira.get("/bootstrap"))["look"] is None
+    await anna.put("/settings", {"theme": "neon"}, status=400)
+    await anna.put("/settings", {"mode": ["dark"]}, status=400)
+
+
+def test_mini_app_files_agree():
+    """Темы сервера есть в стилях и в списке выбора, а у каждого текста есть перевод."""
+    css, js, i18n = ((WEBAPP_DIR / f).read_text() for f in ("app.css", "app.js", "i18n.js"))
+    for theme in THEMES:
+        assert f"['{theme}', () =>" in js
+        assert theme == "blue" or css.count(f'[data-theme="{theme}"]') == 2, theme
+    keys = {k.replace("\\'", "'") for k in re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", js)}
+    uk, en = i18n[:i18n.index("  en: {")], i18n[i18n.index("  en: {"):]
+    for catalog in (uk, en):
+        have = set(re.findall(r'(?m)^    "((?:[^"\\]|\\.)*)":', catalog))
+        assert sorted(keys - have) == []

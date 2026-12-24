@@ -16,7 +16,9 @@ from .utils import (
     hm,
 )
 
-def status_line(b: Booking) -> str:
+def status_line(b: Booking, missed: bool = False) -> str:
+    if missed:
+        return f"{E.clock} " + _("Без ответа · время визита прошло")
     if b.status == "confirmed" and b.client_answer == "coming":
         return f"{E.verified} " + _("Подтверждена · клиент придёт")
     if b.status == "cancelled" and b.cancelled_by == "client":
@@ -502,8 +504,8 @@ def demo_notice_note() -> str:
     return f"{E.robot} <i>" + _("Демо: такое уведомление получит мастер.") + "</i>\n\n"
 
 
-def master_card(b: Booking, today: date, demo_copy: bool = False) -> str:
-    if b.status == "pending":
+def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool = False) -> str:
+    if b.status == "pending" and not missed:
         head = f"{E.megaphone} <b>" + _("Новая запись #{id}", id=b.id) + "</b>"
     else:
         head = f"{E.note} <b>" + _("Запись #{id}", id=b.id) + "</b>"
@@ -512,9 +514,9 @@ def master_card(b: Booking, today: date, demo_copy: bool = False) -> str:
         f"{booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today)}\n"
         f"{E.person_circle} {client_link(b)}\n"
         f"{E.phone} {esc(b.phone)}\n\n"
-        f"{status_line(b)}"
+        f"{status_line(b, missed)}"
     )
-    return (demo_card_note() + text) if demo_copy and b.status == "pending" else text
+    return (demo_card_note() + text) if demo_copy and b.status == "pending" and not missed else text
 
 
 def master_client_cancelled(b: Booking, today: date) -> str:

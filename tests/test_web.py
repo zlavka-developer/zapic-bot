@@ -5,7 +5,7 @@ import hmac
 import json
 import time
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 from urllib.parse import urlencode
 
 from aiogram.methods import EditMessageText
@@ -407,3 +407,37 @@ async def test_reviews_in_mini_app(env, web, settings):
     rv = (await Api(http, token, 77, language_code="en").get("/bootstrap"))["reviews"]
     assert rv["count"] == 2 and rv["avg"] == 3.5
     assert [(r["name"], r["text"], r["title"]) for r in rv["items"]] == [("Ира", "Супер!", "Manicure, no polish")]
+
+
+async def test_unanswered_request_expires(env, client, web):
+    """Мастер не ответил до визита: заявка не ждёт решения, не считается визитом, подтвердить её нельзя."""
+    s, db, token = env["session"], env["db"], env["settings"].bot_token
+    master = Api(await web(), token, MASTER_ID)
+    await book(client)
+    booking_id = (await master.get("/pending"))["bookings"][0]["id"]
+    past = (date.today() - timedelta(days=5)).isoformat()
+    await db.conn.execute("UPDATE bookings SET day=? WHERE id=?", (past, booking_id))
+
+    assert (await master.get("/pending"))["bookings"] == []
+    anna = next(c for c in (await master.get("/clients"))["clients"] if c["name"] == "Анна")
+    assert anna["visits"] == 0 and anna["spent"] == 0 and anna["last"] is None
+    assert [b["id"] for b in anna["history"]] == [booking_id], "в истории заявка остаётся"
+
+    s.reset()
+    error = await master.post(f"/bookings/{booking_id}/confirm", status=409)
+    assert "уже прошло" in error["error"]
+    assert (await db.get_booking(booking_id)).status == "pending"
+    assert not any("подтверждена" in t.lower() for t in s.texts_to(42)), "клиенту ничего не пришло"
+
+
+async def test_unanswered_request_in_chat(env, client, master):
+    """Старая карточка в чате мастера: кнопка не подтверждает прошедший визит, а карточка обновляется."""
+    s, db = env["session"], env["db"]
+    await book(client)
+    card = s.last_with_buttons(MASTER_ID)
+    await db.conn.execute("UPDATE bookings SET day=?", ((date.today() - timedelta(days=5)).isoformat(),))
+    await master.press("Подтвердить", card)
+    edit = [c for c in s.calls if isinstance(c, EditMessageText) and c.chat_id == MASTER_ID][-1]
+    assert "Без ответа" in edit.text and edit.reply_markup is None
+    async with db.conn.execute("SELECT status FROM bookings") as cur:
+        assert [r[0] for r in await cur.fetchall()] == ["pending"]

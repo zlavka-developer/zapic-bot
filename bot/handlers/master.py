@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, Message
 from .. import keyboards as K
 from .. import reviews as R
 from .. import texts as T
-from ..actions import can_manage, decide, scope_for
+from ..actions import can_manage, decide, open_requests, scope_for
 from ..config import Settings
 from ..db import Booking, Database
 from ..emoji import E
@@ -22,7 +22,7 @@ from ..timezones import tz_label
 from ..schedule import Schedule, schedule_for
 from ..ui import remove_reply_keyboard, safe_send, show, today
 from ..i18n import _, plural, tr_title
-from ..utils import cap, esc, fmt_date, fmt_price, fmt_ranges, free_windows, hm, now_local, start_dt
+from ..utils import cap, esc, fmt_date, fmt_price, fmt_ranges, free_windows, hm, now_local, start_dt, unanswered
 from .states import BookingForm
 
 router = Router(name="master")
@@ -51,9 +51,10 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
     uid = event.from_user.id
     scope = scope_for(settings, uid)
     d0 = today(settings)
-    week = await db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), scope)
+    week = [b for b in await db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), scope)
+            if not unanswered(b, settings.tz)]
     today_list = [b for b in week if b.day == d0.isoformat()]
-    pending = await db.pending(d0.isoformat(), scope)
+    pending = await open_requests(db, settings, scope)
     revenue = sum(b.price for b in week)
 
     text = f"{E.briefcase} <b>" + _("Панель мастера") + "</b>\n"
@@ -162,7 +163,7 @@ async def on_week(cb: CallbackQuery, db: Database, settings: Settings, salon: Sa
 
 async def render_pending(cb: CallbackQuery, db: Database, settings: Settings, prefix: str = "") -> None:
     d0 = today(settings)
-    pending = await db.pending(d0.isoformat(), scope_for(settings, cb.from_user.id))
+    pending = await open_requests(db, settings, scope_for(settings, cb.from_user.id))
     if not pending:
         text = f"{E.pending} <b>" + _("Ждут подтверждения") + "</b>\n\n" + _("Новых заявок нет") + f" {E.check_circle}"
     else:
@@ -200,7 +201,8 @@ async def on_decide(cb: CallbackQuery, callback_data: K.Master, db: Database, se
     changed = await decide(cb.bot, db, settings, salon, booking, accept)
 
     if not changed:
-        await cb.answer(_("Заявка уже обработана"), show_alert=True)
+        await cb.answer(_("Время этой записи уже прошло") if unanswered(booking, settings.tz)
+                        else _("Заявка уже обработана"), show_alert=True)
     else:
         await cb.answer(_("Запись подтверждена") if accept else _("Запись отклонена"))
     if not is_card:

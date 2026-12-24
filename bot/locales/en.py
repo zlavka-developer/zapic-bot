@@ -43,6 +43,8 @@ MESSAGES: dict[str, str] = {
     "Ждут подтверждения": "Awaiting confirmation",
     "Недостаточно прав для этой заявки": "You don't have access to this request",
     "Заявка уже обработана": "This request has already been handled",
+    "Время этой записи уже прошло": "The time of this booking has already passed",
+    "Без ответа · время визита прошло": "No answer · the visit time has passed",
     "Запись подтверждена": "Booking confirmed",
     "Запись отклонена": "Booking declined",
     "Запись #{id} подтверждена": "Booking #{id} confirmed",

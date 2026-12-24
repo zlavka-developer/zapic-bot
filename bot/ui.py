@@ -17,7 +17,7 @@ from .config import Settings
 from .db import Booking, Database
 from .i18n import use_lang
 from .locale_mw import user_lang
-from .utils import now_local
+from .utils import now_local, unanswered
 
 log = logging.getLogger(__name__)
 
@@ -92,12 +92,13 @@ async def refresh_master_cards(bot: Bot, db: Database, settings: Settings, booki
     if booking is None:
         return
     d = today(settings)
+    missed = unanswered(booking, settings.tz)
     for chat_id, message_id, is_demo in await db.master_cards(booking_id):
         try:
             async with speaking_to(db, chat_id):
                 await bot.edit_message_text(
-                    T.master_card(booking, d, demo_copy=is_demo), chat_id=chat_id, message_id=message_id,
-                    reply_markup=K.master_card_kb(booking.id) if booking.status == "pending" else None,
+                    T.master_card(booking, d, demo_copy=is_demo, missed=missed), chat_id=chat_id, message_id=message_id,
+                    reply_markup=K.master_card_kb(booking.id) if booking.status == "pending" and not missed else None,
                 )
         except TelegramAPIError as e:
             if "not modified" not in str(e).lower():

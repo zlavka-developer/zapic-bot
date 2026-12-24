@@ -420,9 +420,13 @@ class Database:
             (day_from, day_to, *statuses, *scope_params),
         )
 
-    async def pending(self, today: str, scope_user: int | None = None) -> list[Booking]:
+    async def pending(self, today: str, now_min: int, scope_user: int | None = None) -> list[Booking]:
+        """Заявки, на которые ещё можно ответить: визит не начался."""
         scope_sql, scope_params = self._scope(scope_user)
-        return await self._select(f"status='pending' AND day>=? AND {scope_sql}", (today, *scope_params))
+        return await self._select(
+            f"status='pending' AND (day>? OR (day=? AND start_min>?)) AND {scope_sql}",
+            (today, today, now_min, *scope_params),
+        )
 
     async def bookings_in_scope(self, scope_user: int | None, statuses: tuple[str, ...]) -> list[Booking]:
         """Все записи (для списка клиентов), новые сверху."""

@@ -18,7 +18,7 @@ from .db import ACTIVE, Booking, Database, SlotTaken
 from .salon import Combo, Salon
 from .schedule import Schedule, load_schedule, owner_for, schedule_for
 from .ui import notify_masters, refresh_master_cards, safe_send, send_master_cards, speaking_to, today
-from .utils import free_starts, minutes_of, now_local
+from .utils import free_starts, minutes_of, now_local, unanswered
 
 
 class TooMany(Exception):
@@ -110,9 +110,16 @@ def can_manage(settings: Settings, user_id: int, booking: Booking) -> bool:
     return settings.demo_mode and user_id in (booking.user_id, booking.created_by)
 
 
+async def open_requests(db: Database, settings: Settings, scope_user: int | None) -> list[Booking]:
+    """Заявки, которые ждут решения мастера прямо сейчас."""
+    now = now_local(settings.tz)
+    return await db.pending(now.date().isoformat(), minutes_of(now), scope_user)
+
+
 async def decide(bot: Bot, db: Database, settings: Settings, salon: Salon, booking: Booking, accept: bool) -> bool:
-    """Подтверждает или отклоняет заявку. False — заявку уже обработали раньше."""
-    changed = await db.set_status(booking.id, "confirmed" if accept else "declined", from_statuses=("pending",))
+    """Подтверждает или отклоняет заявку. False — её уже обработали или время визита прошло."""
+    changed = not unanswered(booking, settings.tz) and await db.set_status(
+        booking.id, "confirmed" if accept else "declined", from_statuses=("pending",))
     await refresh_master_cards(bot, db, settings, booking.id)
     if changed:
         booking = await db.get_booking(booking.id)

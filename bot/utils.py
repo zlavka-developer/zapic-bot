@@ -85,6 +85,11 @@ def start_dt(day: str | date, start_min: int, tz: ZoneInfo) -> datetime:
     return datetime(d.year, d.month, d.day, tzinfo=tz) + timedelta(minutes=start_min)
 
 
+def unanswered(booking, tz: ZoneInfo) -> bool:
+    """Заявка, на которую мастер не ответил до начала визита: решать по ней уже нечего."""
+    return booking.status == "pending" and start_dt(booking.day, booking.start_min, tz) <= now_local(tz)
+
+
 # ── слоты ────────────────────────────────────────────────────────────────
 
 def overlaps(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:

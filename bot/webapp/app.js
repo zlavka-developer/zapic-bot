@@ -230,7 +230,12 @@
     declined: [t('Отклонена'), 'red'],
     cancelled: [t('Отменена'), 'red'],
   });
+  // визит прошёл; для заявки без ответа важно начало: после него подтверждать уже нечего
+  const isOver = (b) => b.day < S.boot.today || (b.day === S.boot.today && (b.status === 'pending' ? b.start : b.end) <= nowMin());
+  const overLabel = (b, noAnswer) => !isOver(b) ? '' : b.status === 'pending' ? noAnswer : b.status === 'confirmed' ? t('Визит прошёл') : '';
   function statusChip(b) {
+    const over = overLabel(b, t('Без ответа'));
+    if (over) return `<span class="chip">${over}</span>`;
     if (b.status === 'confirmed' && b.answer === 'coming') return `<span class="chip green">${icon('check', 'ic-xs')}${t('Придёт')}</span>`;
     if (b.status === 'cancelled' && b.cancelled_by === 'client') return `<span class="chip red">${t('Отменил клиент')}</span>`;
     const [label, color] = STATUS()[b.status] || [b.status, ''];
@@ -833,9 +838,11 @@
     const future = b.day > S.boot.today || (b.day === S.boot.today && b.end > nowMin());
     const notes = [];
     if (b.sample) notes.push(t('Это пример записи для демо — управлять им нельзя.'));
+    const missed = b.status === 'pending' && isOver(b);
+    if (missed) notes.push(t('На заявку не ответили до начала визита — подтвердить её уже нельзя.'));
     if (b.answer === 'coming') notes.push(t('Клиент ответил на напоминание: «Приду».'));
     if (b.manual) notes.push(t('Вы добавили эту запись сами — клиенту бот ничего не присылает.'));
-    else if (b.telegram && !b.sample) notes.push(t('Клиент записался через бота — о решении ему придёт сообщение.'));
+    else if (b.telegram && !b.sample && !missed) notes.push(t('Клиент записался через бота — о решении ему придёт сообщение.'));
 
     const body = `
       <div class="profile">${avatar(b.name, 'lg')}<div><div class="profile-name">${esc(b.name)}</div>
@@ -850,7 +857,7 @@
       ${notes.map((n) => `<div class="note" style="margin-top:10px">${icon('info', 'ic-sm')}<div>${n}</div></div>`).join('')}`;
 
     let foot = '';
-    if (b.can_manage && b.status === 'pending') {
+    if (b.can_manage && b.status === 'pending' && !missed) {
       foot = `<div class="btn-row">
         <button class="btn danger" data-act="decline" data-id="${b.id}">${t('Отклонить')}</button>
         <button class="btn success" data-act="confirm" data-id="${b.id}">${icon('check', 'ic-sm')}${t('Подтвердить')}</button></div>`;
@@ -1464,6 +1471,8 @@
     cancelled: [t('Отменена'), 'red'],
   });
   function clientStatus(b) {
+    const over = overLabel(b, t('Мастер не ответил'));
+    if (over) return `<span class="chip">${over}</span>`;
     if (b.status === 'confirmed' && b.answer === 'coming') return `<span class="chip green">${icon('check', 'ic-xs')}${t('Вы придёте')}</span>`;
     if (b.status === 'cancelled') return `<span class="chip red">${b.cancelled_by === 'master' ? t('Отменил мастер') : t('Вы отменили')}</span>`;
     const [label, color] = CLIENT_STATUS()[b.status] || [b.status, ''];

@@ -34,7 +34,7 @@ from .schedule import (MASTER, Schedule, ScheduleError, add_break, load_schedule
 from .timezones import TIMEZONES, options as tz_options, tz_label, utc_offset_minutes, zone
 from .profile import apply_chat_language
 from .ui import today
-from .utils import clean_name, free_windows, minutes_of, normalize_phone, now_local, overlaps
+from .utils import clean_name, free_windows, minutes_of, normalize_phone, now_local, overlaps, unanswered
 
 log = logging.getLogger(__name__)
 
@@ -143,8 +143,9 @@ def booking_json(b: Booking, ctx: Ctx) -> dict:
 
 async def _stats(ctx: Ctx) -> dict:
     d0 = ctx.today
-    week = await ctx.db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), ctx.scope)
-    pending = await ctx.db.pending(d0.isoformat(), ctx.scope)
+    week = [b for b in await ctx.db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), ctx.scope)
+            if not unanswered(b, ctx.settings.tz)]
+    pending = await actions.open_requests(ctx.db, ctx.settings, ctx.scope)
     return {
         "today": sum(1 for b in week if b.day == d0.isoformat()),
         "week": len(week),
@@ -463,7 +464,7 @@ async def api_days(request: web.Request) -> web.Response:
 
 async def api_pending(request: web.Request) -> web.Response:
     ctx = _ctx(request)
-    pending = await ctx.db.pending(ctx.today.isoformat(), ctx.scope)
+    pending = await actions.open_requests(ctx.db, ctx.settings, ctx.scope)
     return _json({"bookings": [booking_json(b, ctx) for b in pending]})
 
 
@@ -483,7 +484,8 @@ async def api_booking_action(request: web.Request) -> web.Response:
         raise ApiError(404, _("Неизвестное действие"))
     booking = await ctx.db.get_booking(booking.id)
     if not changed:
-        raise ApiError(409, _("Запись уже изменилась — обновите экран"))
+        raise ApiError(409, _("Время этой записи уже прошло") if unanswered(booking, ctx.settings.tz)
+                       else _("Запись уже изменилась — обновите экран"))
     return _json({"booking": booking_json(booking, ctx), "stats": await _stats(ctx)})
 
 
@@ -544,7 +546,7 @@ async def api_clients(request: web.Request) -> web.Response:
         })
         c["username"] = c["username"] or b.username
         c["telegram"] = c["telegram"] or b.user_id > 0
-        if b.status in ACTIVE:
+        if b.status in ACTIVE and not unanswered(b, ctx.settings.tz):   # без ответа — визита не было
             c["visits"] += 1
             c["spent"] += b.price
             if b.day >= d0:

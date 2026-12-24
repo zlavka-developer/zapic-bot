@@ -25,6 +25,7 @@
   --glass: rgba(255, 255, 255, 0.72);
   --glass-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 6px 24px rgba(0, 0, 0, 0.1);
   --lens: rgba(118, 118, 128, 0.15);
+  --tint: var(--accent);
 }
 [data-scheme="dark"] {
   --bg: #000;
@@ -47,6 +48,7 @@
   --glass: rgba(44, 44, 46, 0.72);
   --glass-edge: inset 0 0 0 0.5px rgba(255, 255, 255, 0.13), 0 6px 24px rgba(0, 0, 0, 0.4);
   --lens: rgba(255, 255, 255, 0.13);
+  --tint: var(--accent);
 }
 /* темы на выбор; «синий» — цвета самой iOS, они выше */
 [data-theme="graphite"] { --accent: #1c1c1e; --on-accent: #fff; --bg: #f3f3f4; }
@@ -63,6 +65,73 @@
 [data-theme="coffee"][data-scheme="dark"] { --accent: #d6a783; --on-accent: #231307; --bg: #0d0b09; --card: #1c1815; --card-2: #292420; }
 [data-theme="lavender"] { --accent: #6d5bb3; --on-accent: #fff; --bg: #f3f1f8; }
 [data-theme="lavender"][data-scheme="dark"] { --accent: #b0a0ee; --on-accent: #140d2c; --bg: #0b0a0f; --card: #19171f; --card-2: #26232e; }
+/* «стекло»: цветное свечение за прозрачными карточками, правила — в конце файла */
+[data-theme^="glass"] {
+  --on-accent: #fff;
+  --card: rgba(255, 255, 255, 0.74);
+  --card-2: rgba(255, 255, 255, 0.74);
+  --solid: #fff;
+  --glass: rgba(255, 255, 255, 0.6);
+  --glass-sheet: rgba(248, 247, 253, 0.94);
+  --edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.9), 0 0 0 0.5px rgba(30, 20, 80, 0.05), 0 6px 20px rgba(40, 30, 90, 0.06);
+  --shine: linear-gradient(rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 55%);
+  --green-soft: rgba(24, 160, 88, 0.13);
+  --amber-soft: rgba(245, 158, 11, 0.16);
+  --red-soft: rgba(229, 72, 77, 0.12);
+}
+[data-theme^="glass"][data-scheme="dark"] {
+  --card: rgba(255, 255, 255, 0.09);
+  --card-2: rgba(255, 255, 255, 0.09);
+  --solid: #1b1a22;
+  --sep: rgba(255, 255, 255, 0.12);
+  --glass: rgba(58, 56, 72, 0.5);
+  --glass-sheet: rgba(26, 25, 34, 0.82);
+  --glass-edge: inset 0 1px 0.5px rgba(255, 255, 255, 0.26), inset 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 10px 32px rgba(0, 0, 0, 0.45);
+  --edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
+  --green-soft: rgba(48, 209, 88, 0.16);
+  --amber-soft: rgba(255, 159, 10, 0.16);
+  --red-soft: rgba(255, 105, 97, 0.16);
+}
+[data-theme="glass-amethyst"] {
+  --accent: #6f52ed; --bg: #f3f2fb; --tint: var(--shine), linear-gradient(135deg, #6f52ed, #a04fe8);
+  --accent-soft: rgba(111, 82, 237, 0.12); --tint-glow: rgba(111, 82, 237, 0.3);
+  --glow-1: rgba(111, 82, 237, 0.24); --glow-2: rgba(64, 140, 255, 0.2); --glow-3: rgba(240, 110, 210, 0.15);
+}
+[data-theme="glass-amethyst"][data-scheme="dark"] {
+  --accent: #a08cff; --bg: #040309; --tint: var(--shine), linear-gradient(135deg, #7256f5, #a052ee);
+  --accent-soft: rgba(160, 140, 255, 0.18); --tint-glow: rgba(114, 86, 245, 0.3);
+  --glow-1: rgba(111, 82, 237, 0.42); --glow-2: rgba(40, 110, 255, 0.27); --glow-3: rgba(200, 70, 220, 0.22);
+}
+[data-theme="glass-ocean"] {
+  --accent: #1565d8; --bg: #eff4fb; --tint: var(--shine), linear-gradient(135deg, #1f6be6, #0b7cb8);
+  --accent-soft: rgba(21, 101, 216, 0.12); --tint-glow: rgba(31, 107, 230, 0.3);
+  --glow-1: rgba(30, 120, 245, 0.24); --glow-2: rgba(20, 190, 215, 0.2); --glow-3: rgba(110, 100, 245, 0.15);
+}
+[data-theme="glass-ocean"][data-scheme="dark"] {
+  --accent: #6cb6ff; --bg: #02060b; --tint: var(--shine), linear-gradient(135deg, #1f6bea, #0b7fbd);
+  --accent-soft: rgba(108, 182, 255, 0.18); --tint-glow: rgba(31, 107, 234, 0.3);
+  --glow-1: rgba(20, 100, 235, 0.42); --glow-2: rgba(10, 160, 190, 0.27); --glow-3: rgba(80, 70, 230, 0.22);
+}
+[data-theme="glass-sunset"] {
+  --accent: #c93a4c; --bg: #fbf3f1; --tint: var(--shine), linear-gradient(135deg, #d3442f, #c02f84);
+  --accent-soft: rgba(201, 58, 76, 0.12); --tint-glow: rgba(211, 68, 47, 0.3);
+  --glow-1: rgba(250, 100, 70, 0.24); --glow-2: rgba(255, 175, 70, 0.2); --glow-3: rgba(225, 70, 160, 0.15);
+}
+[data-theme="glass-sunset"][data-scheme="dark"] {
+  --accent: #ff9385; --bg: #0a0405; --tint: var(--shine), linear-gradient(135deg, #d3442f, #b92f86);
+  --accent-soft: rgba(255, 147, 133, 0.18); --tint-glow: rgba(211, 68, 47, 0.3);
+  --glow-1: rgba(225, 70, 50, 0.42); --glow-2: rgba(230, 130, 30, 0.27); --glow-3: rgba(190, 40, 130, 0.22);
+}
+[data-theme="glass-aurora"] {
+  --accent: #0d7a5b; --bg: #eff6f3; --tint: var(--shine), linear-gradient(135deg, #0d8058, #0c728c);
+  --accent-soft: rgba(13, 122, 91, 0.12); --tint-glow: rgba(13, 128, 88, 0.3);
+  --glow-1: rgba(30, 190, 135, 0.24); --glow-2: rgba(50, 150, 230, 0.2); --glow-3: rgba(150, 215, 90, 0.15);
+}
+[data-theme="glass-aurora"][data-scheme="dark"] {
+  --accent: #5edbb2; --bg: #020907; --tint: var(--shine), linear-gradient(135deg, #0d8058, #0c728c);
+  --accent-soft: rgba(94, 219, 178, 0.18); --tint-glow: rgba(13, 128, 88, 0.3);
+  --glow-1: rgba(15, 160, 110, 0.42); --glow-2: rgba(25, 110, 200, 0.27); --glow-3: rgba(90, 170, 50, 0.22);
+}
 
 :root {
   --radius: 22px;
@@ -77,6 +146,7 @@
 :root[data-scheme="light"] { color-scheme: light; }
 :root[data-scheme="dark"] { color-scheme: dark; }
 :root[data-glass="off"] { --glass: var(--card); --blur: none; }
+:root[data-glass="off"][data-theme^="glass"] { --glass: var(--solid); --glass-sheet: var(--solid); }
 
 /* ── основа ───────────────────────────────────────────────────────────── */
 
@@ -200,7 +270,7 @@ button.row:active, .ev:active, button.req-head:active { background: var(--press)
   position: fixed; z-index: 20; bottom: var(--tabbar-gap); right: max(var(--gutter), calc(50% - 200px));
   width: var(--tabbar-h); height: var(--tabbar-h); border-radius: 50%;
   display: grid; place-items: center;
-  background: var(--accent); color: var(--on-accent); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  background: var(--tint); color: var(--on-accent); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
   transition: transform 0.4s var(--ease), opacity 0.2s;
 }
 .plus .ic { width: 27px; height: 27px; }
@@ -237,7 +307,7 @@ body.sheet-open .tabbar, body.sheet-open .plus { opacity: 0; transform: translat
 }
 .btn:active { opacity: 0.6; }
 .btn:disabled { background: var(--fill) !important; color: var(--hint-2) !important; pointer-events: none; }
-.btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn.primary { background: var(--tint); color: var(--on-accent); }
 .btn.soft { background: var(--fill); color: var(--accent); }
 .btn.danger { background: var(--fill); color: var(--red-text); }
 .btn.sm { height: 44px; font-size: 16px; }
@@ -281,7 +351,7 @@ body.sheet-open .tabbar, body.sheet-open .plus { opacity: 0; transform: translat
 .dchip.today .dchip-num { color: var(--accent); }
 .dchip.disabled { opacity: 0.35; pointer-events: none; }
 .dchip:active .dchip-num { background: var(--press); }
-.dchip.sel .dchip-num { background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+.dchip.sel .dchip-num { background: var(--tint); color: var(--on-accent); font-weight: 600; text-decoration: none; }
 
 .dayhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 4px 12px; }
 .dayhead h2 { font-size: 22px; line-height: 28px; font-weight: 700; }
@@ -395,7 +465,7 @@ body.sheet-open .tabbar, body.sheet-open .plus { opacity: 0; transform: translat
   display: flex; align-items: center; justify-content: center; transition: background 0.15s, color 0.15s;
 }
 .hour:active, .time:active { opacity: 0.55; }
-.time.sel { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.time.sel { background: var(--tint); color: var(--on-accent); font-weight: 600; }
 .hour.closed { background: var(--fill); color: var(--red-text); text-decoration: line-through; }
 .hour.brk-hour { background: var(--fill); color: var(--hint-2); }
 .booked-dot { position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
@@ -408,7 +478,7 @@ body.sheet-open .tabbar, body.sheet-open .plus { opacity: 0; transform: translat
   box-shadow: inset 0 0 0 1.5px var(--hint-2); color: transparent; transition: background 0.15s, box-shadow 0.15s;
 }
 .svc-check .ic { stroke-width: 3.2; }
-.svc.sel .svc-check { background: var(--accent); box-shadow: none; color: var(--on-accent); }
+.svc.sel .svc-check { background: var(--tint); box-shadow: none; color: var(--on-accent); }
 .group > .svc + .svc::before { left: 52px; }
 .svc { align-items: flex-start; }
 .svc .svc-check { margin-top: -1px; }
@@ -466,7 +536,7 @@ body.sheet-open .tabbar, body.sheet-open .plus { opacity: 0; transform: translat
 [data-scheme="dark"] .sheet { background: var(--card); }
 [data-scheme="dark"] .sheet :is(.group, .cbtn, .hour, .time, .muted-box) { background: var(--card-2); }
 [data-scheme="dark"] .sheet :is(.hour.closed, .hour.brk-hour) { background: var(--fill); }
-[data-scheme="dark"] .sheet .time.sel { background: var(--accent); }
+[data-scheme="dark"] .sheet .time.sel { background: var(--tint); }
 .sheet.open { transform: none; }
 .sheet.open.behind { transform: translateY(-8px) scale(0.94); filter: brightness(0.9); }
 .sheet.dragging { transition: none; }
@@ -490,8 +560,9 @@ body.sheet-open .tabbar, body.sheet-open .plus { opacity: 0; transform: translat
 }
 .th-pic b { display: block; width: 58%; height: 6px; border-radius: 3px; background: var(--text); margin-bottom: 7px; }
 .th-pic i { display: block; height: 14px; border-radius: 5px; background: var(--card); margin-bottom: 4px; }
-.th-pic em { position: absolute; left: 9px; right: 9px; bottom: 9px; height: 13px; border-radius: 7px; background: var(--accent); }
+.th-pic em { position: absolute; left: 9px; right: 9px; bottom: 9px; height: 13px; border-radius: 7px; background: var(--tint); }
 .th.on .th-pic { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+.th-kind { margin-bottom: 10px; font-size: 13px; line-height: 18px; color: var(--hint); }
 .th-name { display: block; margin-top: 7px; font-size: 13px; line-height: 18px; color: var(--hint); }
 .th.on .th-name { color: var(--text); font-weight: 600; }
 .th:active { opacity: 0.6; }
@@ -533,6 +604,83 @@ body.sheet-open .tabbar, body.sheet-open .plus { opacity: 0; transform: translat
 .boot-logo { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--fill); border-top-color: var(--hint); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .fatal { min-height: 100vh; display: grid; place-items: center; }
+
+/* ── темы «стекло» ────────────────────────────────────────────────────── */
+
+/* свечение сверху сходит на нет, чтобы не было шва с шапкой Telegram */
+:root[data-theme^="glass"] body { background: none; }
+:root[data-theme^="glass"] body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(62% 40% at 6% 20%, var(--glow-1), transparent 72%),
+    radial-gradient(58% 38% at 102% 44%, var(--glow-2), transparent 72%),
+    radial-gradient(75% 40% at 40% 104%, var(--glow-3), transparent 74%);
+  -webkit-mask-image: linear-gradient(transparent, #000 130px); mask-image: linear-gradient(transparent, #000 130px);
+}
+:root[data-theme^="glass"] .view::after { display: none; }
+:root[data-theme^="glass"] :is(.group, .cbtn, .time, .hour, .muted-box) { box-shadow: var(--edge); }
+:root[data-theme^="glass"] :is(.plus, .btn.primary, .time.sel, .dchip.sel, .sum > div:first-child) {
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.35), 0 8px 22px var(--tint-glow);
+}
+:root[data-theme^="glass"] .btn.primary:disabled { box-shadow: none; }
+:root[data-theme^="glass"] .btn.soft { background: var(--accent-soft); }
+:root[data-theme^="glass"] .btn.danger { background: var(--red-soft); }
+:root[data-theme^="glass"] .avatar { background: var(--tint); }
+:root[data-theme^="glass"] .lens { background: var(--accent-soft); }
+
+/* сводка: три отдельные карточки, первая цветная */
+:root[data-theme^="glass"] .sum-box { background: none; box-shadow: none; overflow: visible; border-radius: 0; }
+:root[data-theme^="glass"] .sum { grid-template-columns: 1fr 1fr 1.5fr; gap: 8px; padding: 0; }
+:root[data-theme^="glass"] .sum > div { padding: 12px 14px; border: 0; border-radius: var(--radius); background: var(--card); box-shadow: var(--edge); }
+:root[data-theme^="glass"] .sum > div:first-child { background: var(--tint); color: #fff; }
+:root[data-theme^="glass"] .sum > div:first-child span { color: rgba(255, 255, 255, 0.85); }
+:root[data-theme^="glass"] .sum-box > .row { margin-top: 8px; border-radius: var(--radius); background: var(--card); box-shadow: var(--edge); }
+:root[data-theme^="glass"] .sum-box > .row::before { display: none; }
+
+/* дни — капсулы */
+:root[data-theme^="glass"] .strip { margin-top: 8px; margin-bottom: -14px; padding: 8px var(--gutter) 30px; gap: 7px; }
+:root[data-theme^="glass"] .dchip { width: 52px; height: 82px; justify-content: center; gap: 3px; border-radius: 26px; background: var(--card); box-shadow: var(--edge); }
+:root[data-theme^="glass"] .dchip-num { width: auto; height: 26px; background: none; }
+:root[data-theme^="glass"] .dchip.sel { background: var(--tint); }
+:root[data-theme^="glass"] .dchip.sel :is(.dchip-num, .dchip-wd) { background: none; color: #fff; }
+:root[data-theme^="glass"] .dchip.sel .dchip-dots i { background: #fff; }
+:root[data-theme^="glass"] .strip + #day .dayhead, :root[data-theme^="glass"] .strip + .dayhead { margin-top: 6px; }
+
+/* записи дня — отдельные карточки */
+:root[data-theme^="glass"] .timeline { display: grid; gap: 8px; background: none; box-shadow: none; }
+:root[data-theme^="glass"] .timeline > .ev { border-radius: var(--radius); background: var(--card); box-shadow: var(--edge); padding: 11px 16px; }
+:root[data-theme^="glass"] .timeline > .ev::before { display: none; }
+:root[data-theme^="glass"] .timeline > .ev.free { background: var(--accent-soft); box-shadow: none; }
+
+/* статусы — цветные метки */
+:root[data-theme^="glass"] .chip { align-self: center; padding: 2px 9px; border-radius: 11px; background: var(--fill); font-size: 13px; line-height: 18px; font-weight: 500; }
+:root[data-theme^="glass"] .chip.green { background: var(--green-soft); }
+:root[data-theme^="glass"] .chip.amber { background: var(--amber-soft); }
+:root[data-theme^="glass"] .chip.red { background: var(--red-soft); }
+:root[data-theme^="glass"] .ev-main .chip { align-self: flex-start; margin-top: 5px; }
+:root[data-theme^="glass"] .my-head .chip { display: inline-block; margin-top: 4px; }
+
+/* окна парят над краем экрана */
+:root[data-theme^="glass"] .sheet {
+  left: 8px; right: 8px; bottom: 8px; max-width: 624px; border-radius: 34px;
+  max-height: calc(100vh - 24px); max-height: calc(var(--tg-viewport-stable-height, 100vh) - 24px);
+  background: var(--glass-sheet); box-shadow: var(--glass-edge);
+  -webkit-backdrop-filter: blur(34px) saturate(190%); backdrop-filter: blur(34px) saturate(190%);
+  transform: translateY(calc(100% + 24px));
+}
+:root[data-theme^="glass"] .sheet.open { transform: none; }
+:root[data-theme^="glass"] .sheet.open.behind { transform: translateY(-8px) scale(0.94); }
+:root[data-theme^="glass"][data-glass="off"] .sheet { -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-theme^="glass"] .sheet :is(.dchip.sel, .time.sel) { background: var(--tint); }
+:root[data-theme^="glass"] .toast { background: var(--glass-sheet); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+
+/* маленький экран этой темы в настройках */
+.th-pic[data-theme^="glass"] {
+  background:
+    radial-gradient(90% 60% at 0 22%, var(--glow-1), transparent 78%),
+    radial-gradient(90% 60% at 100% 60%, var(--glow-2), transparent 78%),
+    radial-gradient(90% 50% at 40% 105%, var(--glow-3), transparent 78%), var(--bg);
+}
 
 @media (max-width: 379px) {
   .wk-times .sel-wrap select { padding: 0 4px; font-size: 15px; }

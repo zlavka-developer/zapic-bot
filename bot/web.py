@@ -43,7 +43,8 @@ INIT_DATA_MAX_AGE = 24 * 3600
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ALL_STATUSES = ("pending", "confirmed", "declined", "cancelled")
 # темы мини-приложения: цвета — в app.css, названия — в app.js
-THEMES = ("blue", "graphite", "sage", "sea", "rose", "cherry", "coffee", "lavender")
+THEMES = ("blue", "graphite", "sage", "sea", "rose", "cherry", "coffee", "lavender",
+          "glass-amethyst", "glass-ocean", "glass-sunset", "glass-aurora")
 THEME_MODES = ("auto", "light", "dark")
 
 

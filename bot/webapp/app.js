@@ -167,6 +167,8 @@
   // Оформление человек выбирает в настройках; копия лежит на телефоне, чтобы экран не мигал при запуске
   const THEMES = [['blue', () => t('Синий')], ['graphite', () => t('Графит')], ['sage', () => t('Шалфей')], ['sea', () => t('Море')],
     ['rose', () => t('Роза')], ['cherry', () => t('Вишня')], ['coffee', () => t('Кофе')], ['lavender', () => t('Лаванда')]];
+  // «стекло»: цветное свечение, прозрачные карточки и переливы
+  const GLASS_THEMES = [['glass-amethyst', () => t('Аметист')], ['glass-ocean', () => t('Океан')], ['glass-sunset', () => t('Закат')], ['glass-aurora', () => t('Аврора')]];
   const LOOK = { theme: 'blue', mode: 'auto' };
   try { Object.assign(LOOK, JSON.parse(localStorage.getItem('look') || '{}')); } catch (e) { /* хранилище закрыто */ }
 
@@ -538,7 +540,7 @@
     return `
       <section class="page">
         <header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Записи')}</h1></header>
-        <div class="group">
+        <div class="group sum-box">
           <div class="sum">
             <div><span>${t('Сегодня')}</span><b>${st.today}</b></div>
             <div><span>${t('7 дней')}</span><b>${st.week}</b></div>
@@ -1657,10 +1659,11 @@
   // темы: маленький экран в каждом цвете, под ними — светлая, тёмная или как в телефоне
   function themePicker() {
     const modes = [['auto', t('Авто')], ['light', t('Светлая')], ['dark', t('Тёмная')]];
-    return `<div class="group themes"><div class="th-grid">${THEMES.map(([id, name]) => `
+    const grid = (title, list) => `<div class="th-kind">${title}</div><div class="th-grid">${list.map(([id, name]) => `
         <button class="th ${id === LOOK.theme ? 'on' : ''}" data-act="set-theme" data-id="${id}" aria-pressed="${id === LOOK.theme}">
           <span class="th-pic" data-theme="${id}" data-scheme="${currentScheme()}"><b></b><i></i><i></i><em></em></span>
-          <span class="th-name">${name()}</span></button>`).join('')}</div>
+          <span class="th-name">${name()}</span></button>`).join('')}</div>`;
+    return `<div class="group themes">${grid(t('Строгие'), THEMES)}${grid(t('Стекло'), GLASS_THEMES)}
         <div class="seg" role="group">${modes.map(([id, name]) => `<button class="${id === LOOK.mode ? 'on' : ''}" data-act="set-mode" data-id="${id}" aria-pressed="${id === LOOK.mode}">${name}</button>`).join('')}</div></div>`;
   }
 

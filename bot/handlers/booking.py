@@ -11,9 +11,10 @@ from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as K
 from .. import texts as T
-from ..actions import TooMany, available_days, available_starts, book_as_client
+from ..actions import Closed, TooMany, available_days, available_starts, book_as_client
 from ..config import Settings
 from ..db import Database, SlotTaken
+from ..places import follow
 from ..salon import Combo, Salon
 from ..schedule import schedule_for
 from ..ui import remove_reply_keyboard, show, today
@@ -29,6 +30,8 @@ router = Router(name="booking")
 
 async def show_services(event, state: FSMContext, salon: Salon) -> None:
     await state.set_state(None)
+    if not salon.is_open:
+        return await show(event, T.booking_closed(salon), K.contacts_kb(salon))
     selected = (await state.get_data()).get("service_ids", [])
     combo = salon.combo(selected)
     await show(event, T.step_service(combo), K.services_kb(salon, combo.ids if combo else []))
@@ -55,7 +58,7 @@ async def show_summary(event, state: FSMContext, settings: Settings, salon: Salo
     combo = salon.combo(data.get("service_ids", []))
     details = T.booking_details(
         combo.title, combo.price, combo.duration, data["day"], data["start"],
-        today(settings), data["name"], data["phone"],
+        today(settings), data["name"], data["phone"], combo.currency,
     )
     await show(event, T.summary(details), K.summary_kb())
 
@@ -97,7 +100,7 @@ async def cmd_book(message: Message, state: FSMContext, salon: Salon) -> None:
     if await state.get_state() == BookingForm.phone.state:
         await remove_reply_keyboard(message.bot, message.from_user.id)
     await state.clear()
-    await message.answer(T.step_service(), reply_markup=K.services_kb(salon))
+    await show_services(message, state, salon)
 
 
 @router.callback_query(K.Svc.filter())
@@ -126,7 +129,11 @@ async def on_rebook(cb: CallbackQuery, callback_data: K.Rebook, state: FSMContex
                     db: Database, settings: Settings, salon: Salon) -> None:
     """После отказа мастера — те же услуги, выбрать другое время."""
     booking = await db.get_booking(callback_data.id)
-    combo = salon.combo(booking.service_id.split(",")) if booking and booking.user_id == cb.from_user.id else None
+    if booking is None or booking.user_id != cb.from_user.id:
+        booking = None
+    else:
+        settings, salon = await follow(db, settings, salon, booking)
+    combo = salon.combo(booking.service_id.split(",")) if booking and salon.is_open else None
     await state.clear()
     if combo is None:
         await show_services(cb, state, salon)
@@ -288,6 +295,10 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
         await state.clear()
         await show(cb, T.too_many(settings.max_active_per_user), K.my_bookings_kb(e.upcoming))
         return await cb.answer()
+    except Closed:
+        await state.clear()
+        await show(cb, T.booking_closed(salon), K.contacts_kb(salon))
+        return await cb.answer()
     except SlotTaken:
         await show_times(cb, state, db, settings, salon, combo, d, prefix=T.slot_taken())
         return await cb.answer()
@@ -295,7 +306,7 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
     await state.clear()
     details = T.booking_details(
         booking.service_title, booking.price, booking.duration, booking.day, booking.start_min,
-        today(settings), booking.client_name, booking.phone,
+        today(settings), booking.client_name, booking.phone, booking.currency,
     )
     await show(cb, T.booking_sent(details), K.after_booking_kb())
     await cb.answer(_("Заявка отправлена мастеру"))

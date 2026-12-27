@@ -418,7 +418,7 @@ body.sheet-open .tabbar, body.sheet-open .plus { opacity: 0; transform: translat
 .profile { text-align: center; padding: 0 0 18px; }
 .profile-name { font-size: 26px; line-height: 32px; font-weight: 600; }
 .profile-sub { font-size: 15px; line-height: 20px; color: var(--hint); margin-top: 2px; }
-.contacts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 20px; }
+.contacts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-bottom: 20px; }
 .cbtn {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   height: 60px; border-radius: 18px; background: var(--card); color: var(--accent); font-size: 12px; line-height: 16px;
@@ -579,6 +579,47 @@ body.sheet-open .tabbar, body.sheet-open .plus { opacity: 0; transform: translat
 .role-ic .ic { width: 32px; height: 32px; }
 .picker .role .row-title { font-weight: 600; }
 .picker .seg { margin-top: 32px; }
+
+/* ── кабинет мастера: создание, ссылка, профиль ───────────────────────── */
+
+.group.own { margin-top: 20px; }
+.sum-box + .own { margin-top: 16px; }
+.own + .own { margin-top: 12px; }
+.empty + .contacts { margin-top: 8px; }
+.picker .own .row { min-height: 72px; }
+.places .role-ic .ic { width: 28px; height: 28px; }
+.places .row + .row::before { left: 56px; }
+
+.fr { padding-top: 0; padding-bottom: 0; }
+.fr-name { flex: none; width: 104px; }
+.fr input { flex: 1; min-width: 0; height: 52px; padding: 0; border: 0; outline: 0; background: none; color: var(--text); -webkit-appearance: none; appearance: none; }
+.fr input::placeholder, .price input::placeholder { color: var(--hint-2); }
+.fr .sel-wrap { min-width: 0; }
+.fr select { max-width: 100%; padding: 0 12px; text-overflow: ellipsis; }
+
+.linkbox { padding: 16px; }
+.linkbox .btn { min-width: 0; padding: 0 8px; gap: 6px; }
+.link-url { margin-bottom: 14px; font-size: 17px; line-height: 23px; font-weight: 600; text-align: center; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+
+.view .wiz { padding-bottom: calc(var(--safe-bottom) + 110px); }
+.wiz .nav { justify-content: flex-start; }
+.wiz-cta { bottom: max(16px, var(--safe-bottom)); }
+.wiz-cta .btn { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16); }
+.wiz-cta .btn.soft { background: var(--card); }
+.svc.one { align-items: center; }
+.svc.one .svc-check { margin-top: 0; }
+.svc-row { padding-right: 6px; gap: 6px; }
+.svc-row .row-main:active { opacity: 0.5; }
+.price { display: flex; align-items: center; gap: 4px; flex: none; height: 38px; padding: 0 10px; border-radius: 12px; background: var(--fill); color: var(--hint); }
+.price input { width: 62px; height: 38px; padding: 0; border: 0; outline: 0; background: none; color: var(--text); text-align: right; -webkit-appearance: none; appearance: none; }
+.svc-x { width: 34px; height: 40px; flex: none; display: grid; place-items: center; color: var(--hint-2); }
+.svc-x:active { opacity: 0.4; }
+.wdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 16px; }
+.wdays button { height: 46px; border-radius: 16px; background: var(--card); color: var(--hint); font-size: 15px; text-align: center; transition: background 0.15s, color 0.15s; }
+.wdays button.on { background: var(--tint); color: var(--on-accent); font-weight: 600; }
+.wdays button:active { opacity: 0.6; }
+.done.big { padding-top: 72px; }
+:root[data-theme^="glass"] .wdays button:not(.on) { box-shadow: var(--edge); }
 
 /* ── прочее ───────────────────────────────────────────────────────────── */
 

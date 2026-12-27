@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .config import Settings
 from .db import Database
 from .i18n import _
-from .schedule import MASTER
+from .schedule import MASTER, is_sandbox
 
 # (IANA-идентификатор, город) — список для выбора; города переводятся через каталоги
 TIMEZONES: tuple[tuple[str, str], ...] = (
@@ -24,6 +24,8 @@ TIMEZONES: tuple[tuple[str, str], ...] = (
     ("Europe/Kaliningrad", "Калининград"),
     ("Europe/Kyiv", "Киев"),
     ("Europe/Chisinau", "Кишинёв"),
+    ("Asia/Nicosia", "Никосия"),
+    ("Asia/Jerusalem", "Тель-Авив"),
     ("Europe/Minsk", "Минск"),
     ("Europe/Moscow", "Москва"),
     ("Europe/Istanbul", "Стамбул"),
@@ -90,8 +92,8 @@ def options(at: datetime | None = None) -> list[tuple[str, str]]:
 
 
 async def resolve_tz(db: Database, settings: Settings, owner: int) -> ZoneInfo:
-    """Пояс владельца графика: его выбор → выбор мастера → TIMEZONE из окружения."""
-    for o in ([owner, MASTER] if owner != MASTER else [MASTER]):
+    """Пояс владельца графика: его выбор → (для демо-копии) выбор мастера → TIMEZONE из окружения."""
+    for o in ([owner, MASTER] if is_sandbox(owner) else [owner]):
         if z := zone(await db.get_tz(o)):
             return z
     return settings.tz

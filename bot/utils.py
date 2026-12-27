@@ -182,8 +182,19 @@ def esc(value: object) -> str:
     return html.escape(str(value), quote=False)
 
 
-def fmt_price(value: int) -> str:
-    return f"{value:,}".replace(",", NBSP) + f"{NBSP}₽"
+# валюта прайса: код -> как показываем после суммы
+CURRENCIES = {
+    "RUB": "₽", "UAH": "₴", "EUR": "€", "USD": "$", "GBP": "£", "BYN": "Br", "KZT": "₸", "PLN": "zł", "CZK": "Kč",
+    "MDL": "lei", "GEL": "₾", "AMD": "֏", "TRY": "₺", "AED": "AED", "UZS": "UZS", "ILS": "₪",
+}
+
+
+def currency_sign(code: str) -> str:
+    return CURRENCIES.get(code, code)
+
+
+def fmt_price(value: int, currency: str = "RUB") -> str:
+    return f"{value:,}".replace(",", NBSP) + f"{NBSP}{currency_sign(currency)}"
 
 
 def fmt_duration(minutes: int) -> str:
@@ -212,6 +223,11 @@ def fmt_date_short(d: date | str) -> str:
     """'8 дек' / 'Dec 8'."""
     d = date.fromisoformat(d) if isinstance(d, str) else d
     return _day_month(d, short=True)
+
+
+def fmt_date_long(d: date) -> str:
+    """'8 декабря' (en: 'December 8')."""
+    return _day_month(d)
 
 
 def day_button_label(d: date, today: date) -> str:

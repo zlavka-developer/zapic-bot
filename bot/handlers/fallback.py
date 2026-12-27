@@ -19,7 +19,7 @@ router = Router(name="fallback")
 async def unknown_message(message: Message, db: Database, settings: Settings) -> None:
     uid = message.from_user.id
     role = await resolve_role(db, settings, uid)
-    markup = K.role_kb() if role is None else K.master_home_kb() if role == MASTER else K.client_menu(settings, uid)
+    markup = K.role_kb(settings) if role is None else K.master_home_kb() if role == MASTER else K.client_menu(settings, uid)
     await message.answer(f"{E.info} " + _("Я бот онлайн-записи и понимаю кнопки. Выберите, что нужно:"),
                          reply_markup=markup)
 

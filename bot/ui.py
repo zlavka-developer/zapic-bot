@@ -68,6 +68,8 @@ async def speaking_to(db: Database, chat_id: int) -> AsyncIterator[None]:
 
 def master_recipients(settings: Settings, booking: Booking) -> list[tuple[int, bool]]:
     """Кому уходят уведомления «как мастеру»: (chat_id, демо-копия?)."""
+    if booking.salon_id != settings.salon_id:   # иначе заявку увидел бы чужой мастер
+        raise ValueError(f"booking {booking.id} is of salon {booking.salon_id}, settings are of {settings.salon_id}")
     result = [(admin_id, False) for admin_id in sorted(settings.admin_ids)]
     if settings.demo_mode and booking.user_id > 0 and booking.user_id not in settings.admin_ids:
         result.append((booking.user_id, True))

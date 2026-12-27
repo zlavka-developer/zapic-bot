@@ -10,6 +10,7 @@ from typing import Any, Callable
 from aiogram import Bot, Dispatcher
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import (
+    CreateInvoiceLink,
     EditMessageText,
     GetMe,
     GetMyDescription,
@@ -74,6 +75,8 @@ class FakeSession(BaseSession):
             return BotShortDescription(short_description="")
         if isinstance(method, GetMe):
             return User(id=1, is_bot=True, first_name="Bot", username="demo_bot")
+        if isinstance(method, CreateInvoiceLink):
+            return "https://t.me/$invoice"
         return True
 
     # ── удобства для тестов ──────────────────────────────────────────────

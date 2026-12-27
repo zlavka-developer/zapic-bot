@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from datetime import date
 
-from .db import Booking, Review
+from .db import Account, Booking, Review
 from .emoji import E, by_name
 from .i18n import _, get_lang, plural, tr_title
 from .salon import Combo, Salon, Service
 from .utils import (
     esc,
     fmt_date,
+    fmt_date_long,
     fmt_duration,
     fmt_price,
     hm,
@@ -38,19 +39,43 @@ def hello(first_name: str) -> str:
 
 
 def welcome(salon: Salon, first_name: str, demo: bool) -> str:
+    if salon.id:   # аккаунт мастера: название может быть просто именем, поэтому без склонений
+        intro = f"{E.home} <b>{esc(_(salon.name))}</b>"
+        if salon.tagline:
+            intro += f"\n{esc(_(salon.tagline))}"
+        if not salon.is_open:
+            return hello(first_name) + f"\n\n{intro}\n\n" + booking_closed(salon)
+        intro += "\n\n" + _("Здесь можно записаться онлайн за минуту, без переписки в директе.")
+        return hello(first_name) + f"\n\n{intro}\n\n" + _welcome_steps()
     text = (
         hello(first_name) + "\n\n"
         + _("Это онлайн-запись в <b>{salon}</b> — {tagline}.", salon=esc(_(salon.name)), tagline=esc(_(salon.tagline)))
         + "\n" + _("Запишу вас к мастеру за минуту, без переписки в директе.") + "\n\n"
-        + f"{E.calendar} " + _("Выберите услугу, день и свободное время") + "\n"
-        + f"{E.check} " + _("Мастер подтвердит запись — я пришлю уведомление") + "\n"
-        + f"{E.remind} " + _("Напомню о визите за 24 часа")
+        + _welcome_steps()
     )
     if demo:
         text += (
             f"\n\n{E.robot} <b>" + _("Это демо-бот, вы в режиме клиента.") + "</b> "
             + _("Запишитесь, а потом нажмите «Перейти в режим мастера» — увидите, как ваша заявка выглядит у мастера.")
         )
+    return text
+
+
+def _welcome_steps() -> str:
+    return (
+        f"{E.calendar} " + _("Выберите услугу, день и свободное время") + "\n"
+        + f"{E.check} " + _("Мастер подтвердит запись — я пришлю уведомление") + "\n"
+        + f"{E.remind} " + _("Напомню о визите за 24 часа")
+    )
+
+
+def booking_closed(salon: Salon) -> str:
+    """Подписка мастера закончилась: записаться нельзя, но связаться можно."""
+    text = f"{E.pending} " + _("Сейчас мастер не принимает онлайн-запись. Свяжитесь с мастером напрямую.")
+    if salon.phone:
+        text += f"\n{E.phone} {esc(salon.phone)}"
+    if salon.telegram:
+        text += f"\n{E.plane} @{esc(salon.telegram)}"
     return text
 
 
@@ -122,7 +147,7 @@ def services_info(salon: Salon) -> str:
     for s in salon.services:
         line = (
             f"{by_name(s.icon)} <b>{esc(_(s.title))}</b>\n"
-            f"{fmt_price(s.price)} · {fmt_duration(s.duration)}"
+            f"{fmt_price(s.price, s.currency)} · {fmt_duration(s.duration)}"
         )
         if s.description:
             line += f"\n<i>{esc(_(s.description))}</i>"
@@ -134,18 +159,20 @@ def contacts(salon: Salon, schedule_lines: list[str]) -> str:
     lines = [
         f"{E.pin} <b>" + _("Как нас найти") + "</b>\n",
         f"<b>{esc(_(salon.name))}</b>",
-        f"{E.home} {esc(_(salon.address))}",
     ]
+    lines.append(f"{E.home} " + (esc(_(salon.address)) if salon.address else _("Адрес мастер пришлёт после записи.")))
     if salon.directions:
         lines.append(f"{E.forward} {esc(_(salon.directions))}")
     lines.append(f"\n{E.clock} <b>" + _("График работы") + "</b>")
     lines += [esc(x) for x in schedule_lines]
-    lines.append(f"\n{E.phone} {esc(salon.phone)}")
+    lines.append("")
+    if salon.phone:
+        lines.append(f"{E.phone} {esc(salon.phone)}")
     if salon.telegram:
         lines.append(f"{E.plane} @{esc(salon.telegram)}")
     if salon.instagram:
         lines.append(f'{E.camera} <a href="https://instagram.com/{esc(salon.instagram)}">Instagram</a>')
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip()
 
 
 # ── запись ───────────────────────────────────────────────────────────────
@@ -161,7 +188,7 @@ def step_service(combo: Combo | None = None) -> str:
         text += (
             f"\n\n{E.check} <b>" + _("Выбрано:") + "</b> "
             + esc(", ".join(_(s.title) for s in combo.services)) + "\n"
-            + f"{E.wallet} {fmt_price(combo.price)} · {E.stopwatch} {fmt_duration(combo.duration)}\n\n"
+            + f"{E.wallet} {fmt_price(combo.price, combo.currency)} · {E.stopwatch} {fmt_duration(combo.duration)}\n\n"
             + _("Нажмите «Далее», чтобы выбрать день.")
         )
     return text
@@ -172,7 +199,7 @@ def too_long_visit() -> str:
 
 
 def service_head(s: Service | Combo) -> str:
-    return f"{by_name(s.icon)} <b>{esc(tr_title(s.title))}</b> · {fmt_price(s.price)} · {fmt_duration(s.duration)}"
+    return f"{by_name(s.icon)} <b>{esc(tr_title(s.title))}</b> · {fmt_price(s.price, s.currency)} · {fmt_duration(s.duration)}"
 
 
 def step_day(s: Service | Combo, has_days: bool) -> str:
@@ -232,10 +259,10 @@ def bad_phone() -> str:
 
 
 def booking_details(s_title: str, price: int, duration: int, day: str, start_min: int,
-                    today: date, name: str | None = None, phone: str | None = None) -> str:
+                    today: date, name: str | None = None, phone: str | None = None, currency: str = "RUB") -> str:
     lines = [
         f"{E.brush} {esc(tr_title(s_title))}",
-        f"{E.wallet} {fmt_price(price)} · {E.stopwatch} {fmt_duration(duration)}",
+        f"{E.wallet} {fmt_price(price, currency)} · {E.stopwatch} {fmt_duration(duration)}",
         f"{E.calendar} {fmt_date(day, today)}",
         f"{E.clock} {hm(start_min)}–{hm(start_min + duration)}",
     ]
@@ -287,7 +314,7 @@ def my_bookings(bookings: list[Booking], today: date) -> str:
     for b in bookings:
         parts.append(
             f"<b>{fmt_date(b.day, today)}, {hm(b.start_min)}</b>\n"
-            f"{E.brush} {esc(tr_title(b.service_title))} · {fmt_price(b.price)}\n"
+            f"{E.brush} {esc(tr_title(b.service_title))} · {fmt_price(b.price, b.currency)}\n"
             f"{status_line(b)}"
         )
     return "\n\n".join(parts)
@@ -296,7 +323,7 @@ def my_bookings(bookings: list[Booking], today: date) -> str:
 def cancel_ask(b: Booking, today: date) -> str:
     return (
         f"{E.warning} <b>" + _("Отменить запись?") + "</b>\n\n"
-        + booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today)
+        + booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today, currency=b.currency)
     )
 
 
@@ -312,11 +339,16 @@ def when_line(b: Booking, today: date) -> str:
     return f"{fmt_date(b.day, today)}, {hm(b.start_min)} · {esc(tr_title(b.service_title))}"
 
 
+def address_line(salon: Salon) -> str:
+    """Строка с адресом; мастер мог его не указать."""
+    return f"{E.pin} {esc(_(salon.address))}\n" if salon.address else ""
+
+
 def client_confirmed(b: Booking, salon: Salon, today: date) -> str:
     return (
         f"{E.verified} <b>" + _("Запись подтверждена!") + "</b>\n\n"
-        + booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today) + "\n"
-        + f"{E.pin} {esc(_(salon.address))}\n\n"
+        + booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today, currency=b.currency) + "\n"
+        + address_line(salon) + "\n"
         + f"{E.remind} " + _("Напомню о визите за 24 часа. До встречи!") + f" {E.heart}"
     )
 
@@ -342,7 +374,7 @@ def reminder(b: Booking, salon: Salon, today: date) -> str:
         f"{E.remind} <b>" + _("Напоминание о записи") + "</b>\n\n"
         + _("Ждём вас <b>{date} в {time}</b>", date=fmt_date(b.day, today), time=hm(b.start_min)) + "\n"
         + f"{E.brush} {esc(tr_title(b.service_title))}\n"
-        + f"{E.pin} {esc(_(salon.address))}\n\n"
+        + address_line(salon) + "\n"
         + _("Пожалуйста, подтвердите визит:")
     )
 
@@ -361,12 +393,14 @@ def reminder_soon(b: Booking, salon: Salon, today: date) -> str:
         f"{E.remind_hour} <b>" + _("Скоро ваш визит") + "</b>\n\n"
         + _("Ждём вас <b>{date} в {time}</b>", date=fmt_date(b.day, today), time=hm(b.start_min)) + "\n"
         + f"{E.brush} {esc(tr_title(b.service_title))}\n"
-        + f"{E.pin} {esc(_(salon.address))}"
+        + address_line(salon)
     )
     if salon.directions:
-        text += f"\n{E.forward} {esc(_(salon.directions))}"
+        text += f"{E.forward} {esc(_(salon.directions))}\n"
+    if salon.phone:
+        text += "\n" + _("Опаздываете — позвоните: {phone}", phone=esc(salon.phone))
     return text + (
-        "\n\n" + _("Опаздываете — позвоните: {phone}", phone=esc(salon.phone)) + "\n"
+        "\n"
         + _("Планы поменялись — нажмите «Отменить», мастер сразу узнает.")
     )
 
@@ -511,7 +545,7 @@ def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool =
         head = f"{E.note} <b>" + _("Запись #{id}", id=b.id) + "</b>"
     text = (
         f"{head}\n\n"
-        f"{booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today)}\n"
+        f"{booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today, currency=b.currency)}\n"
         f"{E.person_circle} {client_link(b)}\n"
         f"{E.phone} {esc(b.phone)}\n\n"
         f"{status_line(b, missed)}"
@@ -534,3 +568,95 @@ def master_client_coming(b: Booking, today: date) -> str:
         + when_line(b, today) + "\n"
         + f"{E.person_circle} {client_link(b)}"
     )
+
+
+# ── свой кабинет мастера: ссылка и подписка ──────────────────────────────
+
+
+def my_link(url: str) -> str:
+    return (
+        f"{E.plane} <b>" + _("Ваша ссылка для клиентов") + f"</b>\n\n{esc(url)}\n\n"
+        + _("Отправьте её клиентам и поставьте в шапку профиля. По ней человек сразу попадает на запись к вам.")
+    )
+
+
+def bad_link() -> str:
+    return f"{E.warning} " + _("Эта ссылка не работает. Попросите мастера прислать новую.")
+
+
+def subscription_extended(until: date) -> str:
+    return (
+        f"{E.check_circle} <b>" + _("Подписка продлена") + "</b>\n\n"
+        + _("Онлайн-запись открыта до {date}. Спасибо!", date=fmt_date_long(until))
+    )
+
+
+def subscription_soon(state: dict) -> str:
+    if state["state"] == "trial":
+        head = _("Пробный период заканчивается")
+    else:
+        head = _("Подписка заканчивается")
+    return (
+        f"{E.pending} <b>{head}</b>\n\n"
+        + _("Онлайн-запись открыта до {date}. Чтобы клиенты и дальше записывались сами, продлите подписку: "
+            "{price} за 30 дней. Кнопка — в кабинете, раздел «Подписка».",
+            date=fmt_date_long(date.fromisoformat(state["until"])), price=esc(state["price"]))
+    )
+
+
+def subscription_over(state: dict) -> str:
+    return (
+        f"{E.lock} <b>" + _("Подписка закончилась") + "</b>\n\n"
+        + _("Новые клиенты пока не могут записаться. Ваши записи, клиенты и график на месте, напоминания о "
+            "сделанных записях приходят. Продлите подписку в кабинете: {price} за 30 дней.", price=esc(state["price"]))
+    )
+
+
+def _account_line(a: Account) -> str:
+    who = f'<b><a href="tg://user?id={a.user_id}">{esc(a.name)}</a></b>' + (f" · {esc(a.master)}" if a.master != a.name else "")
+    return who + (f"\n{esc(a.tagline)}" if a.tagline else "") + (f"\n@{esc(a.telegram)}" if a.telegram else "")
+
+
+def subscription_state(state: dict) -> str:
+    until = fmt_date_long(date.fromisoformat(state["until"]))
+    return {
+        "free": _("бесплатно, без срока"),
+        "trial": _("пробный период до {date}", date=until),
+        "active": _("подписка до {date}", date=until),
+        "over": _("закончилась {date}", date=until),
+    }[state["state"]]
+
+
+def admin_new_account(a: Account, state: dict) -> str:
+    return (f"{E.megaphone} <b>" + _("Новый мастер в боте") + f"</b>\n\n{_account_line(a)}\n"
+            + subscription_state(state))
+
+
+def admin_wants_subscription(a: Account, state: dict) -> str:
+    return (
+        f"{E.wallet} <b>" + _("Мастер хочет продлить подписку") + f"</b>\n\n{_account_line(a)}\n"
+        + subscription_state(state) + "\n\n"
+        + _("Когда получите оплату ({price}), нажмите кнопку — запись у мастера откроется ещё на 30 дней.",
+            price=esc(state["price"]))
+    )
+
+
+def admin_accounts(rows: list[tuple[Account, dict]], total: int) -> str:
+    head = f"{E.users} <b>" + _("Мастера: {n}", n=total) + "</b>"
+    if not rows:
+        return head + "\n\n" + _("Пока никто не создал свой кабинет.")
+    counts = {k: sum(1 for _a, st in rows if st["state"] == k) for k in ("trial", "active", "over")}
+    head += "\n" + _("на пробном: {trial}, с подпиской: {active}, закончилась: {over}", **counts)
+    return "\n\n".join([head] + [f"№{a.id} {_account_line(a)}\n{subscription_state(st)}" for a, st in rows[:20]])
+
+
+def pay_support() -> str:
+    return (
+        f"{E.wallet} <b>" + _("Вопросы по оплате") + "</b>\n\n"
+        + _("Напишите сюда, что случилось, одним сообщением после команды: /paysupport и текст. "
+            "Владелец бота ответит вам в Telegram.")
+    )
+
+
+def pay_support_sent() -> str:
+    return f"{E.check_circle} " + _("Сообщение отправлено. Вам ответят в Telegram.")

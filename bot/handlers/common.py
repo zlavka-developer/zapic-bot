@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
@@ -12,7 +12,8 @@ from .. import texts as T
 from ..config import Settings
 from ..db import Database
 from ..emoji import E
-from ..roles import MASTER, can_be_master, resolve_role, switch_role
+from ..places import follow, place_for
+from ..roles import CLIENT, MASTER, can_be_master, resolve_role, switch_role
 from ..salon import Salon
 from ..schedule import schedule_for
 from ..ui import remove_reply_keyboard, show
@@ -39,7 +40,7 @@ async def show_home(event: Message | CallbackQuery, db: Database, settings: Sett
     uid = event.from_user.id
     role = await resolve_role(db, settings, uid)
     if role is None:
-        await show(event, T.role_choice(salon, _first_name(event), settings.demo_mode), K.role_kb())
+        await show(event, T.role_choice(salon, _first_name(event), settings.demo_mode), K.role_kb(settings))
     elif role == MASTER:
         await render_panel(event, db, settings)
     elif greet:
@@ -50,10 +51,21 @@ async def show_home(event: Message | CallbackQuery, db: Database, settings: Sett
 
 @router.message(CommandStart())
 @router.message(Command("help"))
-async def cmd_start(message: Message, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
+async def cmd_start(message: Message, command: CommandObject, state: FSMContext, db: Database,
+                    settings: Settings, salon: Salon) -> None:
     await _reset(message, state)
     user = message.from_user
     await db.upsert_user(user.id, user.username, user.full_name)
+    code = (command.args or "").strip() if command.command == "start" else ""
+    if code and settings.accounts:   # пришли по ссылке мастера — открываем его запись
+        account = await db.account_by_code(code)
+        if account is None:
+            await message.answer(T.bad_link())
+        else:
+            await db.set_place(user.id, account.id)
+            if account.user_id == user.id:   # мастер проверяет свою ссылку — показываем, что увидит клиент
+                await db.set_role(user.id, CLIENT)
+            settings, salon = await place_for(db, settings, salon, user.id)
     await show_home(message, db, settings, salon, greet=True)
 
 
@@ -63,6 +75,37 @@ async def cmd_menu(message: Message, state: FSMContext, db: Database, settings: 
     await show_home(message, db, settings, salon)
 
 
+# ── свой кабинет и демо ──────────────────────────────────────────────────
+
+
+async def open_own(db: Database, settings: Settings, salon: Salon, uid: int) -> tuple[Settings, Salon]:
+    """Возвращает мастера в его собственный кабинет."""
+    await db.set_place(uid, settings.own_salon_id)
+    await db.set_role(uid, MASTER)
+    return await place_for(db, settings, salon, uid)
+
+
+@router.callback_query(K.Menu.filter(F.action == "mine"))
+async def on_mine(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
+    if not settings.own_salon_id:
+        return await cb.answer(_("Кнопка устарела — откройте меню заново: /start"), show_alert=True)
+    await _reset(cb, state)
+    settings, salon = await open_own(db, settings, salon, cb.from_user.id)
+    await render_panel(cb, db, settings)
+    await cb.answer()
+
+
+@router.message(Command("demo"))
+async def cmd_demo(message: Message, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
+    """Вернуться из записи к мастеру (или своего кабинета) в демо."""
+    await _reset(message, state)
+    uid = message.from_user.id
+    if settings.root.demo_mode and settings.salon_id:
+        await db.set_place(uid, 0)
+        settings, salon = await place_for(db, settings, salon, uid)
+    await show_home(message, db, settings, salon, greet=True)
+
+
 # ── роль ─────────────────────────────────────────────────────────────────
 
 
@@ -70,11 +113,13 @@ async def cmd_menu(message: Message, state: FSMContext, db: Database, settings: 
 async def cmd_role(message: Message, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
     await _reset(message, state)
     uid = message.from_user.id
+    if not can_be_master(settings, uid) and settings.own_salon_id:   # у чужого мастера — но свой кабинет есть
+        settings, salon = await open_own(db, settings, salon, uid)
     if not can_be_master(settings, uid):
         await message.answer(T.master_only(), reply_markup=K.client_menu(settings, uid))
         return
     role = await resolve_role(db, settings, uid)
-    await message.answer(T.role_choice(salon, _first_name(message), settings.demo_mode), reply_markup=K.role_kb(role))
+    await message.answer(T.role_choice(salon, _first_name(message), settings.demo_mode), reply_markup=K.role_kb(settings, role))
 
 
 @router.callback_query(K.Role.filter())
@@ -115,6 +160,18 @@ async def on_services(cb: CallbackQuery, salon: Salon) -> None:
 
 @router.callback_query(K.Menu.filter(F.action == "contacts"))
 async def on_contacts(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon) -> None:
+    await _show_contacts(cb, db, settings, salon)
+
+
+@router.callback_query(K.Where.filter())
+async def on_where(cb: CallbackQuery, callback_data: K.Where, db: Database, settings: Settings, salon: Salon) -> None:
+    booking = await db.get_booking(callback_data.id)
+    if booking is not None and booking.user_id == cb.from_user.id:
+        settings, salon = await follow(db, settings, salon, booking)
+    await _show_contacts(cb, db, settings, salon)
+
+
+async def _show_contacts(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon) -> None:
     schedule = await schedule_for(db, settings, salon, cb.from_user.id)
     await show(cb, T.contacts(salon, schedule.lines()), K.contacts_kb(salon))
     await cb.answer()
@@ -122,6 +179,8 @@ async def on_contacts(cb: CallbackQuery, db: Database, settings: Settings, salon
 
 @router.callback_query(K.Menu.filter(F.action == "map"))
 async def on_map(cb: CallbackQuery, salon: Salon) -> None:
+    if salon.latitude is None:   # кнопка из старого сообщения, а открыт уже другой мастер
+        return await cb.answer(_("Кнопка устарела — откройте меню заново: /start"), show_alert=True)
     await cb.bot.send_venue(
         cb.from_user.id,
         latitude=salon.latitude,

@@ -7,8 +7,9 @@ from zoneinfo import ZoneInfo
 from aiogram.methods import SetMyCommands
 from aiogram.types import BotCommandScopeChat
 
-from bot.locale_mw import user_settings
+from bot.places import place_for
 from bot.scheduler import send_due_reminders
+from bot.salon import SALON
 from bot.schedule import MASTER
 from bot.utils import start_dt
 from tests.conftest import MASTER_ID
@@ -95,7 +96,7 @@ async def test_reminder_in_client_language_and_schedule_time_zone(env, client):
 
     # пояс графика тестера — Владивосток: напоминание считается по нему, а не по TIMEZONE (Москва)
     await db.set_tz(42, "Asia/Vladivostok")
-    tz = (await user_settings(db, settings, 42)).tz
+    tz = (await place_for(db, settings, SALON, 42))[0].tz
     assert tz.key == "Asia/Vladivostok"
     visit = start_dt(day, start, tz)
     s.reset()
@@ -115,7 +116,7 @@ async def test_master_changes_time_zone(env, client, master):
     assert await db.get_tz(MASTER) == "Asia/Vladivostok"
     assert "Часовой пояс: Владивосток · UTC+10" in s.texts_to(MASTER_ID)[-1]
     # клиенты видят график мастера в его поясе
-    assert (await user_settings(db, settings, 42)).tz.key == "Asia/Vladivostok"
+    assert (await place_for(db, settings, SALON, 42))[0].tz.key == "Asia/Vladivostok"
 
     # тестер в демо меняет пояс только своей копии графика
     await client.send("/settings")

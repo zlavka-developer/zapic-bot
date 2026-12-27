@@ -56,6 +56,21 @@ class Settings:
     web_enabled: bool = True
     web_port: int = 8080
     webapp_url: str | None = None
+    # Аккаунты мастеров: каждый сам создаёт свой кабинет в мини-приложении и получает свою ссылку
+    accounts: bool = False
+    trial_days: int = 14                # сколько дней бесплатно
+    subscription_price: str = "15 €"    # цена за 30 дней — показывается мастеру
+    subscription_stars: int = 0         # оплата в Telegram Stars; 0 — выключена, продлевает владелец бота
+    # Чья запись открыта. Заполняет bot/places.py: у аккаунта мастера свои настройки, где он — единственный мастер
+    salon_id: int = 0                   # 0 — салон из bot/salon.py
+    own_salon_id: int = 0               # свой аккаунт человека, который сейчас пользуется ботом
+    currency: str = "RUB"
+    base: Settings | None = None        # настройки самого бота
+
+    @property
+    def root(self) -> Settings:
+        """Настройки бота, а не отдельного мастера: в них admin_ids — владелец бота."""
+        return self.base or self
 
     def is_admin(self, user_id: int) -> bool:
         return user_id in self.admin_ids
@@ -68,6 +83,12 @@ class Settings:
         if not self.webapp_url or not role:
             return self.webapp_url
         return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}role={role}"
+
+    def signup_link(self) -> str | None:
+        """Адрес мини-приложения сразу на создании своего кабинета."""
+        if not self.webapp_url or not self.accounts:
+            return None
+        return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}new=1"
 
 
 def _webapp_url() -> str | None:
@@ -107,4 +128,8 @@ def get_settings() -> Settings:
         web_enabled=_bool("WEB_ENABLED", True),
         web_port=_int("PORT", 8080),
         webapp_url=_webapp_url(),
+        accounts=_bool("MASTER_ACCOUNTS", _bool("DEMO_MODE", True)),
+        trial_days=_int("TRIAL_DAYS", 14),
+        subscription_price=os.getenv("SUBSCRIPTION_PRICE", "").strip() or "15 €",
+        subscription_stars=_int("SUBSCRIPTION_STARS", 0),
     )

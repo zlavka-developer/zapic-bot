@@ -1,6 +1,6 @@
 """График мастера: часы и перерывы по дням недели, закрытые дни и закрытые часы.
 
-Слои (верхний важнее):
+Слои (верхний важнее; у аккаунта мастера из мини-приложения слой один — его собственный):
   1. график из bot/salon.py — по умолчанию;
   2. изменения мастера (owner_id = 0) — их видят все клиенты;
   3. в демо-режиме — личная копия тестера (owner_id = его Telegram ID): видит только он.
@@ -86,10 +86,17 @@ class Schedule:
 
 
 def owner_for(settings: Settings, user_id: int) -> int:
-    """Чей график редактирует / видит пользователь."""
+    """Чей график редактирует / видит пользователь: аккаунт мастера (−id), демо-копия или общий (0)."""
+    if settings.salon_id:
+        return -settings.salon_id
     if settings.demo_mode and not settings.is_admin(user_id):
         return user_id
     return MASTER
+
+
+def is_sandbox(owner: int) -> bool:
+    """Личная демо-копия графика тестера."""
+    return owner > 0
 
 
 def default_weekly(salon: Salon) -> dict[int, tuple[int, int] | None]:
@@ -100,7 +107,7 @@ def default_weekly(salon: Salon) -> dict[int, tuple[int, int] | None]:
 
 
 async def load_schedule(db: Database, salon: Salon, owner_id: int = MASTER) -> Schedule:
-    owners = [MASTER] if owner_id == MASTER else [MASTER, owner_id]
+    owners = [MASTER, owner_id] if is_sandbox(owner_id) else [owner_id]
     weekly = default_weekly(salon)
     breaks: dict[int, list[tuple[int, int]]] = {}
     for owner in owners:  # верхний слой перекрывает нижний

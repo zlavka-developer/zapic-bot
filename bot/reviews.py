@@ -51,8 +51,9 @@ async def for_clients(db: Database, settings: Settings, salon: Salon, uid: int, 
         own = [r for r in await db.reviews(where="r.user_id=?", params=(uid,), limit=limit) if r.is_public]
         items, count, avg = _merge(own, await db.review_stats(uid), demo_samples(salon, today))
         return ReviewList(items[:limit], count, avg)
-    items = await db.reviews(where="r.rating>=4 AND COALESCE(r.text, '')<>''", limit=limit)
-    count, avg = await db.review_stats()
+    items = await db.reviews(where="r.rating>=4 AND COALESCE(r.text, '')<>''", limit=limit,
+                             salon_id=settings.salon_id)
+    count, avg = await db.review_stats(salon_id=settings.salon_id)
     return ReviewList(items, count, avg)
 
 
@@ -61,5 +62,5 @@ async def for_master(db: Database, settings: Settings, salon: Salon, uid: int, t
         own = await db.reviews(where="r.user_id=?", params=(uid,), limit=limit)
         items, count, avg = _merge(own, await db.review_stats(uid), demo_samples(salon, today))
         return ReviewList(items[:limit], count, avg)
-    count, avg = await db.review_stats()
-    return ReviewList(await db.reviews(limit=limit), count, avg)
+    count, avg = await db.review_stats(salon_id=settings.salon_id)
+    return ReviewList(await db.reviews(limit=limit, salon_id=settings.salon_id), count, avg)

@@ -65,7 +65,7 @@
   const dayNum = (iso) => toDate(iso).getUTCDate();
   const addDays = (iso, n) => { const d = toDate(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const diffDays = (a, b) => Math.round((toDate(a) - toDate(b)) / 864e5);
-  const money = (n) => `${Number(n).toLocaleString({ uk: 'uk-UA', en: 'en-US' }[LANG] || 'ru-RU')} ₽`;
+  const money = (n, cur = S.boot.salon.currency || '₽') => `${Number(n).toLocaleString({ uk: 'uk-UA', en: 'en-US' }[LANG] || 'ru-RU')} ${cur}`;
 
   function dur(m) {
     const h = Math.floor(m / 60), r = m % 60;
@@ -113,6 +113,7 @@
     spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v4M21 5h-4"/>',
     party: '<path d="M5.8 11.3 2 22l10.7-3.79"/><path d="M4 3h.01M22 8h.01M15 2h.01M22 20h.01M22 2l-2.24.75a2.9 2.9 0 0 0-1.96 3.12c.1.86-.57 1.63-1.45 1.63h-.38c-.86 0-1.6.6-1.76 1.44L14 10"/><path d="m11 13 4.5 4.5c.55.55.42 1.48-.27 1.85L13 20.5"/><path d="M9.5 10.5 7 7"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    share: '<path d="M12 15V3M8 6.5 12 3l4 3.5"/><path d="M7 10H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1"/>',
     briefcase: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 7V5.5A2.5 2.5 0 0 1 10.5 3h3A2.5 2.5 0 0 1 16 5.5V7M3 13h18"/>',
     pin: '<path d="M12 21s-7-6.1-7-11.5a7 7 0 0 1 14 0C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
     back: '<path d="m15 18-6-6 6-6"/>',
@@ -134,6 +135,7 @@
     check: '<path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm4.62 7.1a1 1 0 0 0-1.6-1.2l-4.1 5.42-2-2.03a1 1 0 0 0-1.43 1.4l2.83 2.88a1 1 0 0 0 1.51-.1z"/>',
     pin: '<path fill-rule="evenodd" d="M12 2a7.75 7.75 0 0 0-7.75 7.75c0 5.1 5.02 10.1 6.98 11.86.44.4 1.1.4 1.54 0 1.96-1.76 6.98-6.76 6.98-11.86A7.75 7.75 0 0 0 12 2zm0 10.6a2.9 2.9 0 1 0 0-5.8 2.9 2.9 0 0 0 0 5.8z"/>',
     user: '<circle cx="12" cy="7.5" r="4.25"/><path d="M3.75 19.2c0-3.6 3.7-6.1 8.25-6.1s8.25 2.5 8.25 6.1c0 1.2-.9 2.05-2.1 2.05H5.85c-1.2 0-2.1-.85-2.1-2.05z"/>',
+    plus: '<path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm1 5.25a1 1 0 1 0-2 0V11H7.75a1 1 0 1 0 0 2H11v3.25a1 1 0 1 0 2 0V13h3.25a1 1 0 1 0 0-2H13z"/>',
     briefcase: '<path fill-rule="evenodd" d="M10 2.75A2.75 2.75 0 0 0 7.25 5.5v.75H5.5a3.5 3.5 0 0 0-3.5 3.5V12h20V9.75a3.5 3.5 0 0 0-3.5-3.5h-1.75V5.5A2.75 2.75 0 0 0 14 2.75zm4.9 3.5V5.5a.9.9 0 0 0-.9-.9h-4a.9.9 0 0 0-.9.9v.75zM2 13.75h20v3.5a3.5 3.5 0 0 1-3.5 3.5h-13a3.5 3.5 0 0 1-3.5-3.5z"/>',
   };
   const glyph = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${G[name] || ''}</svg>`;
@@ -217,18 +219,25 @@
     constructor(message, status, code) { super(message); this.status = status; this.code = code; }
   }
 
+  // Чей экран открыт, сервер помнит сам. X-Place — проверка: если человек тем временем перешёл к другому
+  // мастеру (например, по ссылке в чате), сервер ответит «moved», и мы откроем то, что нужно.
+  const ANY_PLACE = ['/bootstrap', '/place', '/signup'];
+
   async function api(path, { method = 'GET', body } = {}) {
     let res;
+    const headers = { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': (tg && tg.initData) || '' };
+    if (S.boot && S.boot.place != null && !ANY_PLACE.includes(path)) headers['X-Place'] = String(S.boot.place);
     try {
       res = await fetch('/api' + path, {
         method,
-        headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': (tg && tg.initData) || '' },
+        headers,
         body: body ? JSON.stringify(body) : undefined,
       });
     } catch (e) {
       throw new ApiError(t('Нет связи с сервером. Проверьте интернет.'), 0);
     }
     const data = await res.json().catch(() => ({}));
+    if (data.code === 'moved') setTimeout(reopen);
     if (!res.ok) throw new ApiError(data.error || t('Что-то пошло не так'), res.status, data.code);
     return data;
   }
@@ -316,7 +325,7 @@
   };
 
   async function refreshTab(tab = S.tab, { quiet = true } = {}) {
-    if (!S.mode || !LOADERS[tab]) return;
+    if (!S.mode || W || !LOADERS[tab]) return;
     try {
       await LOADERS[tab]();
       if (tab === S.tab) render();
@@ -349,7 +358,7 @@
     const bar = $('#tabbar');
     $('#plus').hidden = !S.boot || S.mode !== 'master';
     $('#plus').setAttribute('aria-label', t('Новая запись'));
-    if (!S.boot || !S.mode) { bar.hidden = true; return; }
+    if (!S.boot || !S.mode || W) { bar.hidden = $('#plus').hidden = true; return; }
     bar.hidden = false;
     const tabs = MODES[S.mode].tabs;
     const badges = {
@@ -415,7 +424,7 @@
     const view = $('#view');
     const enter = enterFrom(!!$('.sk', view));
     if (enter) view.dataset.enter = enter; else delete view.dataset.enter;
-    view.innerHTML = S.mode ? VIEWS[S.tab]() : viewPicker();
+    view.innerHTML = W ? viewWizard() : S.mode ? VIEWS[S.tab]() : viewPicker();
     if (keepScroll) window.scrollTo(0, y);
     afterRender();
     syncBackButton();
@@ -425,7 +434,7 @@
   let shown = null;
   function enterFrom(wasLoading) {
     const was = shown;
-    shown = `${S.mode}/${S.tab}/${S.tab === 'book' ? C.step : ''}`;
+    shown = W ? `new/${W.step}` : `${S.mode}/${S.tab}/${S.tab === 'book' ? C.step : ''}`;
     return was !== shown || wasLoading ? 'fade' : '';
   }
 
@@ -479,6 +488,13 @@
         ${role('client', 'user', t('Я клиент'), t('Выбрать услугу и записаться'))}
         ${role('master', 'briefcase', t('Я мастер'), t('Заявки, расписание и клиенты'))}
       </div>
+      ${b.mine || canSignUp() ? `<div class="group own">${b.mine
+        ? `<button class="row role" data-act="place" data-to="mine"><span class="role-ic">${glyph('briefcase')}</span>
+          <div class="row-main"><div class="row-title">${t('Мой кабинет')}</div><div class="row-sub wrap">${esc(b.mine.name)}</div></div>
+          <span class="chev">${icon('chevron', 'ic-sm')}</span></button>`
+        : `<button class="row role" data-act="wiz-open"><span class="role-ic">${glyph('plus')}</span>
+          <div class="row-main"><div class="row-title">${t('Создать свой кабинет')}</div><div class="row-sub wrap">${t('Свои услуги, график и ссылка для клиентов')}</div></div>
+          <span class="chev">${icon('chevron', 'ic-sm')}</span></button>`}</div>` : ''}
       <p class="fine">${t('Сменить роль можно в любой момент кнопкой вверху экрана или командой /role в боте.')}</p>
       ${langSwitch()}
     </section>`;
@@ -529,7 +545,7 @@
     if (!S.boot.demo) return '';
     return `<p class="fine">${S.boot.is_admin
       ? t('Вы видите все записи. Изменения графика сразу видны клиентам.')
-      : t('Демо-режим: здесь ваши пробные записи и примеры. Другие люди их не видят.')}</p>`;
+      : t('Демо-режим: здесь ваши пробные записи и примеры. Другие люди их не видят.')}</p>${ownRow()}`;
   }
 
   // ── экран «Записи» ────────────────────────────────────────────────────
@@ -550,6 +566,7 @@
             <div class="row-main"><div class="row-title">${t('Новые заявки')}</div></div>
             <span class="count">${st.pending}</span><span class="chev">${icon('chevron', 'ic-sm')}</span></button>` : ''}
         </div>
+        ${accountCards()}
         <div class="strip" id="strip">${loading ? skeletonStrip() : S.days.map(dayChip).join('')}</div>
         <div id="day">${loading ? skeletonDay() : viewDay()}</div>
         ${demoNote()}
@@ -632,7 +649,7 @@
       const b = it.b;
       const state = b.sample ? `<span class="chip">${t('Пример')}</span>` : b.status === 'confirmed' && b.answer !== 'coming' && !isOver(b) ? '' : statusChip(b);
       return line('button', `data-act="open-booking" data-id="${b.id}"`, b.start, b.end, b.status, esc(b.name),
-        `<span class="ev-sub">${esc(b.title)}</span>${state}`, `<span class="ev-side">${money(b.price)}</span>`);
+        `<span class="ev-sub">${esc(b.title)}</span>${state}`, `<span class="ev-side">${money(b.price, b.currency)}</span>`);
     }
     if (it.kind === 'free') {
       return line('button', `data-act="new-booking" data-day="${d.day}" data-start="${it.s}"`, it.s, it.e, 'free', t('Свободно'), '', `<span class="ev-side">${icon('plus')}</span>`);
@@ -669,7 +686,7 @@
     return `<article class="group req" id="req-${b.id}">
       <button class="req-head" data-act="open-booking" data-id="${b.id}">
         <span class="req-when">${dayShort(b.day)}, ${range(b.start, b.end)}</span>
-        <span class="req-line"><b>${esc(b.name)}</b><span>${money(b.price)}</span></span>
+        <span class="req-line"><b>${esc(b.name)}</b><span>${money(b.price, b.currency)}</span></span>
         <span class="req-sub">${esc(b.title)}</span>
       </button>
       ${actions}
@@ -815,11 +832,12 @@
 
   function syncBackButton() {
     if (!has('6.1')) return;
-    if (stack.length || clCanGoBack()) tg.BackButton.show(); else tg.BackButton.hide();
+    if (stack.length || W || clCanGoBack()) tg.BackButton.show(); else tg.BackButton.hide();
   }
 
   function onBack() {
     if (stack.length) closeSheet();
+    else if (W) wizBack();
     else if (clCanGoBack()) clBack();
   }
 
@@ -876,7 +894,7 @@
       <div class="group">
         ${infoRow(t('День'), dayLong(b.day))}
         ${infoRow(t('Время'), range(b.start, b.end))}
-        ${infoRow(t('Стоимость'), money(b.price))}
+        ${infoRow(t('Стоимость'), money(b.price, b.currency))}
         ${infoRow(t('Статус'), statusChip(b))}
         ${infoRow(t('Услуги'), esc(b.title), true)}
       </div>
@@ -1122,6 +1140,7 @@
 
   function openNewBooking(pre = {}) {
     haptic.tap();
+    if (!S.boot.salon.open) return openCabinet();
     const nb = {
       services: new Set(pre.services || []),
       day: pre.day || S.day || S.boot.today,
@@ -1266,7 +1285,16 @@
   // ── «Запись»: шаг 1 — услуги ──────────────────────────────────────────
 
   function viewBook() {
+    if (!S.boot.salon.open) return viewBookClosed();
     return C.step === 'time' && C.services.size ? viewBookTime() : viewBookServices();
+  }
+
+  // подписка мастера закончилась: записаться нельзя, но связаться можно
+  function viewBookClosed() {
+    const buttons = salonContacts();
+    return `<section class="page"><header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Запись')}</h1></header>
+        ${emptyState('calendar', t('Онлайн-запись сейчас закрыта'), buttons ? t('Свяжитесь с мастером напрямую.') : t('Загляните сюда позже.'))}${buttons}
+      </section>`;
   }
 
   function viewBookServices() {
@@ -1324,7 +1352,7 @@
   // ── «Запись»: шаг 2 — день и время ────────────────────────────────────
 
   function clGoTime() {
-    if (!C.services.size) return;
+    if (!C.services.size || !S.boot.salon.open) return;
     haptic.tap();
     C.step = 'time';
     render({ keepScroll: false });
@@ -1417,7 +1445,7 @@
       <div class="when"><b>${dmLong(C.day)}, ${hm(start)}</b><span>${relDay(C.day) || WD_FULL()[weekday(C.day)]}, ${dur(tot.duration)}</span></div>
       <div class="group">
         ${infoRow(t('Услуги'), esc(tot.title), true)}
-        ${infoRow(t('Адрес'), esc(S.boot.salon.address), true)}
+        ${S.boot.salon.address ? infoRow(t('Адрес'), esc(S.boot.salon.address), true) : ''}
         ${infoRow(t('Стоимость'), money(tot.price))}
       </div>
       <div class="sec-title">${t('Ваши контакты')}</div>
@@ -1479,7 +1507,7 @@
       <div class="group">
         ${infoRow(t('День'), dayLong(b.day))}
         ${infoRow(t('Время'), range(b.start, b.end))}
-        ${infoRow(t('Стоимость'), money(b.price))}
+        ${infoRow(t('Стоимость'), money(b.price, b.currency))}
         ${infoRow(t('Услуги'), esc(b.title), true)}
       </div>`;
     openSheet({
@@ -1527,10 +1555,10 @@
         <div class="group">
           <div class="my-head">
             <div class="my-when">${dayLong(b.day)}<br>${range(b.start, b.end)}</div>
-            <div class="my-line"><span>${esc(b.title)}</span><span>${money(b.price)}</span></div>
+            <div class="my-line"><span>${esc(b.title)}</span><span>${money(b.price, b.currency)}</span></div>
             ${clientStatus(b)}
           </div>
-          <button class="row" data-act="cl-route"><div class="row-title accent">${t('Маршрут')}</div></button>
+          ${hasRoute() ? `<button class="row" data-act="cl-route"><div class="row-title accent">${t('Маршрут')}</div></button>` : ''}
           <button class="row" data-act="cl-cancel" data-id="${b.id}"><div class="row-title red">${t('Отменить запись')}</div></button>
         </div>
         <p class="fine">${hint}</p>
@@ -1564,7 +1592,7 @@
     C.services = new Set(ids.filter((id) => S.boot.services.some((s) => s.id === id)));
     C.slots = null;
     C.day = null;
-    C.step = C.services.size ? 'time' : 'services';
+    C.step = C.services.size && S.boot.salon.open ? 'time' : 'services';
     if (S.tab !== 'book') switchTab('book');
     else { render({ keepScroll: false }); refreshTab('book'); }
   }
@@ -1573,27 +1601,23 @@
 
   function viewSalon() {
     const s = S.boot.salon;
-    const tgUrl = s.telegram ? `https://t.me/${s.telegram}` : '';
+    const details = [
+      s.address ? infoRow(t('Адрес'), `${esc(s.address)}${s.directions ? `<div class="row-note">${esc(s.directions)}</div>` : ''}`, true) : '',
+      s.phone ? infoRow(t('Телефон'), esc(s.phone)) : '',
+      s.instagram ? `<button class="row" data-act="open-link" data-url="https://instagram.com/${esc(s.instagram)}"><div class="row-title">Instagram</div><div class="row-value accent">@${esc(s.instagram)}</div></button>` : '',
+    ].join('');
     const services = S.boot.services.map((x) => `
         <button class="row" data-act="cl-quick" data-id="${x.id}">
           <div class="row-main"><div class="row-title">${esc(x.title)}</div><div class="row-sub">${dur(x.duration)}</div></div>
           <span class="row-value">${money(x.price)}</span><span class="chev">${icon('chevron', 'ic-sm')}</span>
         </button>`).join('');
     return `<section class="page">
-        <header class="hero">${heroTop(t('Мастер {name}', { name: esc(s.master) }))}
+        <header class="hero">${heroTop(s.master === s.name ? t('Онлайн-запись') : t('Мастер {name}', { name: esc(s.master) }))}
           <h1 class="hero-title">${esc(s.name)}</h1>
-          <p class="hero-sub">${esc(s.tagline.charAt(0).toUpperCase() + s.tagline.slice(1))}</p>
+          ${s.tagline ? `<p class="hero-sub">${esc(s.tagline.charAt(0).toUpperCase() + s.tagline.slice(1))}</p>` : ''}
         </header>
-        <div class="contacts">
-          <a class="cbtn" href="${phoneHref(s.phone)}">${icon('phone')}${t('Позвонить')}</a>
-          <button class="cbtn" data-act="cl-route">${icon('route')}${t('Маршрут')}</button>
-          <button class="cbtn ${tgUrl ? '' : 'disabled'}" data-act="open-tg" data-url="${esc(tgUrl)}">${icon('send')}${t('Написать')}</button>
-        </div>
-        <div class="group">
-          ${infoRow(t('Адрес'), `${esc(s.address)}${s.directions ? `<div class="row-note">${esc(s.directions)}</div>` : ''}`, true)}
-          ${infoRow(t('Телефон'), esc(s.phone))}
-          ${s.instagram ? `<button class="row" data-act="open-link" data-url="https://instagram.com/${esc(s.instagram)}"><div class="row-title">Instagram</div><div class="row-value accent">@${esc(s.instagram)}</div></button>` : ''}
-        </div>
+        ${salonContacts()}
+        ${details ? `<div class="group">${details}</div>` : ''}
         ${reviewsBlock()}
         <div class="sec-title">${t('График работы')}</div>
         <div class="group">${salonRows(s).map((r) => `<div class="row"><div class="row-main"><div class="row-title">${esc(r.days)}</div>${r.note ? `<div class="row-note">${esc(r.note)}</div>` : ''}</div>
@@ -1601,6 +1625,17 @@
         <div class="sec-title">${t('Услуги и цены')}</div>
         <div class="group">${services}</div>
       </section>`;
+  }
+
+  // мастер может не указать телефон, адрес или Telegram — тогда и кнопки нет
+  function salonContacts() {
+    const s = S.boot.salon;
+    const buttons = [
+      s.phone ? `<a class="cbtn" href="${phoneHref(s.phone)}">${icon('phone')}${t('Позвонить')}</a>` : '',
+      hasRoute() ? `<button class="cbtn" data-act="cl-route">${icon('route')}${t('Маршрут')}</button>` : '',
+      s.telegram ? `<button class="cbtn" data-act="open-tg" data-url="https://t.me/${esc(s.telegram)}">${icon('send')}${t('Написать')}</button>` : '',
+    ].join('');
+    return buttons && `<div class="contacts">${buttons}</div>`;
   }
 
   // отзывы клиентов: сервер присылает только оценки 4–5 с текстом
@@ -1640,7 +1675,8 @@
     const langs = (b.langs || []).map((l) => `<button class="row" data-act="set-lang" data-lang="${esc(l.code)}" aria-pressed="${l.code === LANG}">
         <div class="row-main"><div class="row-title" lang="${esc(l.code)}">${esc(l.name)}</div></div>
         <span class="set-check">${l.code === LANG ? icon('check', 'ic-sm') : ''}</span></button>`).join('');
-    let html = `<div class="sec-title first">${t('Тема')}</div>${themePicker()}
+    const places = placesBlock();
+    let html = `${places}<div class="sec-title ${places ? '' : 'first'}">${t('Тема')}</div>${themePicker()}
       <div class="sec-title">${t('Язык')}</div><div class="group">${langs}</div>`;
     if (S.mode === 'master' && (b.tz_options || []).length) {
       const cur = b.tz || {};
@@ -1697,6 +1733,8 @@
     S.days = []; S.daysStale = true;
     S.pending = null; S.clients = null; S.schedule = null; S.my = null;
     C.slots = null;
+    C.services = new Set([...C.services].filter((id) => S.boot.services.some((x) => x.id === id)));
+    if (!C.services.size) C.step = 'services';
     renderTabbar();
     render({ keepScroll: false });
     if (!S.mode) return;
@@ -1735,9 +1773,448 @@
     saveSettings({ lang });
   }
 
+  const hasRoute = () => S.boot.salon.lat != null || !!S.boot.salon.address;
+
   function openRoute() {
     const s = S.boot.salon;
-    openLink(`https://yandex.ru/maps/?pt=${s.lon},${s.lat}&z=17&l=map`);
+    openLink(s.lat != null ? `https://yandex.ru/maps/?pt=${s.lon},${s.lat}&z=17&l=map`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address)}`);
+  }
+
+  // ══ аккаунт мастера ══════════════════════════════════════════════════
+
+  const canSignUp = () => S.boot.accounts && !S.boot.mine && !S.boot.place;
+
+  // «Мой кабинет» или «Создать свой кабинет» — строкой в списке
+  function ownRow() {
+    const b = S.boot;
+    if (b.mine && b.mine.id !== b.place) return `<div class="group own"><button class="row" data-act="place" data-to="mine"><div class="row-title accent">${t('Открыть мой кабинет')}</div></button></div>`;
+    return canSignUp() ? `<div class="group own"><button class="row" data-act="wiz-open"><div class="row-title accent">${t('Создать свой кабинет')}</div></button></div>` : '';
+  }
+
+  // настройки: свой кабинет, мастера, к которым уже записывались, и демо
+  function placesBlock() {
+    const b = S.boot;
+    const row = (act, attrs, ic, title, sub = '') => `<button class="row" data-act="${act}" ${attrs}><span class="role-ic">${glyph(ic)}</span>
+        <div class="row-main"><div class="row-title">${title}</div>${sub ? `<div class="row-sub">${sub}</div>` : ''}</div>
+        <span class="chev">${icon('chevron', 'ic-sm')}</span></button>`;
+    const rows = [];
+    if (b.account) rows.push(row('cabinet', '', 'briefcase', t('Мой кабинет'), t('Ссылка, услуги, подписка')));
+    else if (b.mine) rows.push(row('place', 'data-to="mine"', 'briefcase', b.mine.id === b.place ? t('Мой кабинет') : t('Открыть мой кабинет'), esc(b.mine.name)));
+    else if (canSignUp()) rows.push(row('wiz-open', '', 'plus', t('Создать свой кабинет'), t('Для мастеров')));
+    for (const m of b.masters || []) if (m.id !== b.place && !(b.mine && m.id === b.mine.id)) rows.push(row('place', `data-to="${m.id}"`, 'user', esc(m.name), esc(m.tagline)));
+    if (b.place && b.has_demo && b.mine) rows.push(row('place', 'data-to="demo"', 'calendar', t('Открыть демо')));
+    return rows.length ? `<div class="group places">${rows.join('')}</div>` : '';
+  }
+
+  // открыть другого мастера, свой кабинет или демо
+  async function openPlace(to) {
+    haptic.tap();
+    try {
+      await api('/place', { method: 'PUT', body: { to } });
+      await reopen();
+    } catch (e) { handleError(e); }
+  }
+
+  // всё с начала: сменился мастер, поэтому прежние записи, услуги и график больше не нужны
+  async function reopen() {
+    while (stack.length) closeSheet();
+    W = null;
+    Object.assign(S, { day: null, days: [], daysStale: true, pending: null, clients: null, query: '', schedule: null, my: null, nb: null });
+    S.bookings.clear();
+    Object.assign(C, { step: 'services', services: new Set(), slots: null, day: null, start: null });
+    try { await loadBoot(); } catch (e) { return handleError(e); }
+    const mode = S.boot.can_master ? S.boot.role : 'client';
+    if (mode) return setMode(mode, { sync: false });
+    S.mode = null;
+    renderTabbar();
+    render({ keepScroll: false });
+  }
+
+  // ── ссылка и подписка на главном экране ───────────────────────────────
+
+  function accountCards() {
+    const a = S.boot.account;
+    if (!a) return '';
+    const sub = a.subscription;
+    let html = '';
+    if (sub.state === 'over' || (sub.state !== 'free' && !sub.auto && sub.days_left <= 3)) {
+      html += `<div class="group own"><button class="row" data-act="cabinet"><div class="row-main">
+          <div class="row-title ${sub.state === 'over' ? 'red' : ''}">${sub.state === 'over' ? t('Подписка закончилась') : t('Подписка до {date}', { date: dmLong(sub.until) })}</div>
+          <div class="row-sub wrap">${sub.state === 'over' ? t('Новые клиенты пока не могут записаться.') : t('Продлите, чтобы клиенты и дальше записывались сами.')}</div></div>
+          <span class="chev">${icon('chevron', 'ic-sm')}</span></button></div>`;
+    }
+    const empty = S.days.length && !S.days.some((d) => d.bookings.length) && !S.boot.stats.pending;
+    if (empty && sub.state !== 'over') {
+      html += `<div class="group own"><div class="row"><div class="row-main"><div class="row-title">${t('Отправьте ссылку клиентам')}</div>
+          <div class="row-sub wrap">${t('По ней они сами выберут услугу и время.')}</div></div></div>
+          <button class="row" data-act="share-link"><div class="row-title accent">${t('Поделиться ссылкой')}</div></button></div>`;
+    }
+    return html;
+  }
+
+  function shareLink() {
+    haptic.tap();
+    const url = `https://t.me/share/url?url=${encodeURIComponent(S.boot.account.link)}&text=${encodeURIComponent(t('Записаться ко мне онлайн'))}`;
+    if (has('6.1')) tg.openTelegramLink(url); else window.open(url, '_blank');
+  }
+
+  const linkCard = (link) => `<div class="group linkbox"><div class="link-url">${esc(link.replace('https://', ''))}</div>
+      <div class="btn-row"><button class="btn sm soft" data-act="copy-link">${icon('copy', 'ic-sm')}${t('Копировать')}</button>
+      <button class="btn sm primary" data-act="share-link">${icon('share', 'ic-sm')}${t('Поделиться')}</button></div></div>`;
+
+  // ── «Мой кабинет» ─────────────────────────────────────────────────────
+
+  function cabinetBody() {
+    const a = S.boot.account, p = a.profile;
+    const services = a.services.map((s) => `<button class="row" data-act="svc-edit" data-id="${s.id}">
+        <div class="row-main"><div class="row-title wrap">${esc(s.title)}</div><div class="row-sub">${dur(s.duration)}</div></div>
+        <span class="row-value">${money(s.price)}</span><span class="chev">${icon('chevron', 'ic-sm')}</span></button>`).join('');
+    return `${linkCard(a.link)}
+      <p class="fine">${t('Поставьте ссылку в шапку профиля и отправляйте клиентам. По ней человек сразу попадает на запись к вам.')}</p>
+      <div class="sec-title">${t('Подписка')}</div>${subscriptionBlock(a.subscription)}
+      <div class="sec-title">${t('Профиль')}</div>
+      <div class="group"><button class="row" data-act="profile-edit"><div class="row-main"><div class="row-title">${esc(p.name)}</div>
+        <div class="row-sub">${esc(p.address || t('Имя, адрес, телефон, валюта'))}</div></div><span class="chev">${icon('chevron', 'ic-sm')}</span></button></div>
+      <div class="sec-title">${t('Услуги')}</div>
+      <div class="group">${services}<button class="row" data-act="svc-edit"><div class="row-title accent">${t('Добавить услугу')}</div></button></div>
+      <p class="fine">${t('Рабочие часы и перерывы меняются во вкладке «График».')}</p>`;
+  }
+
+  function subscriptionBlock(sub) {
+    const date = dmLong(sub.until);
+    const [label, value, cls] = {
+      free: [t('Кабинет владельца'), t('Бесплатно'), ''],
+      trial: [t('Пробный период'), t('до {date}', { date }), ''],
+      active: [t('Оплачена'), t('до {date}', { date }), ''],
+      over: [t('Закончилась'), date, 'red'],
+    }[sub.state];
+    const note = {
+      free: '',
+      trial: t('Потом {price} за 30 дней. Сама подписка не включится и деньги не спишутся.', { price: esc(sub.price) }),
+      active: sub.auto ? t('Продлевается сама каждые 30 дней. Отключить можно в настройках Telegram, раздел «Мои звёзды».') : '',
+      over: t('Новые клиенты пока не могут записаться. Ваши записи, клиенты и график на месте.'),
+    }[sub.state];
+    const button = sub.state === 'free' || (sub.auto && sub.state === 'active') ? ''
+      : `<button class="row" data-act="subscribe"><div class="row-title accent">${t('Продлить на 30 дней')}</div><div class="row-value">${esc(sub.price)}</div></button>`;
+    return `<div class="group"><div class="row"><div class="row-title">${label}</div><div class="row-value ${cls}">${value}</div></div>${button}</div>
+      ${note ? `<p class="fine">${note}</p>` : ''}`;
+  }
+
+  function openCabinet() {
+    if (!S.boot.account) return;
+    haptic.tap();
+    S.cabinet = openSheet({ title: t('Мой кабинет'), body: cabinetBody() });
+  }
+
+  function refreshCabinet() {
+    if (S.cabinet && stack.includes(S.cabinet) && S.boot.account) S.cabinet.set('body', cabinetBody());
+  }
+
+  // После правок берём всё заново: услуги, цены и адрес видны на многих экранах
+  async function accountCall(path, method, body, btn, okText) {
+    btn.classList.add('loading');
+    try {
+      await api(path, { method, body });
+      haptic.ok();
+      closeSheet();
+      await reloadAll();
+      refreshCabinet();
+      toast(okText);
+    } catch (e) {
+      btn.classList.remove('loading');
+      handleError(e);
+    }
+  }
+
+  async function subscribe(btn) {
+    btn.classList.add('loading');
+    try {
+      const res = await api('/account/subscribe', { method: 'POST' });
+      if (res.invoice && has('6.1')) {
+        tg.openInvoice(res.invoice, async (status) => {
+          if (status !== 'paid') return;
+          haptic.ok();
+          await new Promise((ok) => setTimeout(ok, 1500));   // бот узнаёт об оплате отдельным сообщением
+          await loadBoot().catch(() => {});
+          refreshCabinet();
+          render();
+        });
+      } else if (res.asked) {
+        haptic.ok();
+        toast(t('Просьба отправлена. Вам напишут в Telegram, как оплатить.'));
+      }
+    } catch (e) { handleError(e); }
+    btn.classList.remove('loading');
+  }
+
+  // ── услуга: новая или правка ──────────────────────────────────────────
+
+  const parsePrice = (v) => { const d = String(v).trim().replace(/[.,]\d{1,2}$/, '').replace(/\D/g, ''); return d ? Number(d) : null; };
+  const durations = (cur) => {
+    const list = [];
+    for (let m = 15; m <= 720; m += m < 180 ? 15 : 30) list.push(m);
+    if (cur && !list.includes(cur)) list.push(cur);
+    return list.sort((a, b) => a - b);
+  };
+  const repeatLabel = (d) => (!d ? t('Не напоминать') : d >= 60 ? t('Через {n}', { n: plural(d / 30, t('месяц|месяца|месяцев')) }) : t('Через {n}', { n: plural(d / 7, t('неделю|недели|недель')) }));
+  const options = (list, cur, label) => list.map((v) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label(v))}</option>`).join('');
+  const field = (label, id, value, attrs = '') => `<label class="row fr"><span class="fr-name">${label}</span><input id="${id}" value="${esc(value == null ? '' : value)}" autocomplete="off" ${attrs}></label>`;
+  const pick = (label, id, opts, attrs = '') => `<label class="row fr"><span class="row-title">${label}</span><span class="sel-wrap end"><select id="${id}" ${attrs}>${opts}</select></span></label>`;
+
+  // save(service, кнопка) — что сделать с готовой услугой, remove — если её можно удалить
+  function openServiceSheet(s, { sign, repeats, save, remove }) {
+    haptic.tap();
+    const v = s || { title: '', price: null, duration: 60, description: '', repeat_days: 0 };
+    const sheet = openSheet({
+      title: s ? t('Услуга') : t('Новая услуга'),
+      body: `<div class="group">
+          ${field(t('Название'), 'sv-title', v.title, `maxlength="60" placeholder="${t('Маникюр')}"`)}
+          ${field(t('Цена, {sign}', { sign: esc(sign) }), 'sv-price', v.price, 'inputmode="numeric" maxlength="10" placeholder="0"')}
+          ${pick(t('Длительность'), 'sv-dur', options(durations(v.duration), v.duration, dur))}
+        </div>
+        <div class="sec-title">${t('Необязательно')}</div>
+        <div class="group">
+          ${field(t('Описание'), 'sv-desc', v.description, `maxlength="160" placeholder="${t('Что входит')}"`)}
+          ${pick(t('Позвать снова'), 'sv-repeat', options(repeats, v.repeat_days || 0, repeatLabel))}
+        </div>
+        <p class="fine">${t('Если выбрать срок, бот сам напишет клиенту, что пора записаться снова.')}</p>
+        ${s && remove ? `<div class="group own"><button class="row" id="sv-del"><div class="row-title red">${t('Удалить услугу')}</div></button></div>` : ''}`,
+      foot: `<button class="btn primary" id="sv-save">${t('Сохранить')}</button>`,
+    });
+    const read = () => ({
+      title: $('#sv-title', sheet.el).value.trim(), price: parsePrice($('#sv-price', sheet.el).value), duration: Number($('#sv-dur', sheet.el).value),
+      description: $('#sv-desc', sheet.el).value.trim(), repeat_days: Number($('#sv-repeat', sheet.el).value),
+    });
+    const btn = $('#sv-save', sheet.el);
+    const check = () => { const x = read(); btn.disabled = x.title.length < 2 || x.price == null; };
+    sheet.el.addEventListener('input', check);
+    check();
+    btn.addEventListener('click', () => save(read(), btn));
+    const del = $('#sv-del', sheet.el);
+    if (del) del.addEventListener('click', () => remove(del));
+  }
+
+  function editAccountService(id) {
+    const a = S.boot.account;
+    const s = a.services.find((x) => x.id === id);
+    openServiceSheet(s, {
+      sign: S.boot.salon.currency, repeats: a.repeat_options,
+      save: (x, btn) => accountCall(`/account/services${s ? '/' + s.id : ''}`, s ? 'PUT' : 'POST', x, btn, s ? t('Сохранено') : t('Услуга добавлена')),
+      remove: async (btn) => {
+        if (await confirmDialog(t('Удалить услугу? Уже сделанные записи останутся.'))) accountCall(`/account/services/${s.id}`, 'DELETE', null, btn, t('Услуга удалена'));
+      },
+    });
+  }
+
+  // ── профиль ───────────────────────────────────────────────────────────
+
+  const CONTACT_FIELDS = () => [
+    ['address', t('Адрес'), `maxlength="160" placeholder="${t('Город, улица, дом')}"`],
+    ['directions', t('Как найти'), `maxlength="160" placeholder="${t('Подъезд, этаж, код')}"`],
+    ['phone', t('Телефон'), 'type="tel" inputmode="tel" maxlength="25" placeholder="+"'],
+    ['telegram', 'Telegram', 'maxlength="60" placeholder="@" autocapitalize="off"'],
+    ['instagram', 'Instagram', 'maxlength="60" placeholder="@" autocapitalize="off"'],
+  ];
+
+  function openProfile() {
+    haptic.tap();
+    const a = S.boot.account, p = a.profile;
+    const sheet = openSheet({
+      title: t('Профиль'),
+      body: `<div class="group">
+          ${field(t('Имя'), 'pf-master', p.master, 'maxlength="40"')}
+          ${field(t('Название##салона'), 'pf-name', p.name === p.master ? '' : p.name, `maxlength="50" placeholder="${t('Если есть салон')}"`)}
+          ${field(t('О себе'), 'pf-tagline', p.tagline, `maxlength="80" placeholder="${t('Маникюр в центре')}"`)}
+          ${pick(t('Валюта'), 'pf-currency', options(a.currencies.map((c) => c.code), p.currency, (c) => currencyLabel(a.currencies, c)))}
+        </div>
+        <div class="sec-title">${t('Контакты')}</div>
+        <div class="group">${CONTACT_FIELDS().map(([id, label, attrs]) => field(label, 'pf-' + id, p[id], attrs)).join('')}</div>
+        <p class="fine">${t('Контакты видят клиенты. Всё, что не заполнено, просто не показывается.')}</p>`,
+      foot: `<button class="btn primary" id="pf-save">${t('Сохранить')}</button>`,
+    });
+    const btn = $('#pf-save', sheet.el);
+    btn.addEventListener('click', () => {
+      const body = {};
+      for (const id of ['master', 'name', 'tagline', 'currency', 'address', 'directions', 'phone', 'telegram', 'instagram']) body[id] = $('#pf-' + id, sheet.el).value.trim();
+      accountCall('/account', 'PUT', body, btn, t('Сохранено'));
+    });
+  }
+
+  const currencyLabel = (list, code) => { const c = list.find((x) => x.code === code); return c && c.sign !== code ? `${code}, ${c.sign}` : code; };
+
+  // ── создание кабинета: четыре коротких шага ───────────────────────────
+
+  let W = null;   // { step, form: ответ /signup, f: то, что ввёл мастер, busy, link }
+
+  const WIZ = () => [
+    [t('Расскажите о себе'), t('Так вас увидят клиенты.')],
+    [t('Услуги и цены'), t('Мы предложили частые услуги. Впишите цены, лишнее удалите.')],
+    [t('Рабочее время'), t('В это время клиенты смогут записаться.')],
+    [t('Контакты'), t('Всё по желанию. Можно заполнить потом.')],
+  ];
+
+  // Пояс телефона может не входить в список (например, Рим) — берём город, где время такое же зимой и летом
+  function guessTz(list) {
+    let mine = '';
+    try { mine = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* старый браузер */ }
+    if (mine === 'Europe/Kiev') mine = 'Europe/Kyiv';
+    if (list.some((o) => o.id === mine)) return [mine, mine];
+    const y = new Date().getFullYear();
+    const moments = [Date.UTC(y, 0, 15), Date.UTC(y, 6, 15)];
+    const shift = (id, ts) => {
+      const p = {};
+      for (const x of new Intl.DateTimeFormat('en-US', { timeZone: id, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(ts)) p[x.type] = Number(x.value);
+      return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - ts) / 60000;
+    };
+    const same = list.find((o) => { try { return moments.every((ts) => shift(o.id, ts) === -new Date(ts).getTimezoneOffset()); } catch (e) { return false; } });
+    return [same ? same.id : 'Europe/Moscow', mine];
+  }
+
+  const TZ_CURRENCY = { 'Europe/Kyiv': 'UAH', 'Europe/Minsk': 'BYN', 'Asia/Almaty': 'KZT', 'Europe/Warsaw': 'PLN', 'Europe/Prague': 'CZK', 'Europe/Chisinau': 'MDL', 'Asia/Tbilisi': 'GEL',
+    'Asia/Yerevan': 'AMD', 'Europe/Istanbul': 'TRY', 'Asia/Dubai': 'AED', 'Asia/Tashkent': 'UZS', 'Asia/Jerusalem': 'ILS', 'Europe/London': 'GBP', 'Europe/Berlin': 'EUR', 'Asia/Nicosia': 'EUR',
+    'America/New_York': 'USD', 'America/Los_Angeles': 'USD' };
+
+  async function openWizard() {
+    haptic.tap();
+    let form;
+    try { form = await api('/signup'); } catch (e) { return handleError(e); }
+    while (stack.length) closeSheet();
+    const [tz, raw] = guessTz(form.tz_options);
+    W = {
+      step: 0, form, busy: false,
+      f: { master: S.boot.user.first_name || '', name: '', craft: '', services: [], currency: TZ_CURRENCY[raw] || (tz === raw ? 'RUB' : 'EUR'),
+        days: [0, 1, 2, 3, 4, 5], open: 600, close: 1140, tz, address: '', directions: '', phone: '', telegram: form.telegram, instagram: '' },
+    };
+    wizShow();
+  }
+
+  function wizShow() {
+    renderTabbar();
+    render({ keepScroll: false });
+    window.scrollTo(0, 0);
+  }
+
+  function wizBack() {
+    if (W.link) return wizFinish();
+    haptic.select();
+    if (W.step) W.step -= 1; else W = null;
+    wizShow();
+  }
+
+  function viewWizard() {
+    if (W.link) return viewWizardDone();
+    const [title, sub] = WIZ()[W.step];
+    const last = W.step === WIZ().length - 1;
+    return `<section class="page wiz">
+        <header class="hero"><div class="nav"><button class="nav-btn round" data-act="wiz-back" aria-label="${t('Назад')}">${icon(W.step ? 'back' : 'x')}</button>
+          <div class="hero-kicker">${t('Шаг {n} из {total}', { n: W.step + 1, total: WIZ().length })}</div></div>
+          <h1 class="hero-title">${title}</h1><p class="hero-sub">${sub}</p></header>
+        ${[wizAbout, wizServices, wizTime, wizContacts][W.step]()}
+      </section>
+      <div class="cta-bar show wiz-cta"><button class="btn primary ${W.busy ? 'loading' : ''}" data-act="wiz-next">${last ? t('Создать кабинет') : t('Дальше')}</button></div>`;
+  }
+
+  function wizAbout() {
+    const f = W.f;
+    return `<div class="group">
+        ${field(t('Имя'), 'w-master', f.master, 'data-w="master" maxlength="40"')}
+        ${field(t('Название##салона'), 'w-name', f.name, `data-w="name" maxlength="50" placeholder="${t('Если есть салон')}"`)}
+      </div>
+      <div class="sec-title">${t('Чем вы занимаетесь?')}</div>
+      <div class="group" id="w-crafts">${W.form.crafts.map((c) => `<button class="row svc one ${c.id === f.craft ? 'sel' : ''}" data-act="wiz-craft" data-id="${c.id}">
+        ${checkMark()}<div class="row-main"><div class="row-title">${esc(c.title)}</div></div></button>`).join('')}</div>`;
+  }
+
+  const wizSign = () => (W.form.currencies.find((c) => c.code === W.f.currency) || {}).sign || '';
+
+  function wizServices() {
+    const rows = W.f.services.map((s, i) => `<div class="row svc-row">
+        <button class="row-main" data-act="wiz-svc" data-i="${i}"><div class="row-title">${esc(s.title)}</div><div class="row-sub">${dur(s.duration)}</div></button>
+        <label class="price"><input data-price="${i}" inputmode="numeric" maxlength="10" placeholder="${t('Цена')}" value="${s.price == null ? '' : s.price}" aria-label="${t('Цена')}"><span>${esc(wizSign())}</span></label>
+        <button class="svc-x" data-act="wiz-svc-del" data-i="${i}" aria-label="${t('Удалить услугу')}">${icon('x', 'ic-sm')}</button></div>`).join('');
+    return `<div class="group">${pick(t('Валюта'), 'w-currency', options(W.form.currencies.map((c) => c.code), W.f.currency, (c) => currencyLabel(W.form.currencies, c)), 'data-change="wiz-currency"')}</div>
+      <div class="group own">${rows}<button class="row" data-act="wiz-svc"><div class="row-title accent">${t('Добавить услугу')}</div></button></div>
+      ${W.f.services.length ? `<p class="fine">${t('Нажмите на услугу, чтобы поменять название и длительность.')}</p>` : ''}`;
+  }
+
+  function wizTime() {
+    const f = W.f;
+    return `<div class="wdays">${WD().map((w, i) => `<button class="${f.days.includes(i) ? 'on' : ''}" data-act="wiz-day" data-wd="${i}" aria-pressed="${f.days.includes(i)}">${w}</button>`).join('')}</div>
+      <div class="group">
+        ${pick(t('Начало'), 'w-open', timeOptions(300, f.close - 60, f.open), 'data-change="wiz-open"')}
+        ${pick(t('Конец'), 'w-close', timeOptions(f.open + 60, 1440, f.close), 'data-change="wiz-close"')}
+      </div>
+      <p class="fine">${t('Разные часы по дням и перерывы можно настроить потом, во вкладке «График».')}</p>
+      <div class="sec-title">${t('Часовой пояс')}</div>
+      <div class="group"><label class="row set-tz"><select data-change="wiz-tz" aria-label="${t('Часовой пояс')}">${W.form.tz_options.map((o) => `<option value="${esc(o.id)}" ${o.id === f.tz ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+        <span class="chev">${icon('chevron', 'ic-sm')}</span></label></div>`;
+  }
+
+  function wizContacts() {
+    return `<div class="group">${CONTACT_FIELDS().map(([id, label, attrs]) => field(label, 'w-' + id, W.f[id], `data-w="${id}" ${attrs}`)).join('')}</div>
+      <p class="fine">${t('Первые {days} бесплатно, потом {price} за 30 дней. Сами деньги не спишутся.', { days: plural(W.form.trial_days, t('день|дня|дней')), price: esc(W.form.price) })}</p>`;
+  }
+
+  function viewWizardDone() {
+    return `<section class="page wiz"><div class="done big"><div class="done-ic">${glyph('check')}</div>
+        <h3>${t('Кабинет готов')}</h3><p>${t('Это ваша ссылка для записи. Отправьте её клиентам и поставьте в шапку профиля.')}</p></div>
+        ${linkCard(W.link)}
+      </section>
+      <div class="cta-bar show wiz-cta"><button class="btn soft" data-act="wiz-finish">${t('Открыть кабинет')}</button></div>`;
+  }
+
+  const wizFinish = () => reopen();
+
+  function wizFail(text) { haptic.warn(); toast(text, 'error'); }
+
+  async function wizNext() {
+    const f = W.f;
+    if (W.busy) return;
+    if (W.step === 0) {
+      if (f.master.trim().length < 2) { $('#w-master').focus(); return wizFail(t('Напишите имя')); }
+      if (!f.craft) return wizFail(t('Выберите, чем вы занимаетесь'));
+      if (f.filled !== f.craft) {   // услуги, у которых уже есть цена, мастер вписал сам — их не трогаем
+        const own = f.services.filter((s) => s.price != null);
+        const more = W.form.crafts.find((c) => c.id === f.craft).services.filter((s) => !own.some((x) => x.title === s.title));
+        f.services = [...own, ...more.map((s) => ({ ...s, price: null, description: '' }))];
+        f.filled = f.craft;
+      }
+    }
+    if (W.step === 1) {
+      if (!f.services.length) return wizFail(t('Добавьте хотя бы одну услугу'));
+      const i = f.services.findIndex((s) => s.price == null);
+      if (i >= 0) { $(`[data-price="${i}"]`).focus(); return wizFail(t('Впишите цену или удалите услугу')); }
+    }
+    if (W.step === 2 && !f.days.length) return wizFail(t('Отметьте рабочие дни'));
+    if (W.step < 3) { haptic.tap(); W.step += 1; return wizShow(); }
+
+    W.busy = true;
+    $('.wiz-cta .btn').classList.add('loading');
+    try {
+      const { link } = await api('/signup', { method: 'POST', body: { ...f, hours: [f.open, f.close] } });
+      haptic.ok();
+      Object.assign(W, { link, busy: false });
+      S.boot.account = { link };   // чтобы «Поделиться» и «Копировать» работали уже здесь
+      wizShow();
+    } catch (e) {
+      W.busy = false;
+      $('.wiz-cta .btn').classList.remove('loading');
+      handleError(e);
+    }
+  }
+
+  function wizService(i) {
+    const s = i == null ? null : W.f.services[i];
+    openServiceSheet(s, {
+      sign: wizSign(), repeats: W.form.repeat_options,
+      save: (x) => {
+        if (s) Object.assign(s, x); else W.f.services.push(x);
+        haptic.ok();
+        closeSheet();
+        render();
+      },
+    });
   }
 
   // ── события ───────────────────────────────────────────────────────────
@@ -1752,6 +2229,32 @@
     'set-lang': (el) => setLanguage(el.dataset.lang, el),
     'set-theme': (el) => chooseLook({ theme: el.dataset.id }),
     'set-mode': (el) => chooseLook({ mode: el.dataset.id }),
+    // аккаунт мастера
+    'place': (el) => openPlace(/^\d+$/.test(el.dataset.to) ? Number(el.dataset.to) : el.dataset.to),
+    'cabinet': () => openCabinet(),
+    'profile-edit': () => openProfile(),
+    'svc-edit': (el) => editAccountService(Number(el.dataset.id)),
+    'subscribe': (el) => subscribe(el),
+    'share-link': () => shareLink(),
+    'copy-link': async () => { await copyText(S.boot.account.link); haptic.ok(); toast(t('Ссылка скопирована')); },
+    'wiz-open': () => openWizard(),
+    'wiz-back': () => wizBack(),
+    'wiz-next': () => wizNext(),
+    'wiz-finish': () => wizFinish(),
+    'wiz-craft': (el) => {
+      W.f.craft = el.dataset.id;
+      haptic.select();
+      $$('.row', $('#w-crafts')).forEach((x) => x.classList.toggle('sel', x === el));
+    },
+    'wiz-svc': (el) => wizService(el.dataset.i == null ? null : Number(el.dataset.i)),
+    'wiz-svc-del': (el) => { W.f.services.splice(Number(el.dataset.i), 1); haptic.select(); render(); },
+    'wiz-day': (el) => {
+      const wd = Number(el.dataset.wd), on = !W.f.days.includes(wd);
+      W.f.days = on ? [...W.f.days, wd].sort() : W.f.days.filter((d) => d !== wd);
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-pressed', on);
+      haptic.select();
+    },
     // клиент
     'cl-svc': (el) => clToggleService(el),
     'cl-next': () => clGoTime(),
@@ -1852,6 +2355,10 @@
       const wd = Number(el.dataset.wd);
       scheduleCall('/schedule/weekly', { wd, hours: [S.schedule.weekly[wd][0], Number(el.value)] }, { okText: t('Сохранено') });
     },
+    'wiz-currency': (el) => { W.f.currency = el.value; render(); },
+    'wiz-open': (el) => { W.f.open = Number(el.value); render(); },
+    'wiz-close': (el) => { W.f.close = Number(el.value); render(); },
+    'wiz-tz': (el) => { W.f.tz = el.value; },
     'set-tz': (el) => { if (el.value) saveSettings({ tz: el.value }); },
     'day-open': (el) => {
       const off = !el.checked;
@@ -1870,6 +2377,8 @@
     if (el && CHANGES[el.dataset.change]) CHANGES[el.dataset.change](el, e);
   });
   document.addEventListener('input', (e) => {
+    if (W && e.target.dataset.w) W.f[e.target.dataset.w] = e.target.value;
+    if (W && e.target.dataset.price != null) W.f.services[Number(e.target.dataset.price)].price = parsePrice(e.target.value);
     if (e.target.id === 'q') {
       S.query = e.target.value;
       const list = $('#client-list');
@@ -1890,20 +2399,31 @@
     tg.onEvent('themeChanged', applyTheme);
     if (has('6.1')) tg.BackButton.onClick(onBack);
 
+    // ссылка мастера вида t.me/бот?startapp=код открывает приложение сразу у него
+    const code = tg.initDataUnsafe && tg.initDataUnsafe.start_param;
+    if (code) await api('/place', { method: 'PUT', body: { to: code } }).catch((e) => handleError(e));
     try {
       await loadBoot();
     } catch (e) {
       return handleError(e);
     }
     // режим: из ссылки (?role=…), иначе роль, выбранная раньше в боте или здесь
-    const want = new URLSearchParams(location.search).get('role');
+    const query = new URLSearchParams(location.search);
+    const want = query.get('role');
     let mode = want === 'client' || (want === 'master' && S.boot.can_master) ? want : S.boot.role;
     if (!S.boot.can_master) mode = 'client';
     if (mode) await setMode(mode, { sync: mode !== S.boot.role });
     else { renderTabbar(); render({ keepScroll: false }); }
+    if (query.get('new') && canSignUp()) await openWizard();   // кнопка «Создать свой кабинет» в чате
+    else if (query.get('new') && S.boot.mine && S.boot.mine.id !== S.boot.place) await openPlace('mine');
 
     // свежие данные, когда человек возвращается в приложение, и раз в минуту
-    const refreshNow = () => { if (!stack.length) { loadBoot().then(() => refreshTab(S.tab)).catch(() => {}); } };
+    const refreshNow = async () => {
+      if (stack.length || W) return;
+      const place = S.boot.place;
+      await loadBoot().catch(() => {});
+      if (S.boot.place !== place) reopen(); else refreshTab(S.tab);
+    };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
     if (has('8.0')) tg.onEvent('activated', refreshNow);
     setInterval(() => { if (!document.hidden && !stack.length && !$('#q:focus')) refreshTab(S.tab); }, 60000);

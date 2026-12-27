@@ -1,4 +1,4 @@
-"""Фоновые задачи: напоминания, отзыв после визита, «пора снова к мастеру» и демонстрационные записи."""
+"""Фоновые задачи: напоминания, отзыв после визита, «пора снова к мастеру», подписка мастеров, демо-записи."""
 
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ from aiogram import Bot
 from . import keyboards as K
 from . import texts as T
 from .config import Settings
-from .db import Database, SlotTaken
+from .accounts import subscription
+from .db import Booking, Database, SlotTaken
+from .places import open_account
 from .salon import Salon
 from .schedule import load_schedule, owner_for
 from .timezones import resolve_tz
@@ -23,6 +25,28 @@ from .utils import free_starts, now_local, start_dt
 log = logging.getLogger(__name__)
 
 DEMO_NAMES = ("Мария", "Ольга", "Екатерина", "Светлана", "Дарья", "Ирина", "Наталья", "Алина", "Виктория")
+
+
+class _Places:
+    """Салон и часовой пояс каждой записи: у каждого мастера свои. Запоминает их на один проход."""
+
+    def __init__(self, db: Database, settings: Settings, salon: Salon) -> None:
+        self.db, self.settings, self.salon = db, settings.root, salon
+        self.salons: dict[int, tuple[Settings, Salon] | None] = {0: (self.settings, salon)}
+        self.zones: dict[int, ZoneInfo] = {}
+
+    async def of(self, b: Booking) -> tuple[Salon, ZoneInfo] | None:
+        if b.salon_id not in self.salons:
+            account = await self.db.account(b.salon_id)
+            self.salons[b.salon_id] = await open_account(self.db, self.settings, account) if account else None
+        found = self.salons[b.salon_id]
+        if found is None:
+            return None
+        settings, salon = found
+        owner = owner_for(settings, b.user_id)
+        if owner not in self.zones:
+            self.zones[owner] = await resolve_tz(self.db, settings, owner)
+        return salon, self.zones[owner]
 
 
 async def send_due_reminders(bot: Bot, db: Database, settings: Settings, salon: Salon,
@@ -35,16 +59,16 @@ async def send_due_reminders(bot: Bot, db: Database, settings: Settings, salon: 
     графика, текст — на языке клиента.
     """
     now = now or now_local(settings.tz)
+    places = _Places(db, settings, salon)
     day_window = timedelta(hours=settings.remind_before_hours)
     soon_window = timedelta(minutes=settings.remind_soon_minutes) if settings.remind_soon_minutes > 0 else None
-    zones: dict[int, ZoneInfo] = {}
     sent = 0
     # на день раньше: у графика может быть пояс западнее того, что в TIMEZONE
     for b in await db.reminder_candidates((now.date() - timedelta(days=1)).isoformat()):
-        owner = owner_for(settings, b.user_id)
-        if owner not in zones:
-            zones[owner] = await resolve_tz(db, settings, owner)
-        tz = zones[owner]
+        place = await places.of(b)
+        if place is None:
+            continue
+        salon, tz = place
         start = start_dt(b.day, b.start_min, tz)
         confirmed_at = datetime.fromisoformat(b.confirmed_at) if b.confirmed_at else None
         if start <= now:
@@ -94,21 +118,17 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
                            now: datetime | None = None) -> int:
     """Просьба оценить визит (через REVIEW_AFTER_HOURS часов) и «пора снова к мастеру» (через repeat_days услуги)."""
     now = now or now_local(settings.tz)
-    zones: dict[int, ZoneInfo] = {}
-
-    async def tz_of(b) -> ZoneInfo:
-        owner = owner_for(settings, b.user_id)
-        if owner not in zones:
-            zones[owner] = await resolve_tz(db, settings, owner)
-        return zones[owner]
-
+    places = _Places(db, settings, salon)
     sent = 0
     today = now.date()
     if settings.review_after_hours > 0:
         delay = timedelta(hours=settings.review_after_hours)
         for b in await db.after_visit_candidates("review_asked", (today - timedelta(days=4)).isoformat(),
                                                  today.isoformat()):
-            tz = await tz_of(b)
+            place = await places.of(b)
+            if place is None:
+                continue
+            tz = place[1]
             due = start_dt(b.day, b.end_min, tz) + delay
             if now < due:
                 continue
@@ -124,17 +144,21 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
                 sent += 1
 
     if settings.return_reminders:
-        longest = max((s.repeat_days for s in salon.services), default=0)
+        longest = max([s.repeat_days for s in salon.services] + [await db.longest_repeat()])
         day_from = (today - timedelta(days=longest + RETURN_TOO_LATE.days + 1)).isoformat()
         for b in await db.after_visit_candidates("return_asked", day_from, today.isoformat()):
-            combo = salon.combo(b.service_id.split(","))
-            repeat = combo.repeat_days if combo else 0
-            tz = await tz_of(b)
+            place = await places.of(b)
+            if place is None:
+                continue
+            master_salon, tz = place
+            combo = master_salon.combo(b.service_id.split(","))
+            # пока подписка мастера не продлена, записаться нельзя — и звать не нужно
+            repeat = combo.repeat_days if combo and master_salon.is_open else 0
             due = start_dt(b.day, b.end_min, tz) + timedelta(days=repeat)
             if repeat and now < due:
                 continue
             if (not repeat or now - due > RETURN_TOO_LATE or await db.no_return(b.user_id)
-                    or await db.has_booking_after(b.user_id, b.day, b.start_min)):
+                    or await db.has_booking_after(b)):
                 await db.mark(b.id, "return_asked")
                 continue
             if not _awake(now.astimezone(tz)):
@@ -147,6 +171,35 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
                 sent += 1
     if sent:
         log.info("Отправлено сообщений после визита: %s", sent)
+    return sent
+
+
+async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
+                                    now: datetime | None = None) -> int:
+    """Мастеру: подписка скоро закончится (за 3 дня) и закончилась. Каждое сообщение — один раз."""
+    if not settings.accounts:
+        return 0
+    now = now or now_local(settings.tz)
+    sent = 0
+    for account in await db.accounts():
+        place, _salon = await open_account(db, settings, account)
+        state = subscription(place, account, now)
+        if state["state"] == "over":
+            kind = "over"
+        elif state["state"] in ("trial", "active") and state["days_left"] <= 3:
+            kind = "soon"
+        else:
+            continue
+        if account.warned in (kind, "over") or not _awake(now.astimezone(place.tz)):
+            continue
+        if kind == "soon" and settings.subscription_stars and await db.has_payments(account.id):
+            continue   # подписка в Stars продлевается сама
+        await db.set_warned(account.id, kind)
+        async with speaking_to(db, account.user_id):
+            text = T.subscription_over(state) if kind == "over" else T.subscription_soon(state)
+            markup = K.my_cabinet_kb(settings)
+        if await safe_send(bot, account.user_id, text, markup):
+            sent += 1
     return sent
 
 
@@ -189,6 +242,7 @@ async def background_loop(bot: Bot, db: Database, settings: Settings, salon: Sal
                 await seed_demo_bookings(db, settings, salon)
             await send_due_reminders(bot, db, settings, salon)
             await send_after_visit(bot, db, settings, salon)
+            await send_subscription_notices(bot, db, settings)
         except asyncio.CancelledError:
             raise
         except Exception:

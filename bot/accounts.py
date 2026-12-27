@@ -1,0 +1,284 @@
+"""Аккаунты мастеров: создание кабинета, услуги, профиль, личная ссылка и подписка."""
+
+from __future__ import annotations
+
+import logging
+import re
+import secrets
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+from aiogram import Bot
+from aiogram.types import LabeledPrice
+
+from . import keyboards as K
+from . import texts as T
+from .config import Settings
+from .db import Account, Database
+from .i18n import _
+from .places import is_open, open_account
+from .timezones import TIMEZONES, zone
+from .ui import safe_send, speaking_to
+from .utils import CURRENCIES, clean_name, normalize_phone
+
+log = logging.getLogger(__name__)
+
+MAX_SERVICES = 40
+MAX_PRICE = 10_000_000
+REPEAT_DAYS = (0, 14, 21, 28, 35, 42, 60, 90)
+SUBSCRIPTION_DAYS = 30
+SUBSCRIPTION_SECONDS = SUBSCRIPTION_DAYS * 24 * 3600   # у подписок в Telegram Stars срок всегда 30 дней
+ASK_AGAIN = timedelta(hours=1)     # как часто мастер может просить о продлении
+
+
+class AccountError(ValueError):
+    """Данные не подходят; текст — для мастера."""
+
+
+def crafts() -> list[dict]:
+    """Чем занимается мастер: заготовки услуг, чтобы при регистрации оставалось вписать цены."""
+    table = [
+        ("nails", _("Маникюр и педикюр"), [
+            (_("Маникюр без покрытия"), 60, 21), (_("Маникюр + гель-лак"), 120, 21),
+            (_("Наращивание ногтей"), 180, 21), (_("Педикюр с покрытием"), 120, 28)]),
+        ("brows", _("Брови и ресницы"), [
+            (_("Коррекция и окрашивание бровей"), 60, 28), (_("Ламинирование бровей"), 90, 42),
+            (_("Наращивание ресниц"), 120, 21), (_("Ламинирование ресниц"), 90, 42)]),
+        ("hair", _("Волосы"), [
+            (_("Женская стрижка"), 60, 42), (_("Окрашивание в один тон"), 150, 42), (_("Укладка"), 60, 0)]),
+        ("barber", _("Барбер"), [
+            (_("Мужская стрижка"), 60, 28), (_("Стрижка бороды"), 30, 21), (_("Стрижка и борода"), 90, 28)]),
+        ("massage", _("Массаж"), [
+            (_("Общий массаж"), 60, 0), (_("Массаж спины"), 30, 0), (_("Антицеллюлитный массаж"), 60, 0)]),
+        ("face", _("Косметология"), [
+            (_("Чистка лица"), 90, 42), (_("Пилинг"), 60, 28), (_("Уход за лицом"), 60, 28)]),
+        ("makeup", _("Макияж"), [
+            (_("Дневной макияж"), 60, 0), (_("Вечерний макияж"), 90, 0), (_("Макияж и укладка"), 120, 0)]),
+        ("wax", _("Депиляция"), [
+            (_("Ноги полностью"), 60, 28), (_("Глубокое бикини"), 60, 28), (_("Подмышки"), 30, 21)]),
+        ("other", _("Другое"), []),
+    ]
+    return [{"id": i, "title": title,
+             "services": [{"title": s, "duration": d, "repeat_days": r} for s, d, r in services]}
+            for i, title, services in table]
+
+
+# ── проверка данных ──────────────────────────────────────────────────────
+
+
+def _text(value: object, limit: int) -> str:
+    """Одна строка без переносов и невидимых символов."""
+    raw = "".join(c if c.isprintable() else " " for c in str(value or ""))
+    return " ".join(raw.split())[:limit]
+
+
+def _int(value: object, low: int, high: int, error: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise AccountError(error)
+    return value
+
+
+def parse_service(data: object) -> dict:
+    if not isinstance(data, dict):
+        raise AccountError(_("Неверный запрос"))
+    title = _text(data.get("title"), 60)
+    if len(title) < 2:
+        raise AccountError(_("Напишите название услуги"))
+    duration = _int(data.get("duration"), 15, 12 * 60, _("Длительность — от 15 минут до 12 часов"))
+    if duration % 15:
+        raise AccountError(_("Длительность задаётся с шагом 15 минут"))
+    repeat = data.get("repeat_days", 0)
+    return {
+        "title": title,
+        "price": _int(data.get("price"), 0, MAX_PRICE, _("Укажите цену услуги «{title}»", title=title)),
+        "duration": duration,
+        "description": _text(data.get("description"), 160),
+        "repeat_days": repeat if repeat in REPEAT_DAYS else 0,
+    }
+
+
+def _nick(value: object, pattern: str, error: str) -> str | None:
+    """Ник без @ и без адреса сайта: «https://instagram.com/anna.nails/» → «anna.nails»."""
+    raw = _text(value, 120)
+    if not raw:
+        return None
+    raw = re.sub(r"^(https?://)?(www\.)?(instagram\.com|t\.me)/", "", raw, flags=re.I)
+    nick = raw.split("?")[0].strip("/@ ")
+    if not re.fullmatch(pattern, nick):
+        raise AccountError(error)
+    return nick
+
+
+def parse_profile(data: dict) -> dict:
+    """Профиль мастера из запроса. Обязательно только имя."""
+    master = clean_name(_text(data.get("master"), 60))
+    if not master:
+        raise AccountError(_("Напишите имя — 2–40 букв"))
+    raw_phone = _text(data.get("phone"), 30)
+    phone = normalize_phone(raw_phone) if raw_phone else ""
+    if phone is None:
+        raise AccountError(_("Проверьте номер телефона: нужен полный, с кодом страны"))
+    currency = data.get("currency")
+    if currency not in CURRENCIES:
+        raise AccountError(_("Такой валюты нет в списке"))
+    return {
+        "master": master,
+        "name": _text(data.get("name"), 50) or master,
+        "tagline": _text(data.get("tagline"), 80),
+        "address": _text(data.get("address"), 160),
+        "directions": _text(data.get("directions"), 160),
+        "phone": phone,
+        "telegram": _nick(data.get("telegram"), r"[A-Za-z][A-Za-z0-9_]{3,31}", _("Проверьте ник в Telegram")),
+        "instagram": _nick(data.get("instagram"), r"[A-Za-z0-9._]{1,30}", _("Проверьте ник в Instagram")),
+        "currency": currency,
+    }
+
+
+def parse_week(data: dict) -> dict[int, tuple[int, int] | None]:
+    """Рабочие дни и часы: days — дни недели (0 — понедельник), hours — [начало, конец] в минутах."""
+    days, hours = data.get("days"), data.get("hours")
+    if not isinstance(days, list) or not all(isinstance(d, int) and 0 <= d <= 6 for d in days) or not days:
+        raise AccountError(_("Отметьте хотя бы один рабочий день"))
+    if (not isinstance(hours, list) or len(hours) != 2 or not all(isinstance(x, int) for x in hours)
+            or not 0 <= hours[0] < hours[1] <= 24 * 60 or hours[1] - hours[0] < 60 or hours[0] % 30 or hours[1] % 30):
+        raise AccountError(_("Рабочий день — минимум 1 час, начало раньше конца"))
+    return {wd: (hours[0], hours[1]) if wd in days else None for wd in range(7)}
+
+
+def parse_tz(value: object) -> str:
+    if value not in dict(TIMEZONES) or zone(value) is None:
+        raise AccountError(_("Такого часового пояса нет в списке"))
+    return value
+
+
+# ── создание ─────────────────────────────────────────────────────────────
+
+_LATIN = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюяіїєґ",
+                  ("a b v g d e e zh z i y k l m n o p r s t u f h ts ch sh sch - y - e yu ya i yi ye g").split()))
+_CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"   # без похожих друг на друга 0/o, 1/l/i
+
+
+def make_code(name: str) -> str:
+    """Код личной ссылки: имя латиницей и случайный хвост — «anna-k7m2x»."""
+    latin = "".join(_LATIN.get(c, c).replace("-", "") for c in name.lower())
+    base = re.sub(r"[^a-z0-9]", "", latin)[:14] or "master"
+    return base + "-" + "".join(secrets.choice(_CODE_CHARS) for _i in range(5))
+
+
+async def register(db: Database, settings: Settings, user_id: int, data: dict) -> Account:
+    """Создаёт кабинет мастера и открывает его. AccountError — что-то заполнено не так."""
+    if await db.account_of(user_id):
+        raise AccountError(_("У вас уже есть свой кабинет"))
+    profile = parse_profile(data)
+    week = parse_week(data)
+    tz = parse_tz(data.get("tz"))
+    raw = data.get("services")
+    if not isinstance(raw, list) or not raw:
+        raise AccountError(_("Добавьте хотя бы одну услугу"))
+    if len(raw) > MAX_SERVICES:
+        raise AccountError(_("Не больше {n} услуг", n=MAX_SERVICES))
+    services = [parse_service(s) for s in raw]
+    longest = max(h[1] - h[0] for h in week.values() if h)
+    if long := next((s for s in services if s["duration"] > longest), None):
+        raise AccountError(_("«{title}» длиннее рабочего дня — поменяйте часы или длительность", title=long["title"]))
+    until = datetime.now(timezone.utc) + timedelta(days=settings.root.trial_days)
+    try:
+        salon_id = await db.create_account(user_id=user_id, code=make_code(profile["name"]),
+                                           paid_until=until.isoformat(timespec="seconds"), services=services, **profile)
+    except sqlite3.IntegrityError:   # два нажатия подряд
+        raise AccountError(_("У вас уже есть свой кабинет")) from None
+    for wd, hours in week.items():
+        await db.set_work_hours(-salon_id, wd, hours)
+    await db.set_tz(-salon_id, tz)
+    await db.set_place(user_id, salon_id)
+    await db.set_role(user_id, "master")
+    log.info("Новый кабинет мастера: №%s", salon_id)
+    return await db.account(salon_id)
+
+
+async def link(bot: Bot, account: Account) -> str:
+    """Личная ссылка, по которой клиенты записываются к этому мастеру."""
+    return f"https://t.me/{(await bot.me()).username}?start={account.code}"
+
+
+# ── подписка ─────────────────────────────────────────────────────────────
+
+
+def price(settings: Settings) -> str:
+    """Цена 30 дней — как её показывать мастеру."""
+    base = settings.root
+    return f"{base.subscription_stars} ⭐" if base.subscription_stars else base.subscription_price
+
+
+def subscription(settings: Settings, account: Account, now: datetime | None = None) -> dict:
+    """Состояние подписки: free — кабинет владельца бота, trial, active или over."""
+    base = settings.root
+    now = now or datetime.now(timezone.utc)
+    until = datetime.fromisoformat(account.paid_until)
+    if base.is_admin(account.user_id):
+        state = "free"
+    elif not is_open(base, account, now):
+        state = "over"
+    else:
+        state = "active" if account.paid else "trial"
+    left = until - now
+    return {
+        "state": state,
+        "until": until.astimezone(settings.tz).date().isoformat(),
+        "days_left": max(0, -(-int(left.total_seconds()) // 86400)),
+        "price": price(settings),
+        "stars": base.subscription_stars,
+    }
+
+
+async def extend(bot: Bot, db: Database, settings: Settings, account: Account, *, days: int = SUBSCRIPTION_DAYS,
+                 until: datetime | None = None) -> Account:
+    """Продлевает подписку (дни добавляются к оставшимся) и пишет об этом мастеру."""
+    now = datetime.now(timezone.utc)
+    current = datetime.fromisoformat(account.paid_until)
+    new = max(current, until) if until else max(current, now) + timedelta(days=days)
+    await db.set_paid_until(account.id, new.isoformat(timespec="seconds"))
+    account = await db.account(account.id)
+    place, _salon = await open_account(db, settings, account)
+    async with speaking_to(db, account.user_id):
+        await safe_send(bot, account.user_id, T.subscription_extended(new.astimezone(place.tz).date()),
+                        K.my_cabinet_kb(settings.root))
+    return account
+
+
+async def ask_to_extend(bot: Bot, db: Database, settings: Settings, account: Account) -> bool:
+    """Мастер хочет продлить, оплаты в боте нет: сообщаем владельцу бота. False — сообщать некому."""
+    base = settings.root
+    if not base.admin_ids:
+        return False
+    now = datetime.now(timezone.utc)
+    if await db.touch_ask(account.id, now.isoformat(timespec="seconds"),
+                          (now - ASK_AGAIN).isoformat(timespec="seconds")):
+        await tell_admins(bot, db, base, lambda: T.admin_wants_subscription(account, subscription(settings, account)),
+                          account.id)
+    return True
+
+
+async def tell_admins(bot: Bot, db: Database, base: Settings, make_text, salon_id: int) -> None:
+    for admin_id in sorted(base.admin_ids):
+        async with speaking_to(db, admin_id):
+            await safe_send(bot, admin_id, make_text(), K.admin_account_kb(salon_id))
+
+
+async def invoice_link(bot: Bot, settings: Settings, account: Account) -> str:
+    """Счёт на подписку в Telegram Stars: Telegram сам списывает её каждые 30 дней."""
+    stars = settings.root.subscription_stars
+    return await bot.create_invoice_link(
+        title=_("Кабинет мастера"),
+        description=_("Онлайн-запись клиентов, напоминания и график. 30 дней, продлевается сама."),
+        payload=f"sub:{account.id}", currency="XTR", provider_token="",
+        prices=[LabeledPrice(label=_("30 дней"), amount=stars)],
+        subscription_period=SUBSCRIPTION_SECONDS,
+    )
+
+
+async def paid_account(db: Database, payload: str, user_id: int) -> Account | None:
+    """Аккаунт из счёта — только если платит его хозяин."""
+    match = re.fullmatch(r"sub:(\d{1,12})", payload or "")
+    account = await db.account(int(match[1])) if match else None
+    return account if account and account.user_id == user_id else None

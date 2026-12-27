@@ -15,6 +15,7 @@ from .. import texts as T
 from ..config import Settings
 from ..db import Database
 from ..i18n import _
+from ..places import place_of
 from ..salon import Salon
 from ..ui import notify_masters, show, today
 from .states import ReviewForm
@@ -26,7 +27,7 @@ MAX_REVIEW = 1000
 
 @router.callback_query(K.Rate.filter(F.action == "rate"))
 async def on_rate(cb: CallbackQuery, callback_data: K.Rate, state: FSMContext,
-                  db: Database, settings: Settings) -> None:
+                  db: Database, settings: Settings, salon: Salon) -> None:
     booking = await db.get_booking(callback_data.id)
     if booking is None or booking.user_id != cb.from_user.id or booking.status != "confirmed" \
             or not 1 <= callback_data.n <= 5:
@@ -38,6 +39,7 @@ async def on_rate(cb: CallbackQuery, callback_data: K.Rate, state: FSMContext,
     await state.update_data(review_id=booking.id, review_msg=msg.message_id if msg else None)
     await cb.answer(_("Спасибо!"))
     if is_new:
+        settings, _salon = await place_of(db, settings, salon, booking)
         d0 = today(settings)
         await notify_masters(cb.bot, db, settings, booking, lambda: T.master_review(booking, rating, d0))
 
@@ -60,7 +62,8 @@ async def on_skip(cb: CallbackQuery, callback_data: K.Rate, state: FSMContext, d
 
 
 @router.message(ReviewForm.text)
-async def on_review_text(message: Message, state: FSMContext, db: Database, settings: Settings) -> None:
+async def on_review_text(message: Message, state: FSMContext, db: Database, settings: Settings,
+                         salon: Salon) -> None:
     data = await state.get_data()
     booking = await db.get_booking(int(data.get("review_id") or 0))
     review = await db.get_review(booking.id) if booking else None
@@ -77,6 +80,7 @@ async def on_review_text(message: Message, state: FSMContext, db: Database, sett
             await message.bot.edit_message_reply_markup(chat_id=message.chat.id, message_id=data["review_msg"],
                                                         reply_markup=None)
     await _finish(message, state, booking.id)
+    settings, _salon = await place_of(db, settings, salon, booking)
     await notify_masters(message.bot, db, settings, booking,
                          lambda: T.master_review_comment(booking, review.rating, text))
 

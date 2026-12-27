@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS bookings (
     created_by    INTEGER,                   -- кто добавил вручную в кабинете мастера (NULL — клиент через бота)
     reminded_soon INTEGER NOT NULL DEFAULT 0,  -- второе напоминание (за пару часов) отправлено или уже не нужно
     review_asked  INTEGER NOT NULL DEFAULT 0,  -- после визита попросили оценку
-    return_asked  INTEGER NOT NULL DEFAULT 0   -- позвали записаться снова
+    return_asked  INTEGER NOT NULL DEFAULT 0,  -- позвали записаться снова
+    salon_id      INTEGER NOT NULL DEFAULT 0,  -- чья запись: masters.id; 0 — салон из bot/salon.py (демо)
+    currency      TEXT NOT NULL DEFAULT 'RUB'  -- валюта цены на момент записи
 );
 CREATE INDEX IF NOT EXISTS ix_bookings_day ON bookings(day, status);
 CREATE INDEX IF NOT EXISTS ix_bookings_user ON bookings(user_id, status);
@@ -70,7 +72,55 @@ CREATE TABLE IF NOT EXISTS seeded_days (
     day TEXT PRIMARY KEY
 );
 
--- график мастера (owner_id = 0) и личные копии тестеров в демо (owner_id = их Telegram ID)
+-- аккаунты мастеров: каждый создаёт свой в мини-приложении. id — это salon_id записей и услуг
+CREATE TABLE IF NOT EXISTS masters (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL UNIQUE,    -- Telegram ID мастера
+    code       TEXT NOT NULL UNIQUE,       -- часть личной ссылки: t.me/<бот>?start=<code>
+    name       TEXT NOT NULL,              -- название: салон или имя мастера
+    master     TEXT NOT NULL,              -- имя мастера
+    tagline    TEXT NOT NULL DEFAULT '',   -- чем занимается
+    address    TEXT NOT NULL DEFAULT '',
+    directions TEXT NOT NULL DEFAULT '',
+    phone      TEXT NOT NULL DEFAULT '',
+    telegram   TEXT,
+    instagram  TEXT,
+    currency   TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    paid_until TEXT NOT NULL,              -- до какого момента открыта запись (UTC)
+    paid       INTEGER NOT NULL DEFAULT 0, -- 0 — идёт пробный период, 1 — подписку уже продлевали
+    warned     TEXT,                       -- последнее напоминание о подписке: soon / over
+    asked_at   TEXT                        -- когда мастер последний раз просил продлить
+);
+CREATE TABLE IF NOT EXISTS master_services (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    salon_id    INTEGER NOT NULL,
+    title       TEXT NOT NULL,
+    price       INTEGER NOT NULL,
+    duration    INTEGER NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    repeat_days INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_services_salon ON master_services(salon_id);
+-- к каким мастерам человек заходил по ссылке — чтобы переключаться между ними
+CREATE TABLE IF NOT EXISTS visits (
+    user_id  INTEGER NOT NULL,
+    salon_id INTEGER NOT NULL,
+    last_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, salon_id)
+);
+-- оплаты подписки в Telegram Stars; charge_id не даёт засчитать один платёж дважды
+CREATE TABLE IF NOT EXISTS payments (
+    charge_id  TEXT PRIMARY KEY,
+    salon_id   INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    stars      INTEGER NOT NULL,
+    paid_until TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- график мастера и личные копии тестеров. owner_id: 0 — салон из bot/salon.py,
+-- больше нуля — демо-копия тестера (его Telegram ID), меньше нуля — аккаунт мастера (−masters.id)
 CREATE TABLE IF NOT EXISTS work_hours (
     owner_id   INTEGER NOT NULL,
     weekday    INTEGER NOT NULL,           -- 0 = понедельник
@@ -139,6 +189,8 @@ class Booking:
     reminded_soon: int = 0
     review_asked: int = 0
     return_asked: int = 0
+    salon_id: int = 0
+    currency: str = "RUB"
 
     @property
     def is_manual(self) -> bool:
@@ -154,7 +206,7 @@ class Booking:
 
     @property
     def is_demo_sample(self) -> bool:
-        return self.user_id == 0 and not self.is_manual
+        return self.user_id == 0 and not self.is_manual and not self.salon_id
 
 
 @dataclass(frozen=True)
@@ -181,6 +233,29 @@ class User:
     full_name: str | None
     name: str | None
     phone: str | None
+
+
+@dataclass(frozen=True)
+class Account:
+    """Аккаунт мастера."""
+
+    id: int
+    user_id: int
+    code: str
+    name: str
+    master: str
+    tagline: str
+    address: str
+    directions: str
+    phone: str
+    telegram: str | None
+    instagram: str | None
+    currency: str
+    created_at: str
+    paid_until: str
+    paid: int
+    warned: str | None
+    asked_at: str | None = None
 
 
 class SlotTaken(Exception):
@@ -224,8 +299,15 @@ class Database:
                 if flag in ("review_asked", "return_asked"):
                     # после обновления не просим отзыв за старые визиты и не зовём тех, кто был давно
                     await self.conn.execute(f"UPDATE bookings SET {flag}=1 WHERE day < date('now', '-2 day')")
+        if "salon_id" not in columns:   # всё, что было до аккаунтов, — записи салона из bot/salon.py
+            await self.conn.execute("ALTER TABLE bookings ADD COLUMN salon_id INTEGER NOT NULL DEFAULT 0")
+        if "currency" not in columns:
+            await self.conn.execute("ALTER TABLE bookings ADD COLUMN currency TEXT NOT NULL DEFAULT 'RUB'")
+        await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_bookings_salon ON bookings(salon_id, day, status)")
         async with self.conn.execute("PRAGMA table_info(users)") as cur:
             columns = {row[1] for row in await cur.fetchall()}
+        if "salon_id" not in columns:   # чья запись открыта у человека; 0 — салон из bot/salon.py
+            await self.conn.execute("ALTER TABLE users ADD COLUMN salon_id INTEGER NOT NULL DEFAULT 0")
         if "role" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN role TEXT")
         if "lang" not in columns:
@@ -327,12 +409,150 @@ class Database:
             (owner_id, tz),
         )
 
-    # ── записи ───────────────────────────────────────────────────────────
+    # ── аккаунты мастеров ────────────────────────────────────────────────
 
-    async def busy_intervals(self, day: str) -> list[tuple[int, int]]:
+    PROFILE_FIELDS = ("name", "master", "tagline", "address", "directions", "phone", "telegram", "instagram", "currency")
+
+    async def _account(self, where: str, value: object) -> Account | None:
+        async with self.conn.execute(f"SELECT * FROM masters WHERE {where}=?", (value,)) as cur:
+            row = await cur.fetchone()
+        return Account(**dict(row)) if row else None
+
+    async def account(self, salon_id: int) -> Account | None:
+        return await self._account("id", salon_id)
+
+    async def account_of(self, user_id: int) -> Account | None:
+        return await self._account("user_id", user_id)
+
+    async def account_by_code(self, code: str) -> Account | None:
+        return await self._account("code", code)
+
+    async def accounts(self) -> list[Account]:
+        async with self.conn.execute("SELECT * FROM masters ORDER BY id DESC") as cur:
+            return [Account(**dict(row)) for row in await cur.fetchall()]
+
+    async def create_account(self, *, user_id: int, code: str, paid_until: str, services: list[dict],
+                             **profile: object) -> int:
+        """Аккаунт вместе с услугами. sqlite3.IntegrityError — у человека уже есть аккаунт или код занят."""
+        fields = [f for f in self.PROFILE_FIELDS if f in profile]
+        marks = ",".join("?" * (len(fields) + 4))
+        cur = await self.conn.execute(
+            f"INSERT INTO masters(user_id, code, created_at, paid_until, {', '.join(fields)}) VALUES ({marks})",
+            (user_id, code, utc_now_iso(), paid_until, *(profile[f] for f in fields)),
+        )
+        salon_id = int(cur.lastrowid)
+        for service in services:
+            await self.add_service(salon_id, **service)
+        return salon_id
+
+    async def update_account(self, salon_id: int, **profile: object) -> None:
+        if not profile or any(f not in self.PROFILE_FIELDS for f in profile):
+            raise ValueError(f"Неизвестные поля: {list(profile)}")
+        sets = ", ".join(f"{f}=?" for f in profile)
+        await self.conn.execute(f"UPDATE masters SET {sets} WHERE id=?", (*profile.values(), salon_id))
+
+    async def set_paid_until(self, salon_id: int, until: str) -> None:
+        """Продлевает подписку; напоминания о её конце снова понадобятся."""
+        await self.conn.execute("UPDATE masters SET paid_until=?, paid=1, warned=NULL WHERE id=?", (until, salon_id))
+
+    async def set_warned(self, salon_id: int, kind: str) -> None:
+        await self.conn.execute("UPDATE masters SET warned=? WHERE id=?", (kind, salon_id))
+
+    async def touch_ask(self, salon_id: int, now: str, before: str) -> bool:
+        """Отмечает просьбу о продлении. False — мастер уже просил позже, чем before."""
+        cur = await self.conn.execute(
+            "UPDATE masters SET asked_at=? WHERE id=? AND (asked_at IS NULL OR asked_at<?)", (now, salon_id, before)
+        )
+        return cur.rowcount > 0
+
+    async def has_payments(self, salon_id: int) -> bool:
+        async with self.conn.execute("SELECT 1 FROM payments WHERE salon_id=? LIMIT 1", (salon_id,)) as cur:
+            return await cur.fetchone() is not None
+
+    async def add_payment(self, charge_id: str, salon_id: int, user_id: int, stars: int, until: str) -> bool:
+        """False — этот платёж уже засчитан."""
+        cur = await self.conn.execute(
+            """INSERT OR IGNORE INTO payments(charge_id, salon_id, user_id, stars, paid_until, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (charge_id, salon_id, user_id, stars, until, utc_now_iso()),
+        )
+        return cur.rowcount > 0
+
+    # услуги аккаунта; salon_id в каждом условии — чужую услугу не изменить, даже зная её номер
+
+    async def services(self, salon_id: int) -> list[dict]:
         async with self.conn.execute(
-            "SELECT start_min, end_min FROM bookings WHERE day=? AND status IN ('pending','confirmed')",
-            (day,),
+            """SELECT id, title, price, duration, description, repeat_days FROM master_services
+               WHERE salon_id=? ORDER BY id""", (salon_id,)
+        ) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+    async def add_service(self, salon_id: int, *, title: str, price: int, duration: int,
+                          description: str = "", repeat_days: int = 0) -> int:
+        cur = await self.conn.execute(
+            """INSERT INTO master_services(salon_id, title, price, duration, description, repeat_days)
+               VALUES (?, ?, ?, ?, ?, ?)""", (salon_id, title, price, duration, description, repeat_days),
+        )
+        return int(cur.lastrowid)
+
+    async def update_service(self, salon_id: int, service_id: int, *, title: str, price: int, duration: int,
+                             description: str, repeat_days: int) -> bool:
+        cur = await self.conn.execute(
+            """UPDATE master_services SET title=?, price=?, duration=?, description=?, repeat_days=?
+               WHERE id=? AND salon_id=?""",
+            (title, price, duration, description, repeat_days, service_id, salon_id),
+        )
+        return cur.rowcount > 0
+
+    async def delete_service(self, salon_id: int, service_id: int) -> bool:
+        cur = await self.conn.execute(
+            "DELETE FROM master_services WHERE id=? AND salon_id=?", (service_id, salon_id)
+        )
+        return cur.rowcount > 0
+
+    async def longest_repeat(self) -> int:
+        async with self.conn.execute("SELECT MAX(repeat_days) FROM master_services") as cur:
+            row = await cur.fetchone()
+        return int(row[0] or 0)
+
+    # ── чья запись открыта у человека ────────────────────────────────────
+
+    async def get_place(self, user_id: int) -> int:
+        async with self.conn.execute("SELECT salon_id FROM users WHERE user_id=?", (user_id,)) as cur:
+            row = await cur.fetchone()
+        return int(row[0]) if row else 0
+
+    async def set_place(self, user_id: int, salon_id: int) -> None:
+        now = utc_now_iso()
+        await self.conn.execute(
+            """INSERT INTO users(user_id, salon_id, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET salon_id=excluded.salon_id""",
+            (user_id, salon_id, now),
+        )
+        if salon_id:
+            await self.conn.execute(
+                """INSERT INTO visits(user_id, salon_id, last_at) VALUES (?, ?, ?)
+                   ON CONFLICT(user_id, salon_id) DO UPDATE SET last_at=excluded.last_at""",
+                (user_id, salon_id, now),
+            )
+
+    async def visited(self, user_id: int) -> list[Account]:
+        """Мастера, к которым человек заходил по ссылке, последние сверху (своего аккаунта здесь нет)."""
+        async with self.conn.execute(
+            """SELECT m.* FROM visits v JOIN masters m ON m.id = v.salon_id
+               WHERE v.user_id=? AND m.user_id<>? ORDER BY v.last_at DESC LIMIT 20""", (user_id, user_id)
+        ) as cur:
+            return [Account(**dict(row)) for row in await cur.fetchall()]
+
+    # ── записи ───────────────────────────────────────────────────────────
+    # salon_id — чьи записи: аккаунт мастера или 0 (салон из bot/salon.py). Если его забыть, запрос
+    # попадёт в демо-салон, а не покажет чужое: «все записи сразу» не отдаёт ни один метод для экранов.
+
+    async def busy_intervals(self, day: str, salon_id: int = 0) -> list[tuple[int, int]]:
+        async with self.conn.execute(
+            """SELECT start_min, end_min FROM bookings
+               WHERE salon_id=? AND day=? AND status IN ('pending','confirmed')""",
+            (salon_id, day),
         ) as cur:
             return [(r[0], r[1]) async for r in cur]
 
@@ -351,6 +571,8 @@ class Database:
         start_min: int,
         status: str = "pending",
         created_by: int | None = None,
+        salon_id: int = 0,
+        currency: str = "RUB",
     ) -> int:
         """Создаёт запись. Если время пересекается с другой активной записью — SlotTaken."""
         end_min = start_min + duration
@@ -358,16 +580,17 @@ class Database:
         # Бот работает одним процессом, поэтому asyncio-блокировки достаточно:
         # проверка пересечения и вставка выполняются без вклинивания других записей.
         async with self._booking_lock:
-            for s, e in await self.busy_intervals(day):
+            for s, e in await self.busy_intervals(day, salon_id):
                 if overlaps(start_min, end_min, s, e):
                     raise SlotTaken
             cur = await self.conn.execute(
                 """INSERT INTO bookings(user_id, username, client_name, phone, service_id, service_title,
                                         price, duration, day, start_min, end_min, status, created_at,
-                                        confirmed_at, updated_at, created_by)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        confirmed_at, updated_at, created_by, salon_id, currency)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (user_id, username, client_name, phone, service_id, service_title, price, duration,
-                 day, start_min, end_min, status, now, now if status == "confirmed" else None, now, created_by),
+                 day, start_min, end_min, status, now, now if status == "confirmed" else None, now, created_by,
+                 salon_id, currency),
             )
             booking_id = cur.lastrowid
         return int(booking_id)
@@ -414,49 +637,54 @@ class Database:
             return [Booking(**dict(r)) for r in await cur.fetchall()]
 
     @staticmethod
-    def _scope(scope_user: int | None) -> tuple[str, tuple]:
-        """None — все записи. Иначе (демо): свои, примеры и добавленные этим тестером вручную."""
+    def _scope(scope_user: int | None, salon_id: int) -> tuple[str, tuple]:
+        """Записи одного салона. scope_user=None — все; иначе (демо): свои, примеры и добавленные им вручную."""
         if scope_user is None:
-            return "1=1", ()
-        return "(user_id = ? OR (user_id = 0 AND (created_by IS NULL OR created_by = ?)))", (scope_user, scope_user)
+            return "salon_id = ?", (salon_id,)
+        return ("salon_id = ? AND (user_id = ? OR (user_id = 0 AND (created_by IS NULL OR created_by = ?)))",
+                (salon_id, scope_user, scope_user))
 
-    async def user_upcoming(self, user_id: int, today: str, now_min: int) -> list[Booking]:
+    async def user_upcoming(self, user_id: int, today: str, now_min: int, salon_id: int = 0) -> list[Booking]:
         return await self._select(
-            "user_id=? AND status IN ('pending','confirmed') AND (day>? OR (day=? AND end_min>?))",
-            (user_id, today, today, now_min),
+            "user_id=? AND salon_id=? AND status IN ('pending','confirmed') AND (day>? OR (day=? AND end_min>?))",
+            (user_id, salon_id, today, today, now_min),
         )
 
-    async def user_bookings(self, user_id: int, limit: int = 40) -> list[Booking]:
-        """Все записи клиента (любой статус), новые сверху."""
-        return await self._select("user_id=?", (user_id,), order=f"day DESC, start_min DESC LIMIT {int(limit)}")
+    async def user_bookings(self, user_id: int, salon_id: int = 0, limit: int = 40) -> list[Booking]:
+        """Все записи клиента к этому мастеру (любой статус), новые сверху."""
+        return await self._select("user_id=? AND salon_id=?", (user_id, salon_id),
+                                  order=f"day DESC, start_min DESC LIMIT {int(limit)}")
 
     async def bookings_between(
-        self, day_from: str, day_to: str, scope_user: int | None = None, statuses: tuple[str, ...] = ACTIVE
+        self, day_from: str, day_to: str, scope_user: int | None = None, statuses: tuple[str, ...] = ACTIVE,
+        salon_id: int = 0,
     ) -> list[Booking]:
-        scope_sql, scope_params = self._scope(scope_user)
+        scope_sql, scope_params = self._scope(scope_user, salon_id)
         placeholders = ",".join("?" * len(statuses))
         return await self._select(
             f"day BETWEEN ? AND ? AND status IN ({placeholders}) AND {scope_sql}",
             (day_from, day_to, *statuses, *scope_params),
         )
 
-    async def pending(self, today: str, now_min: int, scope_user: int | None = None) -> list[Booking]:
+    async def pending(self, today: str, now_min: int, scope_user: int | None = None,
+                      salon_id: int = 0) -> list[Booking]:
         """Заявки, на которые ещё можно ответить: визит не начался."""
-        scope_sql, scope_params = self._scope(scope_user)
+        scope_sql, scope_params = self._scope(scope_user, salon_id)
         return await self._select(
             f"status='pending' AND (day>? OR (day=? AND start_min>?)) AND {scope_sql}",
             (today, today, now_min, *scope_params),
         )
 
-    async def bookings_in_scope(self, scope_user: int | None, statuses: tuple[str, ...]) -> list[Booking]:
-        """Все записи (для списка клиентов), новые сверху."""
-        scope_sql, scope_params = self._scope(scope_user)
+    async def bookings_in_scope(self, scope_user: int | None, statuses: tuple[str, ...],
+                                salon_id: int = 0) -> list[Booking]:
+        """Все записи салона (для списка клиентов), новые сверху."""
+        scope_sql, scope_params = self._scope(scope_user, salon_id)
         placeholders = ",".join("?" * len(statuses))
         return await self._select(f"status IN ({placeholders}) AND {scope_sql}", (*statuses, *scope_params),
                                   order="day DESC, start_min DESC")
 
     async def reminder_candidates(self, today: str) -> list[Booking]:
-        """Подтверждённые записи клиентов, которым ещё не отправлено хотя бы одно напоминание."""
+        """Подтверждённые записи клиентов (ко всем мастерам), где ещё не отправлено хотя бы одно напоминание."""
         return await self._select(
             "status='confirmed' AND (reminded=0 OR reminded_soon=0) AND user_id>0 AND day>=?", (today,)
         )
@@ -469,12 +697,12 @@ class Database:
             f"status='confirmed' AND {flag}=0 AND user_id>0 AND day BETWEEN ? AND ?", (day_from, day_to)
         )
 
-    async def has_booking_after(self, user_id: int, day: str, start_min: int) -> bool:
-        """Есть ли у клиента запись позже этой (будущая или уже прошедшая) — тогда звать снова не нужно."""
+    async def has_booking_after(self, b: Booking) -> bool:
+        """Есть ли у клиента запись к этому же мастеру позже этой — тогда звать снова не нужно."""
         async with self.conn.execute(
-            """SELECT 1 FROM bookings WHERE user_id=? AND status IN ('pending','confirmed')
+            """SELECT 1 FROM bookings WHERE user_id=? AND salon_id=? AND status IN ('pending','confirmed')
                    AND (day>? OR (day=? AND start_min>?)) LIMIT 1""",
-            (user_id, day, day, start_min),
+            (b.user_id, b.salon_id, b.day, b.day, b.start_min),
         ) as cur:
             return await cur.fetchone() is not None
 
@@ -513,11 +741,15 @@ class Database:
         )
 
     async def get_review(self, booking_id: int) -> Review | None:
-        found = await self.reviews(where="r.booking_id=?", params=(booking_id,), limit=1)
+        found = await self._reviews("r.booking_id=?", (booking_id,), limit=1)
         return found[0] if found else None
 
-    async def reviews(self, *, where: str = "1=1", params: tuple = (), limit: int = 20) -> list[Review]:
-        """Отзывы с датой и услугами визита, новые сверху."""
+    async def reviews(self, *, where: str = "1=1", params: tuple = (), limit: int = 20,
+                      salon_id: int = 0) -> list[Review]:
+        """Отзывы об этом мастере с датой и услугами визита, новые сверху."""
+        return await self._reviews(f"COALESCE(b.salon_id, 0)=? AND {where}", (salon_id, *params), limit)
+
+    async def _reviews(self, where: str, params: tuple, limit: int) -> list[Review]:
         async with self.conn.execute(
             f"""SELECT r.booking_id, r.user_id, r.client_name, r.rating, r.text, r.created_at,
                        COALESCE(b.day, '') AS day, COALESCE(b.service_title, '') AS service_title
@@ -527,10 +759,13 @@ class Database:
         ) as cur:
             return [Review(**dict(row)) for row in await cur.fetchall()]
 
-    async def review_stats(self, user_id: int | None = None) -> tuple[int, float]:
+    async def review_stats(self, user_id: int | None = None, salon_id: int = 0) -> tuple[int, float]:
         """(сколько оценок, средняя). user_id — только оценки этого человека (для демо)."""
-        where, params = ("user_id=?", (user_id,)) if user_id is not None else ("1=1", ())
-        async with self.conn.execute(f"SELECT COUNT(*), AVG(rating) FROM reviews WHERE {where}", params) as cur:
+        where, params = ("AND r.user_id=?", (user_id,)) if user_id is not None else ("", ())
+        async with self.conn.execute(
+            f"""SELECT COUNT(*), AVG(r.rating) FROM reviews r LEFT JOIN bookings b ON b.id = r.booking_id
+                WHERE COALESCE(b.salon_id, 0)=? {where}""", (salon_id, *params)
+        ) as cur:
             count, avg = await cur.fetchone()
         return int(count or 0), float(avg or 0)
 

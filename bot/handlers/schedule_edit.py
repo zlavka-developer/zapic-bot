@@ -12,7 +12,7 @@ from ..config import Settings
 from ..db import Database
 from ..emoji import E
 from ..salon import Salon
-from ..schedule import (BREAK_STEP, MASTER, Schedule, ScheduleError, add_break, load_schedule, owner_for,
+from ..schedule import (BREAK_STEP, Schedule, ScheduleError, add_break, is_sandbox, load_schedule, owner_for,
                         remove_break, set_hours)
 from ..ui import show, today
 from ..i18n import _
@@ -81,8 +81,8 @@ async def _context(cb: CallbackQuery, db: Database, settings: Settings, salon: S
 
 async def render_menu(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon, prefix: str = "") -> None:
     owner, schedule = await _context(cb, db, settings, salon)
-    text = menu_text(schedule, today(settings), settings.booking_days, sandbox=owner != MASTER)
-    await show(cb, (prefix + "\n\n" + text) if prefix else text, K.schedule_menu_kb(sandbox=owner != MASTER))
+    text = menu_text(schedule, today(settings), settings.booking_days, sandbox=is_sandbox(owner))
+    await show(cb, (prefix + "\n\n" + text) if prefix else text, K.schedule_menu_kb(sandbox=is_sandbox(owner)))
 
 
 # ── главное меню графика ─────────────────────────────────────────────────
@@ -97,7 +97,7 @@ async def on_menu(cb: CallbackQuery, db: Database, settings: Settings, salon: Sa
 @router.callback_query(K.Sch.filter(F.action == "reset"))
 async def on_reset(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon) -> None:
     owner = owner_for(settings, cb.from_user.id)
-    if owner == MASTER:      # общий график мастера так не сбрасываем — только демо-копию
+    if not is_sandbox(owner):      # общий график мастера так не сбрасываем — только демо-копию
         return await cb.answer()
     await db.reset_schedule(owner)
     await render_menu(cb, db, settings, salon, prefix=f"{E.refresh} " + _("Вернул исходный график."))
@@ -354,7 +354,7 @@ async def render_day(cb: CallbackQuery, db: Database, settings: Settings, salon:
     d0 = today(settings)
     hours = schedule.weekly.get(d.weekday())
     closed = day in schedule.days_off
-    bookings = await db.bookings_between(day, day)
+    bookings = await db.bookings_between(day, day, salon_id=settings.salon_id)
     head = f"{E.calendar} <b>{cap(fmt_date(d, d0))}</b>"
 
     if closed:

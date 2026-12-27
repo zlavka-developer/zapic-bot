@@ -1,6 +1,7 @@
 """Данные мастера: услуги, цены, график, адрес, контакты.
 
-Это демо-данные. Чтобы адаптировать бота под реального мастера, достаточно поменять этот файл.
+Это демо-данные. Чтобы сделать отдельного бота под одного мастера, достаточно поменять этот файл.
+Мастера, которые создали аккаунт в мини-приложении, хранятся в базе (см. bot/places.py).
 """
 
 from __future__ import annotations
@@ -12,12 +13,13 @@ from dataclasses import dataclass, field
 class Service:
     id: str           # латиница, до 20 символов — уходит в callback_data
     title: str
-    price: int        # ₽
+    price: int
     duration: int     # минуты
     icon: str         # имя эмодзи из bot.emoji.E
     description: str = ""
     emoji: str = ""   # обычный эмодзи для мини-приложения; по умолчанию — запасной вариант премиум-иконки
     repeat_days: int = 0  # через сколько дней после визита напомнить «пора снова»; 0 — не напоминать
+    currency: str = "RUB"
 
 
 @dataclass(frozen=True)
@@ -27,14 +29,17 @@ class Salon:
     tagline: str
     address: str
     directions: str
-    latitude: float
-    longitude: float
+    latitude: float | None
+    longitude: float | None
     phone: str
     telegram: str | None
     instagram: str | None
     # 0 = понедельник ... 6 = воскресенье; None — выходной. Время "ЧЧ:ММ".
     schedule: dict[int, tuple[str, str] | None]
     services: tuple[Service, ...] = field(default_factory=tuple)
+    id: int = 0               # 0 — этот файл, иначе аккаунт мастера (masters.id)
+    currency: str = "RUB"
+    is_open: bool = True      # False — подписка закончилась, новые записи не принимаются
 
     def service(self, service_id: str) -> Service | None:
         return next((s for s in self.services if s.id == service_id), None)
@@ -71,6 +76,10 @@ class Combo:
     @property
     def duration(self) -> int:
         return sum(s.duration for s in self.services)
+
+    @property
+    def currency(self) -> str:
+        return self.services[0].currency
 
     @property
     def icon(self) -> str:

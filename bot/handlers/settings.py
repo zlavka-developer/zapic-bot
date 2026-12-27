@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -12,9 +14,8 @@ from ..config import Settings
 from ..db import Database
 from ..emoji import E
 from ..i18n import LANG_NAMES, LANGS, _, get_lang, set_lang
-from ..locale_mw import user_settings
 from ..profile import apply_chat_language
-from ..schedule import MASTER, owner_for
+from ..schedule import is_sandbox, owner_for
 from ..timezones import CITY, options, tz_label, zone
 from ..ui import remove_reply_keyboard, show
 from ..utils import hm, minutes_of, now_local
@@ -36,7 +37,7 @@ def settings_text(settings: Settings, uid: int) -> str:
                      + " · " + _("сейчас {time}", time=hm(now)))
         lines += ["", _("В этом поясе заданы часы работы и свободное время для клиентов, по нему же "
                         "приходят напоминания.")]
-        if owner_for(settings, uid) != MASTER:
+        if is_sandbox(owner_for(settings, uid)):
             lines.append(f"{E.robot} <i>" + _("Демо: пояс меняется только в вашей копии графика.") + "</i>")
     lines += ["", _("Выберите язык:")]
     return "\n".join(lines)
@@ -99,6 +100,6 @@ async def on_tz_set(cb: CallbackQuery, callback_data: K.Cfg, db: Database, setti
     if callback_data.value not in CITY or zone(callback_data.value) is None:
         return await cb.answer()
     await db.set_tz(owner_for(settings, uid), callback_data.value)
-    settings = await user_settings(db, settings, uid)
+    settings = replace(settings, tz=zone(callback_data.value))
     await render(cb, settings, prefix=f"{E.check_circle} " + _("Часовой пояс: {tz}", tz=tz_label(settings.tz)))
     await cb.answer(_("Сохранено"))

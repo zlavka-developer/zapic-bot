@@ -1,19 +1,16 @@
-"""Язык и часовой пояс для каждого апдейта: кто пишет — на том языке и отвечаем."""
+"""Язык и место для каждого апдейта: на каком языке говорить и чья запись открыта у человека."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject, User
 
-from .config import Settings
 from .db import Database
 from .i18n import DEFAULT_LANG, lang_from_code, reset_lang, set_lang
+from .places import place_for
 from .profile import apply_chat_language
-from .schedule import owner_for
-from .timezones import resolve_tz
 
 
 async def user_lang(db: Database, user_id: int, code: str | None = None) -> str:
@@ -39,12 +36,6 @@ async def detect_lang(db: Database, user_id: int, code: str | None = None) -> tu
     return auto, (seen or DEFAULT_LANG) != auto
 
 
-async def user_settings(db: Database, settings: Settings, user_id: int) -> Settings:
-    """Настройки с часовым поясом того графика, который видит пользователь."""
-    tz = await resolve_tz(db, settings, owner_for(settings, user_id))
-    return settings if tz.key == settings.tz.key else replace(settings, tz=tz)
-
-
 class LocaleMiddleware(BaseMiddleware):
     async def __call__(self, handler, event: TelegramObject, data: dict[str, Any]) -> Any:
         user: User | None = data.get("event_from_user")
@@ -53,7 +44,7 @@ class LocaleMiddleware(BaseMiddleware):
         if user is not None:
             db: Database = data["db"]
             lang, changed = await detect_lang(db, user.id, user.language_code)
-            data["settings"] = await user_settings(db, data["settings"], user.id)
+            data["settings"], data["salon"] = await place_for(db, data["settings"], data["salon"], user.id)
         token = set_lang(lang)
         data["lang"] = lang
         if changed and data.get("bot") is not None:

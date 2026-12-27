@@ -43,6 +43,7 @@ def settings() -> Settings:
         setup_bot_profile=False,
         tz=ZoneInfo("Europe/Moscow"),
         db_path=":memory:",
+        accounts=True,
     )
 
 

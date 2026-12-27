@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from urllib.parse import quote
 
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import (
@@ -28,7 +29,9 @@ class Role(CallbackData, prefix="role"):
 
 
 class Menu(CallbackData, prefix="m"):
-    action: str  # home | book | my | services | contacts | map | about | reviews | master
+    # home | book | my | services | contacts | map | about | reviews
+    # | mine — свой кабинет мастера | demo — салон из bot/salon.py
+    action: str
 
 
 class Svc(CallbackData, prefix="s"):
@@ -57,7 +60,7 @@ class My(CallbackData, prefix="my"):
 
 
 class Master(CallbackData, prefix="ms"):
-    action: str  # panel | today | week | pending | accept | decline | reviews | remind | after
+    action: str  # panel | today | week | pending | accept | decline | reviews | link | remind | after
     id: int = 0
 
 
@@ -78,6 +81,12 @@ class Remind(CallbackData, prefix="r"):
     id: int
 
 
+class Where(CallbackData, prefix="wh"):
+    """«Как нас найти» под сообщением о записи: адрес именно этого мастера."""
+
+    id: int
+
+
 class Rate(CallbackData, prefix="rv"):
     """Отзыв после визита."""
 
@@ -90,6 +99,13 @@ class Again(CallbackData, prefix="ag"):
     """«Пора снова к мастеру»."""
 
     action: str  # off — больше не напоминать
+    id: int = 0
+
+
+class Adm(CallbackData, prefix="adm"):
+    """Владелец бота: продлить подписку мастеру."""
+
+    action: str  # extend
     id: int = 0
 
 
@@ -145,13 +161,39 @@ def home_btn() -> InlineKeyboardButton:
 # ── выбор роли ───────────────────────────────────────────────────────────
 
 
-def role_kb(current: str | None = None) -> InlineKeyboardMarkup:
+def role_kb(settings: Settings, current: str | None = None) -> InlineKeyboardMarkup:
     mark = {current: " · " + _("сейчас")} if current else {}
     return kb(
         [ib(_("Я клиент") + mark.get("client", ""), E.person, cb=Role(role="client"), style="primary")],
         [ib(_("Я мастер") + mark.get("master", ""), E.briefcase, cb=Role(role="master"), style="success")],
+        *_own_cabinet_rows(settings),
         [settings_btn()],
     )
+
+
+def _own_cabinet_rows(settings: Settings) -> list[list[InlineKeyboardButton]]:
+    """«Мой кабинет», если человек сейчас смотрит на чужой салон или демо; в демо без аккаунта — «Создать»."""
+    if settings.own_salon_id:
+        if settings.salon_id == settings.own_salon_id:
+            return []
+        return [[ib(_("Мой кабинет"), E.briefcase, cb=Menu(action="mine"), style="success")]]
+    if not settings.salon_id and (url := settings.signup_link()):
+        return [[ib(_("Создать свой кабинет"), E.diamond, web_app=url, style="success")]]
+    return []
+
+
+def my_cabinet_kb(settings: Settings) -> InlineKeyboardMarkup:
+    """Под сообщениями о подписке: сразу в свой кабинет."""
+    return kb([ib(_("Мой кабинет"), E.briefcase, cb=Menu(action="mine"), style="primary")])
+
+
+def admin_account_kb(salon_id: int) -> InlineKeyboardMarkup:
+    return kb([ib(_("Продлить на 30 дней"), E.check, cb=Adm(action="extend", id=salon_id), style="success")])
+
+
+def admin_accounts_kb(accounts: list[tuple[int, str]]) -> InlineKeyboardMarkup:
+    return kb(*[[ib(_("+30 дней · {name}", name=f"№{i} {name}"), E.check, cb=Adm(action="extend", id=i))]
+                for i, name in accounts], [home_btn()])
 
 
 def to_master_btn() -> InlineKeyboardButton:
@@ -165,7 +207,7 @@ def to_client_btn() -> InlineKeyboardButton:
 # ── экраны клиента ───────────────────────────────────────────────────────
 
 
-def main_menu(can_master: bool, demo: bool, webapp: str | None = None) -> InlineKeyboardMarkup:
+def client_menu(settings: Settings, user_id: int) -> InlineKeyboardMarkup:
     """Меню клиента."""
     rows: list = [
         [ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")],
@@ -174,18 +216,15 @@ def main_menu(can_master: bool, demo: bool, webapp: str | None = None) -> Inline
         [ib(_("Как нас найти"), E.pin, cb=Menu(action="contacts")),
          ib(_("Отзывы"), E.star_filled, cb=Menu(action="reviews"))],
     ]
-    if demo:
+    if settings.demo_mode:
         rows.append([ib(_("Что умеет бот"), E.bulb, cb=Menu(action="about"))])
-    if webapp:
+    if webapp := settings.webapp_link("client"):
         rows.append([ib(_("Записаться в приложении"), E.diamond, web_app=webapp)])
-    if can_master:
+    if settings.can_open_panel(user_id):
         rows.append([to_master_btn()])
+    rows += _own_cabinet_rows(settings)
     rows.append([settings_btn()])
     return kb(*rows)
-
-
-def client_menu(settings: Settings, user_id: int) -> InlineKeyboardMarkup:
-    return main_menu(settings.can_open_panel(user_id), settings.demo_mode, settings.webapp_link("client"))
 
 
 def services_kb(salon: Salon, selected: list[str] | tuple[str, ...] = ()) -> InlineKeyboardMarkup:
@@ -193,11 +232,11 @@ def services_kb(salon: Salon, selected: list[str] | tuple[str, ...] = ()) -> Inl
     rows = []
     for s in salon.services:
         on = s.id in selected
-        rows.append([ib(f"{_(s.title)} — {fmt_price(s.price)}", E.check if on else by_name(s.icon),
+        rows.append([ib(f"{_(s.title)} — {fmt_price(s.price, s.currency)}", E.check if on else by_name(s.icon),
                         cb=Svc(id=s.id), style="success" if on else None)])
     combo = salon.combo(selected)
     if combo:
-        rows.append([ib(_("Далее") + f" · {fmt_price(combo.price)}", E.forward, cb=Flow(action="days"), style="primary")])
+        rows.append([ib(_("Далее") + f" · {fmt_price(combo.price, combo.currency)}", E.forward, cb=Flow(action="days"), style="primary")])
     rows.append([ib(_("Назад"), E.back, cb=Menu(action="home"))])
     return kb(*rows)
 
@@ -282,7 +321,12 @@ def services_info_kb() -> InlineKeyboardMarkup:
 
 
 def contacts_kb(salon: Salon) -> InlineKeyboardMarkup:
-    rows: list = [[ib(_("Показать на карте"), E.pin, cb=Menu(action="map"))]]
+    rows: list = []
+    if salon.latitude is not None:
+        rows.append([ib(_("Показать на карте"), E.pin, cb=Menu(action="map"))])
+    elif salon.address:   # координат у аккаунтов нет — ищем по адресу
+        rows.append([ib(_("Показать на карте"), E.pin,
+                        url="https://www.google.com/maps/search/?api=1&query=" + quote(salon.address))])
     links = []
     if salon.telegram:
         links.append(ib(_("Написать мастеру"), E.plane, url=f"https://t.me/{salon.telegram}"))
@@ -310,9 +354,9 @@ def declined_kb(booking_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def confirmed_kb() -> InlineKeyboardMarkup:
+def confirmed_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb(
-        [ib(_("Как нас найти"), E.pin, cb=Menu(action="contacts")),
+        [ib(_("Как нас найти"), E.pin, cb=Where(id=booking_id)),
          ib(_("Мои записи"), E.checkbox, cb=Menu(action="my"))],
     )
 
@@ -326,7 +370,7 @@ def reminder_kb(booking_id: int) -> InlineKeyboardMarkup:
 
 def reminder_soon_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb(
-        [ib(_("Как нас найти"), E.pin, cb=Menu(action="contacts")),
+        [ib(_("Как нас найти"), E.pin, cb=Where(id=booking_id)),
          ib(_("Отменить"), E.cross, cb=Remind(action="no", id=booking_id), style="danger")],
     )
 
@@ -369,7 +413,8 @@ def master_card_kb(booking_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def master_panel_kb(pending_count: int, demo: bool, webapp_url: str | None = None) -> InlineKeyboardMarkup:
+def master_panel_kb(settings: Settings, pending_count: int) -> InlineKeyboardMarkup:
+    webapp_url = settings.webapp_link("master")
     rows: list = [[ib(_("Открыть кабинет мастера"), E.diamond, web_app=webapp_url, style="primary")]] if webapp_url else []
     rows += [
         [ib(_("Сегодня"), E.sun, cb=Master(action="today")),
@@ -379,10 +424,13 @@ def master_panel_kb(pending_count: int, demo: bool, webapp_url: str | None = Non
          ib(_("Отзывы"), E.star_filled, cb=Master(action="reviews"))],
         [ib(_("Язык и пояс"), E.gear, cb=Cfg(action="menu"))],
     ]
-    if demo:
+    if settings.salon_id:
+        rows.append([ib(_("Моя ссылка для клиентов"), E.plane, cb=Master(action="link"))])
+    if settings.demo_mode:
         rows.append([ib(_("Тест: напоминания"), E.remind, cb=Master(action="remind")),
                      ib(_("Тест: после визита"), E.star_filled, cb=Master(action="after"))])
     rows.append([ib(_("Обновить"), E.refresh, cb=Master(action="panel")), to_client_btn()])
+    rows += _own_cabinet_rows(settings)
     return kb(*rows)
 
 

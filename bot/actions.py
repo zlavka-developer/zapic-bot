@@ -29,6 +29,10 @@ class TooMany(Exception):
         self.upcoming = upcoming
 
 
+class Closed(Exception):
+    """У мастера закончилась подписка: новые записи не принимаются, старые остаются в силе."""
+
+
 # ── клиент ───────────────────────────────────────────────────────────────
 
 
@@ -36,7 +40,7 @@ async def available_starts(db: Database, settings: Settings, salon: Salon, combo
                            user_id: int, schedule: Schedule | None = None) -> list[int]:
     """Свободные времена начала: график мастера минус записи и закрытые часы."""
     schedule = schedule or await schedule_for(db, settings, salon, user_id)
-    busy = await db.busy_intervals(d.isoformat()) + schedule.closed(d)
+    busy = await db.busy_intervals(d.isoformat(), settings.salon_id) + schedule.closed(d)
     return free_starts(
         schedule.hours(d), d, combo.duration, busy, now_local(settings.tz),
         step=settings.slot_step, lead_minutes=settings.min_lead_minutes,
@@ -62,12 +66,14 @@ async def available_days(db: Database, settings: Settings, salon: Salon, combo: 
 async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salon, *, user_id: int,
                          username: str | None, combo: Combo, d: date, start: int, name: str, phone: str,
                          confirm_in_chat: bool = False) -> Booking:
-    """Клиент записывается: проверки, заявка в базе, карточка мастеру. SlotTaken / TooMany — отказ.
+    """Клиент записывается: проверки, заявка в базе, карточка мастеру. SlotTaken / TooMany / Closed — отказ.
 
     confirm_in_chat — прислать клиенту в чат с ботом «Заявка отправлена» (когда записались из мини-приложения).
     """
+    if not salon.is_open:
+        raise Closed
     now = now_local(settings.tz)
-    upcoming = await db.user_upcoming(user_id, now.date().isoformat(), minutes_of(now))
+    upcoming = await db.user_upcoming(user_id, now.date().isoformat(), minutes_of(now), settings.salon_id)
     if len(upcoming) >= settings.max_active_per_user:
         raise TooMany(upcoming)
     if start not in await available_starts(db, settings, salon, combo, d, user_id):
@@ -75,12 +81,12 @@ async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salo
     booking_id = await db.create_booking(
         user_id=user_id, username=username, client_name=name, phone=phone,
         service_id=combo.id, service_title=combo.title, price=combo.price, duration=combo.duration,
-        day=d.isoformat(), start_min=start,
+        day=d.isoformat(), start_min=start, salon_id=settings.salon_id, currency=combo.currency,
     )
     booking = await db.get_booking(booking_id)
     if confirm_in_chat:
         details = T.booking_details(booking.service_title, booking.price, booking.duration, booking.day,
-                                    booking.start_min, today(settings), booking.client_name, booking.phone)
+                                    booking.start_min, today(settings), booking.client_name, booking.phone, booking.currency)
         await safe_send(bot, user_id, T.booking_sent(details), K.after_booking_kb())
     await send_master_cards(bot, db, settings, booking)
     return booking
@@ -105,6 +111,8 @@ def scope_for(settings: Settings, user_id: int) -> int | None:
 
 
 def can_manage(settings: Settings, user_id: int, booking: Booking) -> bool:
+    if booking.salon_id != settings.salon_id:   # запись другого мастера
+        return False
     if settings.is_admin(user_id):
         return True
     return settings.demo_mode and user_id in (booking.user_id, booking.created_by)
@@ -113,7 +121,7 @@ def can_manage(settings: Settings, user_id: int, booking: Booking) -> bool:
 async def open_requests(db: Database, settings: Settings, scope_user: int | None) -> list[Booking]:
     """Заявки, которые ждут решения мастера прямо сейчас."""
     now = now_local(settings.tz)
-    return await db.pending(now.date().isoformat(), minutes_of(now), scope_user)
+    return await db.pending(now.date().isoformat(), minutes_of(now), scope_user, settings.salon_id)
 
 
 async def decide(bot: Bot, db: Database, settings: Settings, salon: Salon, booking: Booking, accept: bool) -> bool:
@@ -127,7 +135,7 @@ async def decide(bot: Bot, db: Database, settings: Settings, salon: Salon, booki
             d0 = today(settings)
             async with speaking_to(db, booking.user_id):
                 if accept:
-                    await safe_send(bot, booking.user_id, T.client_confirmed(booking, salon, d0), K.confirmed_kb())
+                    await safe_send(bot, booking.user_id, T.client_confirmed(booking, salon, d0), K.confirmed_kb(booking.id))
                 else:
                     await safe_send(bot, booking.user_id, T.client_declined(booking, d0), K.declined_kb(booking.id))
     return changed
@@ -149,7 +157,7 @@ async def master_free_starts(db: Database, settings: Settings, salon: Salon, use
                              combo: Combo, d: date) -> list[int]:
     """Свободное время для записи, которую мастер добавляет сам: без запаса «за час», но не в прошлом."""
     schedule = await load_schedule(db, salon, owner_for(settings, user_id))
-    busy = await db.busy_intervals(d.isoformat()) + schedule.closed(d)
+    busy = await db.busy_intervals(d.isoformat(), settings.salon_id) + schedule.closed(d)
     return free_starts(schedule.hours(d), d, combo.duration, busy, now_local(settings.tz),
                        step=settings.slot_step, lead_minutes=0)
 
@@ -157,11 +165,14 @@ async def master_free_starts(db: Database, settings: Settings, salon: Salon, use
 async def create_manual(db: Database, settings: Settings, salon: Salon, user_id: int, combo: Combo,
                         d: date, start: int, name: str, phone: str) -> Booking:
     """Запись, которую мастер добавил сам (клиент позвонил или написал). Сразу подтверждена."""
+    if not salon.is_open:
+        raise Closed
     if start not in await master_free_starts(db, settings, salon, user_id, combo, d):
         raise SlotTaken
     booking_id = await db.create_booking(
         user_id=0, username=None, client_name=name, phone=phone,
         service_id=combo.id, service_title=combo.title, price=combo.price, duration=combo.duration,
         day=d.isoformat(), start_min=start, status="confirmed", created_by=user_id,
+        salon_id=settings.salon_id, currency=combo.currency,
     )
     return await db.get_booking(booking_id)

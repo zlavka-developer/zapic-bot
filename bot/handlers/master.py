@@ -9,6 +9,7 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
+from .. import accounts
 from .. import keyboards as K
 from .. import reviews as R
 from .. import texts as T
@@ -16,6 +17,7 @@ from ..actions import can_manage, decide, open_requests, scope_for
 from ..config import Settings
 from ..db import Booking, Database
 from ..emoji import E
+from ..places import place_for, place_of
 from ..roles import MASTER, switch_role
 from ..salon import Salon
 from ..timezones import tz_label
@@ -51,7 +53,8 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
     uid = event.from_user.id
     scope = scope_for(settings, uid)
     d0 = today(settings)
-    week = [b for b in await db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), scope)
+    week = [b for b in await db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), scope,
+                                                    salon_id=settings.salon_id)
             if not unanswered(b, settings.tz)]
     today_list = [b for b in week if b.day == d0.isoformat()]
     pending = await open_requests(db, settings, scope)
@@ -70,10 +73,10 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
         f"\n{E.sun} " + _("Сегодня:") + f" <b>{plural(len(today_list), 'запись', 'записи', 'записей')}</b>"
         + f"\n{E.calendar} " + _("На 7 дней:") + f" <b>{plural(len(week), 'запись', 'записи', 'записей')}</b>"
         + f"\n{E.pending} " + _("Ждут подтверждения:") + f" <b>{len(pending)}</b>"
-        + f"\n{E.growth} " + _("Ожидаемая выручка за 7 дней:") + f" <b>{fmt_price(revenue)}</b>"
+        + f"\n{E.growth} " + _("Ожидаемая выручка за 7 дней:") + f" <b>{fmt_price(revenue, settings.currency)}</b>"
         + f"\n{E.clock} " + _("Часовой пояс:") + f" {tz_label(settings.tz)}"
     )
-    await show(event, text, K.master_panel_kb(len(pending), settings.demo_mode, settings.webapp_link(MASTER)))
+    await show(event, text, K.master_panel_kb(settings, len(pending)))
 
 
 async def _guard(cb: CallbackQuery, settings: Settings) -> bool:
@@ -84,14 +87,18 @@ async def _guard(cb: CallbackQuery, settings: Settings) -> bool:
 
 
 @router.message(Command("master"))
-async def cmd_master(message: Message, state: FSMContext, db: Database, settings: Settings) -> None:
-    if not settings.can_open_panel(message.from_user.id):
+async def cmd_master(message: Message, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
+    uid = message.from_user.id
+    if not settings.can_open_panel(uid) and settings.own_salon_id:   # открыт чужой мастер — ведём в свой кабинет
+        await db.set_place(uid, settings.own_salon_id)
+        settings, _salon = await place_for(db, settings, salon, uid)
+    if not settings.can_open_panel(uid):
         await message.answer(f"{E.lock} " + _("Панель доступна только мастеру."))
         return
     if await state.get_state() == BookingForm.phone.state:
         await remove_reply_keyboard(message.bot, message.chat.id)
     await state.clear()
-    await switch_role(db, settings, message.from_user.id, MASTER)
+    await switch_role(db, settings, uid, MASTER)
     await render_panel(message, db, settings)
 
 
@@ -125,10 +132,10 @@ async def on_today(cb: CallbackQuery, db: Database, settings: Settings, salon: S
         return
     d0 = today(settings)
     scope = scope_for(settings, cb.from_user.id)
-    bookings = await db.bookings_between(d0.isoformat(), d0.isoformat(), scope)
+    bookings = await db.bookings_between(d0.isoformat(), d0.isoformat(), scope, salon_id=settings.salon_id)
     # «Свободно» считаем по всем активным записям дня, а не только видимым в демо
     schedule = await schedule_for(db, settings, salon, cb.from_user.id)
-    all_busy = await db.busy_intervals(d0.isoformat()) + schedule.closed(d0)
+    all_busy = await db.busy_intervals(d0.isoformat(), settings.salon_id) + schedule.closed(d0)
     text = f"{E.sun} <b>" + _("Расписание на сегодня") + "</b>\n\n" + _day_block(schedule, d0, bookings, d0)
     if breaks := schedule.breaks_on(d0):
         text += "\n☕ " + (_("Перерыв: {ranges}") if len(breaks) == 1 else _("Перерывы: {ranges}")
@@ -147,7 +154,8 @@ async def on_week(cb: CallbackQuery, db: Database, settings: Settings, salon: Sa
         return
     d0 = today(settings)
     scope = scope_for(settings, cb.from_user.id)
-    bookings = await db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), scope)
+    bookings = await db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), scope,
+                                         salon_id=settings.salon_id)
     schedule = await schedule_for(db, settings, salon, cb.from_user.id)
     blocks = []
     for i in range(7):
@@ -171,7 +179,7 @@ async def render_pending(cb: CallbackQuery, db: Database, settings: Settings, pr
         for b in pending:
             parts.append(
                 f"<b>#{b.id} · {fmt_date(b.day, d0)}, {hm(b.start_min)}–{hm(b.end_min)}</b>\n"
-                f"{E.brush} {esc(tr_title(b.service_title))} · {fmt_price(b.price)}\n"
+                f"{E.brush} {esc(tr_title(b.service_title))} · {fmt_price(b.price, b.currency)}\n"
                 f"{E.person_circle} {T.client_link(b)} · {esc(b.phone)}"
             )
         text = "\n\n".join(parts)
@@ -191,6 +199,9 @@ async def on_pending(cb: CallbackQuery, db: Database, settings: Settings) -> Non
 @router.callback_query(K.Master.filter(F.action.in_({"accept", "decline"})))
 async def on_decide(cb: CallbackQuery, callback_data: K.Master, db: Database, settings: Settings, salon: Salon) -> None:
     booking = await db.get_booking(callback_data.id)
+    here = settings.salon_id
+    if booking is not None:   # карточка в чате — от записи своего кабинета, даже если сейчас открыт другой
+        settings, salon = await place_of(db, settings, salon, booking)
     if booking is None or not can_manage(settings, cb.from_user.id, booking):
         return await cb.answer(_("Недостаточно прав для этой заявки"), show_alert=True)
 
@@ -205,7 +216,7 @@ async def on_decide(cb: CallbackQuery, callback_data: K.Master, db: Database, se
                         else _("Заявка уже обработана"), show_alert=True)
     else:
         await cb.answer(_("Запись подтверждена") if accept else _("Запись отклонена"))
-    if not is_card:
+    if not is_card and settings.salon_id == here:
         prefix = ""
         if changed:
             prefix = (f"{E.verified} " + _("Запись #{id} подтверждена", id=booking.id) if accept
@@ -226,6 +237,18 @@ async def on_master_reviews(cb: CallbackQuery, db: Database, settings: Settings,
     await cb.answer()
 
 
+# ── ссылка для клиентов ──────────────────────────────────────────────────
+
+
+@router.callback_query(K.Master.filter(F.action == "link"))
+async def on_link(cb: CallbackQuery, db: Database, settings: Settings) -> None:
+    account = await db.account(settings.salon_id) if settings.can_open_panel(cb.from_user.id) else None
+    if account is None:
+        return await cb.answer(_("Раздел доступен только мастеру"), show_alert=True)
+    await show(cb, T.my_link(await accounts.link(cb.bot, account)), K.master_back_kb())
+    await cb.answer()
+
+
 # ── демо: напоминания и сообщения после визита прямо сейчас ───────────────
 
 
@@ -241,7 +264,7 @@ async def _own_confirmed(cb: CallbackQuery, db: Database, settings: Settings, up
 
 @router.callback_query(K.Master.filter(F.action == "remind"))
 async def on_test_reminder(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon) -> None:
-    if not await _guard(cb, settings):
+    if settings.salon_id or not await _guard(cb, settings):   # только в демо
         return
     b = await _own_confirmed(cb, db, settings, upcoming_only=True)
     if b is None:
@@ -258,7 +281,7 @@ async def on_test_reminder(cb: CallbackQuery, db: Database, settings: Settings, 
 
 @router.callback_query(K.Master.filter(F.action == "after"))
 async def on_test_after_visit(cb: CallbackQuery, db: Database, settings: Settings) -> None:
-    if not await _guard(cb, settings):
+    if settings.salon_id or not await _guard(cb, settings):   # только в демо
         return
     b = await _own_confirmed(cb, db, settings, upcoming_only=False)
     if b is None:

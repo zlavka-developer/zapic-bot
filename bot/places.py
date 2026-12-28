@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from .config import Settings
 from .db import Account, Booking, Database
-from .salon import SALON, Salon, Service
+from .salon import NOWHERE, SALON, Salon, Service
 from .schedule import owner_for
 from .timezones import resolve_tz
 
@@ -57,6 +57,8 @@ async def _open_default(db: Database, settings: Settings, salon: Salon, user_id:
                         own_salon_id: int) -> tuple[Settings, Salon]:
     base = settings.root
     place = replace(base, base=base, own_salon_id=own_salon_id)
+    if base.lobby:
+        return place, NOWHERE
     return replace(place, tz=await resolve_tz(db, base, owner_for(base, user_id))), SALON if salon.id else salon
 
 
@@ -66,6 +68,8 @@ async def place_for(db: Database, settings: Settings, salon: Salon, user_id: int
     own = await db.account_of(user_id) if base.accounts else None
     own_id = own.id if own else 0
     salon_id = await db.get_place(user_id) if base.accounts else 0
+    if not salon_id and base.lobby:   # своего салона у бота нет: мастеру открываем его кабинет
+        salon_id = own_id
     if salon_id:
         account = own if own_id == salon_id else await db.account(salon_id)
         if account is not None:

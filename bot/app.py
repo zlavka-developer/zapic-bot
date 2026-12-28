@@ -57,7 +57,7 @@ async def on_startup(bot: Bot, dispatcher: Dispatcher, db: Database, settings: S
         log.warning("ADMIN_IDS пуст: заявки получит только сам клиент (в демо-режиме). "
                     "Узнайте свой ID командой /id и впишите в .env")
     if settings.setup_bot_profile:
-        await setup_profile(bot)
+        await setup_profile(bot, settings.lobby)
         await setup_menu_button(bot, settings)
     dispatcher["bg_task"] = asyncio.create_task(background_loop(bot, db, settings, salon))
 

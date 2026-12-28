@@ -38,6 +38,8 @@ async def show_home(event: Message | CallbackQuery, db: Database, settings: Sett
                     greet: bool = False) -> None:
     """Главный экран своей роли: выбор роли, меню клиента или панель мастера."""
     uid = event.from_user.id
+    if settings.lobby:
+        return await show(event, T.lobby(_first_name(event), settings.trial_days), K.lobby_kb(settings))
     role = await resolve_role(db, settings, uid)
     if role is None:
         await show(event, T.role_choice(salon, _first_name(event), settings.demo_mode), K.role_kb(settings))
@@ -69,6 +71,11 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
     await show_home(message, db, settings, salon, greet=True)
 
 
+def in_lobby(_message: Message, settings: Settings) -> bool:
+    return settings.lobby
+
+
+@router.message(Command("book", "my", "master", "role", "demo"), in_lobby)
 @router.message(Command("menu"))
 async def cmd_menu(message: Message, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
     await _reset(message, state)
@@ -116,7 +123,7 @@ async def cmd_role(message: Message, state: FSMContext, db: Database, settings: 
     if not can_be_master(settings, uid) and settings.own_salon_id:   # у чужого мастера — но свой кабинет есть
         settings, salon = await open_own(db, settings, salon, uid)
     if not can_be_master(settings, uid):
-        await message.answer(T.master_only(), reply_markup=K.client_menu(settings, uid))
+        await message.answer(T.master_only(), reply_markup=K.not_master_kb(settings, uid))
         return
     role = await resolve_role(db, settings, uid)
     await message.answer(T.role_choice(salon, _first_name(message), settings.demo_mode), reply_markup=K.role_kb(settings, role))

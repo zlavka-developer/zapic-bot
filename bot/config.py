@@ -58,6 +58,7 @@ class Settings:
     webapp_url: str | None = None
     # Аккаунты мастеров: каждый сам создаёт свой кабинет в мини-приложении и получает свою ссылку
     accounts: bool = False
+    main_salon: bool = True             # у бота есть и свой салон (bot/salon.py); False — только аккаунты мастеров
     trial_days: int = 14                # сколько дней бесплатно
     subscription_price: str = "15 €"    # цена за 30 дней — показывается мастеру
     subscription_stars: int = 0         # оплата в Telegram Stars; 0 — выключена, продлевает владелец бота
@@ -73,11 +74,16 @@ class Settings:
         """Настройки бота, а не отдельного мастера: в них admin_ids — владелец бота."""
         return self.base or self
 
+    @property
+    def lobby(self) -> bool:
+        """Никакой мастер не открыт: человек пришёл без ссылки в бота, где есть только аккаунты мастеров."""
+        return not self.main_salon and not self.salon_id
+
     def is_admin(self, user_id: int) -> bool:
         return user_id in self.admin_ids
 
     def can_open_panel(self, user_id: int) -> bool:
-        return self.demo_mode or self.is_admin(user_id)
+        return not self.lobby and (self.demo_mode or self.is_admin(user_id))
 
     def webapp_link(self, role: str | None = None) -> str | None:
         """Адрес мини-приложения. role — в каком режиме его открыть: client или master."""
@@ -109,10 +115,12 @@ def get_settings() -> Settings:
     admins = frozenset(
         int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x.lstrip("-").isdigit()
     )
+    demo = _bool("DEMO_MODE", True)
+    accounts = _bool("MASTER_ACCOUNTS", demo)
     return Settings(
         bot_token=token,
         admin_ids=admins,
-        demo_mode=_bool("DEMO_MODE", True),
+        demo_mode=demo,
         demo_seed=_bool("DEMO_SEED", True),
         premium_emoji=_bool("PREMIUM_EMOJI", True),
         setup_bot_profile=_bool("SETUP_BOT_PROFILE", True),
@@ -129,7 +137,8 @@ def get_settings() -> Settings:
         web_enabled=_bool("WEB_ENABLED", True),
         web_port=_int("PORT", 8080),
         webapp_url=_webapp_url(),
-        accounts=_bool("MASTER_ACCOUNTS", _bool("DEMO_MODE", True)),
+        accounts=accounts,
+        main_salon=not accounts or _bool("MAIN_SALON", demo),
         trial_days=_int("TRIAL_DAYS", 14),
         subscription_price=os.getenv("SUBSCRIPTION_PRICE", "").strip() or "15 €",
         subscription_stars=_int("SUBSCRIPTION_STARS", 0),

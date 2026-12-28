@@ -91,6 +91,10 @@ class Combo:
         return min((s.repeat_days for s in self.services if s.repeat_days > 0), default=0)
 
 
+# Когда не открыт ни один мастер: услуг нет, записаться нельзя
+NOWHERE = Salon(name="", master="", tagline="", address="", directions="", latitude=None, longitude=None,
+                phone="", telegram=None, instagram=None, schedule={}, is_open=False)
+
 SALON = Salon(
     name="Nail & Brow Studio",
     master="Анна",

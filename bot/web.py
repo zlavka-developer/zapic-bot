@@ -279,6 +279,8 @@ async def api_bootstrap(request: web.Request) -> web.Response:
         "accounts": s.accounts,            # можно создать свой кабинет
         "trial_days": s.root.trial_days,
         "has_demo": s.root.demo_mode,
+        "lobby": s.lobby,                  # не открыт ни один мастер
+        "can_sign_up": s.accounts and not s.own_salon_id and (not salon.id or s.root.lobby),
         "mine": await _mine(ctx),          # свой кабинет человека, даже если сейчас открыт другой
         "account": await _account_json(ctx) if salon.id and ctx.can_master else None,
         "masters": [{"id": a.id, "name": a.name, "tagline": a.tagline} for a in await ctx.db.visited(ctx.uid)]

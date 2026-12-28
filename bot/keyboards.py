@@ -171,15 +171,31 @@ def role_kb(settings: Settings, current: str | None = None) -> InlineKeyboardMar
     )
 
 
+def lobby_kb(settings: Settings) -> InlineKeyboardMarkup:
+    """Не открыт ни один мастер: можно создать свой кабинет или сменить язык."""
+    return kb(*signup_rows(settings), [settings_btn()])
+
+
+def signup_rows(settings: Settings) -> list[list[InlineKeyboardButton]]:
+    url = None if settings.own_salon_id else settings.signup_link()
+    return [[ib(_("Создать свой кабинет"), E.diamond, web_app=url, style="success")]] if url else []
+
+
+def not_master_kb(settings: Settings, user_id: int) -> InlineKeyboardMarkup:
+    """Клиент попросил режим мастера: меню клиента, а в боте для мастеров — ещё и «Создать свой кабинет»."""
+    menu = client_menu(settings, user_id)
+    if settings.root.lobby:
+        menu.inline_keyboard = signup_rows(settings) + menu.inline_keyboard
+    return menu
+
+
 def _own_cabinet_rows(settings: Settings) -> list[list[InlineKeyboardButton]]:
     """«Мой кабинет», если человек сейчас смотрит на чужой салон или демо; в демо без аккаунта — «Создать»."""
     if settings.own_salon_id:
         if settings.salon_id == settings.own_salon_id:
             return []
         return [[ib(_("Мой кабинет"), E.briefcase, cb=Menu(action="mine"), style="success")]]
-    if not settings.salon_id and (url := settings.signup_link()):
-        return [[ib(_("Создать свой кабинет"), E.diamond, web_app=url, style="success")]]
-    return []
+    return [] if settings.salon_id else signup_rows(settings)
 
 
 def my_cabinet_kb(settings: Settings) -> InlineKeyboardMarkup:

@@ -333,7 +333,8 @@ async def test_startup_sets_profile_and_runs_background(env):
     assert {c.language_code for c in s.calls if isinstance(c, SetMyCommands)} == {None, "uk", "en"}
     for lang in LANGS:   # лимиты Telegram — на каждом языке
         with use_lang(lang):
-            assert len(description()) <= 512 and len(short_description()) <= 120
+            for lobby in (False, True):
+                assert len(description(lobby)) <= 512 and len(short_description(lobby)) <= 120
     assert await db.bookings_between("2000-01-01", "9999-12-31"), "демо-примеры созданы фоновой задачей"
     await on_shutdown(dp, db)
     assert dp.workflow_data["bg_task"].cancelled()

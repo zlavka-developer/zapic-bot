@@ -424,7 +424,7 @@
     const view = $('#view');
     const enter = enterFrom(!!$('.sk', view));
     if (enter) view.dataset.enter = enter; else delete view.dataset.enter;
-    view.innerHTML = W ? viewWizard() : S.mode ? VIEWS[S.tab]() : viewPicker();
+    view.innerHTML = W ? viewWizard() : S.mode ? VIEWS[S.tab]() : S.boot.lobby ? viewLobby() : viewPicker();
     if (keepScroll) window.scrollTo(0, y);
     afterRender();
     syncBackButton();
@@ -496,6 +496,26 @@
           <div class="row-main"><div class="row-title">${t('Создать свой кабинет')}</div><div class="row-sub wrap">${t('Свои услуги, график и ссылка для клиентов')}</div></div>
           <span class="chev">${icon('chevron', 'ic-sm')}</span></button>`}</div>` : ''}
       <p class="fine">${t('Сменить роль можно в любой момент кнопкой вверху экрана или командой /role в боте.')}</p>
+      ${langSwitch()}
+    </section>`;
+  }
+
+  // открыли без ссылки мастера: мастеру — создать кабинет, клиенту — подсказка
+  function viewLobby() {
+    const b = S.boot;
+    return `<section class="page picker">
+      <header class="hero">
+        <h1 class="hero-title">${t('Здравствуйте, {name}', { name: esc(b.user.first_name) })}</h1>
+        <p class="hero-sub">${t('Это онлайн-запись к мастерам.')}</p>
+      </header>
+      <div class="sec-title">${t('Я мастер')}</div>
+      <div class="group"><button class="row role" data-act="wiz-open"><span class="role-ic">${glyph('plus')}</span>
+        <div class="row-main"><div class="row-title">${t('Создать свой кабинет')}</div><div class="row-sub wrap">${t('Свои услуги, график и ссылка для клиентов')}</div></div>
+        <span class="chev">${icon('chevron', 'ic-sm')}</span></button></div>
+      <p class="fine">${t('Первые {days} бесплатно.', { days: plural(b.trial_days, t('день|дня|дней')) })}</p>
+      <div class="sec-title">${t('Я клиент')}</div>
+      <div class="group"><div class="row role"><span class="role-ic">${glyph('user')}</span>
+        <div class="row-main"><div class="row-title">${t('Откройте ссылку мастера')}</div><div class="row-sub wrap">${t('Её присылает мастер. По ней сразу откроется запись к нему.')}</div></div></div></div>
       ${langSwitch()}
     </section>`;
   }
@@ -1783,7 +1803,7 @@
 
   // ══ аккаунт мастера ══════════════════════════════════════════════════
 
-  const canSignUp = () => S.boot.accounts && !S.boot.mine && !S.boot.place;
+  const canSignUp = () => S.boot.can_sign_up;
 
   // «Мой кабинет» или «Создать свой кабинет» — строкой в списке
   function ownRow() {
@@ -1824,7 +1844,7 @@
     S.bookings.clear();
     Object.assign(C, { step: 'services', services: new Set(), slots: null, day: null, start: null });
     try { await loadBoot(); } catch (e) { return handleError(e); }
-    const mode = S.boot.can_master ? S.boot.role : 'client';
+    const mode = S.boot.lobby ? null : S.boot.can_master ? S.boot.role : 'client';
     if (mode) return setMode(mode, { sync: false });
     S.mode = null;
     renderTabbar();
@@ -2415,6 +2435,7 @@
     const want = query.get('role');
     let mode = want === 'client' || (want === 'master' && S.boot.can_master) ? want : S.boot.role;
     if (!S.boot.can_master) mode = 'client';
+    if (S.boot.lobby) mode = null;
     if (mode) await setMode(mode, { sync: mode !== S.boot.role });
     else { renderTabbar(); render({ keepScroll: false }); }
     if (query.get('new') && canSignUp()) await openWizard();   // кнопка «Создать свой кабинет» в чате

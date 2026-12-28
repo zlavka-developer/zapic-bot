@@ -93,7 +93,8 @@ async def cmd_master(message: Message, state: FSMContext, db: Database, settings
         await db.set_place(uid, settings.own_salon_id)
         settings, _salon = await place_for(db, settings, salon, uid)
     if not settings.can_open_panel(uid):
-        await message.answer(f"{E.lock} " + _("Панель доступна только мастеру."))
+        rows = K.signup_rows(settings) if settings.root.lobby else []
+        await message.answer(f"{E.lock} " + _("Панель доступна только мастеру."), reply_markup=K.kb(*rows) if rows else None)
         return
     if await state.get_state() == BookingForm.phone.state:
         await remove_reply_keyboard(message.bot, message.chat.id)

@@ -14,7 +14,18 @@ from .i18n import DEFAULT_LANG, LANGS, _, use_lang
 log = logging.getLogger(__name__)
 
 
-def description() -> str:
+def description(lobby: bool = False) -> str:
+    if lobby:   # бот для многих мастеров
+        return (
+            _("Онлайн-запись к мастеру за минуту — без переписки в директе.") + "\n\n"
+            + _("Мастеру:") + "\n"
+            + "• " + _("своя ссылка для записи, услуги и график") + "\n"
+            + "• " + _("заявки в Telegram и напоминания клиентам") + "\n\n"
+            + _("Клиенту:") + "\n"
+            + "• " + _("откройте ссылку мастера, выберите услугу и время") + "\n"
+            + "• " + _("бот напомнит о визите") + "\n\n"
+            + _("Нажмите «Старт», чтобы начать.")
+        )
     return (
         _("Онлайн-запись к мастеру за минуту — без переписки в директе.") + "\n\n"
         + "• " + _("Выберите услугу, день и свободное время") + "\n"
@@ -25,7 +36,9 @@ def description() -> str:
     )
 
 
-def short_description() -> str:
+def short_description(lobby: bool = False) -> str:
+    if lobby:
+        return _("Онлайн-запись для мастеров и их клиентов: своя ссылка, график, заявки и напоминания.")
     return _("Онлайн-запись к мастеру 24/7: услуга, день, время — готово. Напоминание за сутки до визита.")
 
 
@@ -46,17 +59,17 @@ def app_button(settings: Settings) -> MenuButtonWebApp | MenuButtonDefault:
     return MenuButtonWebApp(text=_("Приложение"), web_app=WebAppInfo(url=settings.webapp_url))
 
 
-async def setup_profile(bot: Bot) -> None:
+async def setup_profile(bot: Bot, lobby: bool = False) -> None:
     """Команды и описания на всех языках: Telegram покажет их по языку приложения пользователя."""
     for lang in LANGS:
         code = None if lang == DEFAULT_LANG else lang
         with use_lang(lang):
             try:
                 await bot.set_my_commands(commands(), language_code=code)
-                if (await bot.get_my_description(language_code=code)).description != description():
-                    await bot.set_my_description(description(), language_code=code)
-                if (await bot.get_my_short_description(language_code=code)).short_description != short_description():
-                    await bot.set_my_short_description(short_description(), language_code=code)
+                if (await bot.get_my_description(language_code=code)).description != description(lobby):
+                    await bot.set_my_description(description(lobby), language_code=code)
+                if (await bot.get_my_short_description(language_code=code)).short_description != short_description(lobby):
+                    await bot.set_my_short_description(short_description(lobby), language_code=code)
             except TelegramAPIError as e:
                 log.warning("Не удалось обновить профиль бота (%s): %s", lang, e)
 

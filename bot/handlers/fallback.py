@@ -6,6 +6,7 @@ from aiogram import Router
 from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as K
+from .. import texts as T
 from ..config import Settings
 from ..db import Database
 from ..emoji import E
@@ -19,6 +20,9 @@ router = Router(name="fallback")
 async def unknown_message(message: Message, db: Database, settings: Settings) -> None:
     uid = message.from_user.id
     role = await resolve_role(db, settings, uid)
+    if settings.lobby:
+        return await message.answer(T.lobby(message.from_user.first_name, settings.trial_days),
+                                    reply_markup=K.lobby_kb(settings))
     markup = K.role_kb(settings) if role is None else K.master_home_kb() if role == MASTER else K.client_menu(settings, uid)
     await message.answer(f"{E.info} " + _("Я бот онлайн-записи и понимаю кнопки. Выберите, что нужно:"),
                          reply_markup=markup)

@@ -27,7 +27,7 @@ async def resolve_role(db: Database, settings: Settings, user_id: int) -> str | 
         return role
     if settings.demo_mode:
         return None
-    return MASTER if settings.is_admin(user_id) else CLIENT
+    return MASTER if can_be_master(settings, user_id) else CLIENT
 
 
 async def switch_role(db: Database, settings: Settings, user_id: int, role: str) -> bool:

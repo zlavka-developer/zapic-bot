@@ -511,6 +511,76 @@ async def test_pay_support(env, client):
     assert "списали &lt;b&gt;дважды&lt;/b&gt;" in s.texts_to(MASTER_ID)[-1]
 
 
+# ── бот только для мастеров (своего салона нет) ──────────────────────────
+
+LOBBY = {"demo_mode": False, "main_salon": False}
+
+
+async def test_lobby_without_link(env, api):
+    """Пришли без ссылки: записаться некуда, выдуманного салона из salon.py не видно — ни в чате, ни в приложении."""
+    env["dp"]["settings"] = replace(env["settings"], webapp_url="https://app.example", **LOBBY)
+    for uid in (CLIENT, MASTER_ID):   # владелец бота без своего кабинета видит то же самое
+        guest = person(env, uid, "Лена")
+        for text in ("/start", "/book", "/my", "/master", "/role", "/menu", "/demo", "привет"):
+            env["session"].reset()
+            await guest.send(text)
+            said = env["session"].texts_to(uid)[-1]
+            assert "Откройте ссылку, которую прислал мастер" in said and "14 дней" in said, text
+            assert SALON.name not in said
+            urls = [b.web_app.url for b in guest.buttons() if b.web_app]
+            assert urls == ["https://app.example?new=1"], text
+        await guest.send("/settings")
+        await guest.press("Назад")
+        assert "Откройте ссылку" in env["session"].texts_to(uid)[-1]
+
+    app = await api(CLIENT, **LOBBY)
+    boot = await app.get("/bootstrap")
+    assert boot["lobby"] and boot["can_sign_up"] and not boot["can_master"] and not boot["has_demo"]
+    assert boot["services"] == [] and boot["salon"]["name"] == "" and not boot["salon"]["open"] and boot["stats"] is None
+    owner = await (await api(MASTER_ID, **LOBBY)).get("/bootstrap")
+    assert owner["lobby"] and not owner["can_master"]
+    day = working_day(env["settings"]).isoformat()
+    body = {"services": [SALON.services[0].id], "day": day, "start": 720, "name": "Лена", "phone": "+357 99 000000"}
+    resp = await app.http.post("/api/client/bookings", headers=app.headers, json=body)
+    assert resp.status >= 400 and await env["db"].user_bookings(CLIENT, 0) == []
+    await app.put("/place", {"to": "demo"}, status=404)
+
+
+async def test_lobby_signup_and_client(env, api):
+    """Мастер создаёт кабинет, клиент приходит по ссылке — дальше всё как обычно."""
+    env["dp"]["settings"] = replace(env["settings"], webapp_url="https://app.example", **LOBBY)
+    anna = await api(ANNA, **LOBBY)
+    await anna.post("/signup", form("Анна"))
+    boot = await anna.get("/bootstrap")
+    assert not boot["lobby"] and not boot["can_sign_up"] and boot["role"] == "master" and boot["account"]
+    client = person(env, CLIENT, "Лена")
+    await client.send(f"/start {code_of(boot)}")
+    assert "Студия Анна" in env["session"].texts_to(CLIENT)[-1]
+    assert not any(b.web_app and "new=1" in b.web_app.url for b in client.buttons())   # на странице мастера рекламы нет
+    seen = await (await api(CLIENT, **LOBBY)).get("/bootstrap")
+    assert not seen["lobby"] and seen["place"] == boot["place"] and seen["can_sign_up"]
+    await client.send("/master")   # клиент сам оказался мастером — предлагаем создать кабинет
+    assert [b.web_app.url for b in client.buttons() if b.web_app] == ["https://app.example?new=1"]
+
+    await env["db"].set_place(ANNA, 0)   # мастера без открытого места ведём в его кабинет
+    assert (await anna.get("/bootstrap"))["place"] == boot["place"]
+
+
+def test_main_salon_setting(monkeypatch):
+    from bot import config
+    monkeypatch.setattr(config, "load_dotenv", lambda: None)
+    monkeypatch.setenv("BOT_TOKEN", "42:TEST")
+    for name in ("DEMO_MODE", "MASTER_ACCOUNTS", "MAIN_SALON"):
+        monkeypatch.delenv(name, raising=False)
+    assert not config.get_settings().lobby                    # демо
+    monkeypatch.setenv("DEMO_MODE", "false")
+    assert not config.get_settings().lobby                    # бот одного мастера
+    monkeypatch.setenv("MASTER_ACCOUNTS", "true")
+    assert config.get_settings().lobby                        # бот только для аккаунтов
+    monkeypatch.setenv("MAIN_SALON", "true")
+    assert not config.get_settings().lobby
+
+
 # ── прежние данные ───────────────────────────────────────────────────────
 
 

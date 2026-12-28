@@ -16,18 +16,22 @@
   const edge = (d) => `<path class="c-edge" d="${d}" fill="none" stroke="${EDGE}" stroke-width="24" stroke-linejoin="round"/>`;
   const fill = (d) => `<path class="c-fur" d="${d}" fill="#fff"/>`;
   const tail = (inside) => `<g class="c-tail">${inside}</g>`;
-  const eye = (i) => `<g class="c-eye"><path d="${EYE[i]}" fill="${INK}"/><g clip-path="url(#c-iris${i})"><path d="${IRIS[i]}" fill="url(#c-blue)"/>
+  const eye = (i, id = 'c') => `<g class="c-eye"><path d="${EYE[i]}" fill="${INK}"/><g clip-path="url(#${id}-iris${i})"><path d="${IRIS[i]}" fill="url(#${id}-blue)"/>
       <g class="c-pupil"><path d="${SLIT[i]}" fill="none" stroke="#3f8fe6" stroke-opacity="0.75" stroke-width="15"/><path d="${SLIT[i]}" fill="${INK}"/></g></g><path d="${IRIS[i]}" fill="none" stroke="${INK}" stroke-width="1.6"/><path d="${SPOT[i]}" fill="#fff"/></g>`;
   const lids = `<path d="M264 748C296 792 382 806 432 776M676 748C644 792 558 806 508 776M284 772L262 786M318 791L304 810M656 772L678 786M622 791L636 810" fill="none" stroke="${INK}" stroke-width="13" stroke-linecap="round"/>`;
 
+  const defs = (id) => `<defs><linearGradient id="${id}-blue" gradientUnits="userSpaceOnUse" x1="0" y1="716" x2="0" y2="820"><stop offset="0" stop-color="#5596e6"/><stop offset="0.45" stop-color="#78c6fb"/><stop offset="1" stop-color="#b2ecfe"/></linearGradient>
+      <clipPath id="${id}-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="${id}-iris1"><path d="${IRIS[1]}"/></clipPath></defs>`;
+
   // глаза есть и открытые, и закрытые: какие видно, решает класс sleep / awake у карточки (app.css)
   // рамка с запасом под поднятый хвост: Safari обрезает анимацию, которая вышла за рамку
-  const cat = () => `<svg class="cat" viewBox="0 0 900 740" aria-hidden="true"><defs>
-      <linearGradient id="c-blue" gradientUnits="userSpaceOnUse" x1="0" y1="716" x2="0" y2="820"><stop offset="0" stop-color="#5596e6"/><stop offset="0.45" stop-color="#78c6fb"/><stop offset="1" stop-color="#b2ecfe"/></linearGradient>
-      <clipPath id="c-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="c-iris1"><path d="${IRIS[1]}"/></clipPath></defs><g transform="translate(-212 -312)">
+  const cat = () => `<svg class="cat" viewBox="0 0 900 740" aria-hidden="true">${defs('c')}<g transform="translate(-212 -312)">
     <g class="c-body">${tail(edge(TAIL))}${edge(BODY)}${tail(fill(TAIL))}${fill(BODY)}</g>
     <g class="c-head"><g class="c-nod">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/><g class="c-open">${eye(0)}${eye(1)}</g><g class="c-lids">${lids}</g></g></g>
   </g></svg>`;
 
-  window.ZCat = { cat };
+  // одна мордочка — на карточке со ссылкой; свои id, чтобы не спорить с большой кошкой на том же экране
+  const face = () => `<svg class="cat-face" viewBox="222 492 496 416" aria-hidden="true">${defs('f')}${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/>${eye(0, 'f')}${eye(1, 'f')}</svg>`;
+
+  window.ZCat = { cat, face };
 })();

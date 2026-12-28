@@ -205,7 +205,7 @@
   // делаем цвет темнее (step < 0) или светлее, пока он не станет достаточно заметным на карточке
   function visible(rgb, on, step, need) {
     let [h, s, l] = hslOf(rgb), out = rgb;
-    while (contrast(out, on) < need && l > 0 && l < 1) { l = Math.max(0, Math.min(1, l + step)); out = fromHsl(h, s, l); }
+    while (contrast(out, on) < need && (step < 0 ? l > 0 : l < 1)) { l = Math.max(0, Math.min(1, l + step)); out = fromHsl(h, s, l); }
     return out;
   }
 
@@ -215,7 +215,12 @@
     el.textContent = !hex ? '' : [['light', [255, 255, 255], -0.02, 4, 1.5], ['dark', [28, 28, 30], 0.02, 4.5, 2]].map(([scheme, card, step, forText, forButton]) => {
       const button = visible(rgbOf(hex), card, step, forButton);
       const label = contrast(button, [255, 255, 255]) >= 2.8 ? '#fff' : hexOf(mix(button, 0, 0.84));
-      return `[data-scheme="${scheme}"] { --accent: ${hexOf(visible(button, card, step, forText))}; --tint: ${hexOf(button)}; --on-accent: ${label}; }`;
+      // карточка со ссылкой: от этого цвета к соседнему (жёлтый — к оранжевому, а не к кислотному). Белые буквы
+      // на ней должны читаться, белая кнопка — быть видна
+      const white = [255, 255, 255], need = label === '#fff' ? 2.8 : 1.35;
+      const from = visible(button, white, -0.02, need), [h, s, l] = hslOf(from);
+      const to = visible(fromHsl((h + (h > 0.09 && h < 0.3 ? 0.95 : 1.08)) % 1, s, l + (1 - l) * (label === '#fff' ? 0.08 : 0.3)), white, -0.02, need);
+      return `[data-scheme="${scheme}"] { --accent: ${hexOf(visible(button, card, step, forText))}; --tint: ${hexOf(button)}; --on-accent: ${label}; --pass: ${hexOf(from)}, ${hexOf(to)}; }`;
     }).join('\n');
   }
 
@@ -2083,7 +2088,7 @@
     if (sub.state === 'over') return html;
     // пока записей нет — подробно, что делать со ссылкой; потом одной строкой, но всегда на виду
     const started = S.days.some((d) => d.bookings.length) || S.boot.stats.pending;
-    return html + (started ? linkRow(a.link) : `<div class="sec-title">${t('Ссылка для клиентов')}</div>${linkCard(a.link, foldedSteps())}`);
+    return html + (started ? linkRow(a.link) : linkCard(a.link));
   }
 
   function shareLink() {
@@ -2093,27 +2098,43 @@
   }
 
   const bare = (link) => esc(link.replace('https://', ''));
-  // три шага, что делать со ссылкой; кто уже запомнил — сворачивает стрелкой, и так остаётся
+  // три шага, что делать со ссылкой: открываются стрелкой на карточке, выбор запоминается
   const linkSteps = () => steps([t('Скопируйте ссылку и отправьте клиенту: в Instagram, WhatsApp или Telegram'), t('Клиент сам выберет услугу и время'), t('Заявка придёт сюда и в бот. Нажмите «Подтвердить»')]);
-  let howOpen = true;
-  try { howOpen = localStorage.getItem('how') !== 'closed'; } catch (e) { /* хранилище закрыто */ }
-  const foldedSteps = () => `<button class="fold" data-act="toggle-how" aria-expanded="${howOpen}">${t('Как пользоваться ссылкой')}<span class="chev">${icon('chevron', 'ic-sm')}</span></button>
-      <div class="fold-body"><div>${linkSteps()}</div></div>`;
+  let howOpen = false;
+  try { howOpen = localStorage.getItem('how') === 'open'; } catch (e) { /* хранилище закрыто */ }
   function toggleHow(el) {
     haptic.tap();
     howOpen = !howOpen;
-    el.setAttribute('aria-expanded', howOpen);   // без перерисовки экрана: карточка складывается плавно
+    el.setAttribute('aria-expanded', howOpen);
+    el.closest('.linkbox').classList.toggle('how', howOpen);   // без перерисовки экрана: карточка складывается плавно
     try { localStorage.setItem('how', howOpen ? 'open' : 'closed'); } catch (e) { /* хранилище закрыто */ }
   }
 
-  // ссылка крупно: нажали — скопировалась; над ней — зачем она
-  const linkCard = (link, about) => `<div class="group pad linkbox">
-      ${about}
-      <button class="link-url" data-act="copy-link">${icon('link', 'ic-sm')}<span>${bare(link).replace(/start=(.+)$/, 'start=<span>$1</span>')}</span></button>
-      <div class="btn-row"><button class="btn sm primary" data-act="copy-link">${icon('copy', 'ic-sm')}${t('Скопировать')}</button>
-      <button class="btn sm soft" data-act="share-link">${icon('share', 'ic-sm')}${t('Отправить')}</button></div></div>`;
-  const linkRow = (link) => `<div class="group linkrow"><div class="row"><div class="row-main"><div class="row-title">${t('Ссылка для клиентов')}</div><div class="row-sub">${bare(link)}</div></div>
-      <button class="btn sm soft" data-act="copy-link">${t('Скопировать')}</button></div></div>`;
+  // карточка со ссылкой в своём цвете из настроек. Нажали на саму ссылку — тоже скопировалась
+  const PAW = '<path d="M12 11.6c-3 0-5.6 3-5.6 5.6 0 2 1.4 3 3 3 1.1-.3 1.7-.6 2.6-.6s1.5.6 2.6.6c1.6 0 3-1 3-3 0-2.6-2.6-5.6-5.6-5.6z"/><ellipse cx="5" cy="11.2" rx="2" ry="2.7" transform="rotate(-24 5 11.2)"/><ellipse cx="9.2" cy="6.7" rx="2.1" ry="3" transform="rotate(-8 9.2 6.7)"/><ellipse cx="14.8" cy="6.7" rx="2.1" ry="3" transform="rotate(8 14.8 6.7)"/><ellipse cx="19" cy="11.2" rx="2" ry="2.7" transform="rotate(24 19 11.2)"/>';
+  const passUrl = (link) => `<button class="pass-url" data-act="copy-link">${bare(link).replace(/^(.+start=)(.+)$/, '$1<b>$2</b>')}</button>`;
+  const passTop = (link, end) => `<svg class="pass-paw" viewBox="0 0 24 24" aria-hidden="true">${PAW}</svg><div class="pass-top"><span class="pass-face">${window.ZCat.face()}</span>
+        <div class="pass-main"><div class="pass-name">${t('Ссылка для клиентов')}</div>${passUrl(link)}</div>${end}</div>`;
+  // не выше карточки с кошкой; всегда открытые шаги (open) — только в конце регистрации
+  const linkCard = (link, open) => `<div class="group linkbox ${open || howOpen ? 'how' : ''}"><div class="pass">
+        ${passTop(link, open ? '' : `<button class="pass-how" data-act="toggle-how" aria-expanded="${howOpen}" aria-label="${t('Как пользоваться ссылкой')}">${icon('chevron')}</button>`)}
+        <div class="btn-row"><button class="btn pass-copy" data-act="copy-link">${icon('copy', 'ic-sm')}<span>${t('Скопировать')}</span></button>
+        <button class="btn pass-send" data-act="share-link">${icon('share', 'ic-sm')}${t('Отправить')}</button></div></div>
+      <div class="fold-body"><div>${linkSteps()}</div></div></div>`;
+  // записи уже есть — одной строкой
+  const linkRow = (link) => `<div class="group linkbox mini"><div class="pass">${passTop(link, `<button class="pass-round pass-copy" data-act="copy-link" aria-label="${t('Скопировать')}">${icon('copy', 'ic-sm')}</button>
+        <button class="pass-round pass-send" data-act="share-link" aria-label="${t('Отправить')}">${icon('share', 'ic-sm')}</button>`)}</div></div>`;
+
+  // кнопка на пару секунд отвечает галочкой
+  let copiedTimer;
+  function showCopied(el) {
+    const box = el.closest('.linkbox'), btn = box && $('.pass-copy', box);
+    if (!btn) return;
+    const put = (ic, text) => { $('.ic', btn).outerHTML = icon(ic, 'ic-sm'); if ($('span', btn)) $('span', btn).textContent = text; };
+    clearTimeout(copiedTimer);
+    put('check', t('Скопировано'));
+    copiedTimer = setTimeout(() => put('copy', t('Скопировать')), 1800);
+  }
 
   // ── вкладка «Кабинет» ─────────────────────────────────────────────────
 
@@ -2133,7 +2154,7 @@
     const sub = a.subscription;
     const until = { free: t('Бесплатно'), over: t('Закончилась') }[sub.state] || t('до {date}', { date: dm(sub.until) });
     return `<section class="page"><header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Кабинет')}</h1></header>
-      <div class="sec-title first">${t('Ссылка для клиентов')}</div>${linkCard(a.link, `<p class="link-say">${t('Отправляйте её клиентам и поставьте в шапку профиля. По ней человек сразу записывается к вам.')}</p>`)}
+      ${linkCard(a.link)}<p class="fine">${t('Отправляйте её клиентам и поставьте в шапку профиля. По ней человек сразу записывается к вам.')}</p>
       <div class="group own menu">
         ${row('cabinet', 'data-kind="services"', 'scissors', t('Услуги и цены'), a.services.length)}
         ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'))}
@@ -2439,7 +2460,7 @@
   function viewWizardDone() {
     return `<section class="page wiz"><div class="done big"><div class="done-ic">${glyph('check')}</div>
         <h3>${t('Кабинет готов')}</h3><p>${t('Осталось отправить клиентам вашу ссылку.')}</p></div>
-        ${linkCard(W.link, linkSteps())}
+        ${linkCard(W.link, true)}
       </section>
       <div class="cta-bar show wiz-cta"><button class="btn soft" data-act="wiz-finish">${t('Открыть кабинет')}</button></div>`;
   }
@@ -2520,7 +2541,7 @@
     'svc-edit': (el) => editAccountService(Number(el.dataset.id)),
     'subscribe': (el) => subscribe(el),
     'share-link': () => shareLink(),
-    'copy-link': async () => { await copyText(S.boot.account.link); haptic.ok(); toast(t('Ссылка скопирована. Вставьте её в сообщение клиенту.')); },
+    'copy-link': async (el) => { await copyText(S.boot.account.link); haptic.ok(); showCopied(el); toast(t('Ссылка скопирована. Вставьте её в сообщение клиенту.')); },
     'wiz-open': () => openWizard(),
     'wiz-back': () => wizBack(),
     'wiz-next': () => wizNext(),

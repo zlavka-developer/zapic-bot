@@ -26,6 +26,7 @@
   --glass-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 6px 24px rgba(0, 0, 0, 0.1);
   --lens: rgba(118, 118, 128, 0.15);
   --tint: var(--accent);
+  --pass: #1a74f0, #4f9dff;
 }
 [data-scheme="dark"] {
   --bg: #000000;
@@ -49,6 +50,7 @@
   --glass-edge: inset 0 0 0 0.5px rgba(255, 255, 255, 0.13), 0 6px 24px rgba(0, 0, 0, 0.4);
   --lens: rgba(255, 255, 255, 0.13);
   --tint: var(--accent);
+  --pass: #1766d8, #3f8ff5;
 }
 
 :root {
@@ -682,26 +684,40 @@ button.cw { transition: transform 0.2s; }
 .fr select { max-width: 100%; padding: 0 12px; text-overflow: ellipsis; }
 
 .group.pad { padding: 16px; }
-.linkbox .btn { min-width: 0; padding: 0 8px; gap: 6px; }
-.link-say { margin-bottom: 14px; font-size: 15px; line-height: 20px; color: var(--hint); }
-.link-url { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; margin-bottom: 12px; padding: 10px 12px; border: 1.5px dashed var(--accent); border-radius: 14px; color: var(--accent); font-size: 15px; line-height: 21px; font-weight: 600; text-align: center; }
-.link-url span { min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.link-url span span { display: inline-block; max-width: 100%; }
-.link-url .ic { flex: none; }
-.link-url:active { opacity: 0.6; }
-.linkrow { margin-top: 16px; }
-.linkrow .btn { width: auto; flex: none; height: 36px; padding: 0 14px; font-size: 15px; }
-/* шаги под стрелкой: свернул — остались ссылка и кнопки */
-.fold { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: calc(100% + 32px); min-height: 44px; margin: -8px -16px 0; padding: 0 16px; font-size: 16px; line-height: 22px; font-weight: 600; }
-.fold:active { opacity: 0.5; }
-.fold .chev { margin: 0; color: var(--accent); }
-.fold .chev .ic { transform: rotate(90deg); transition: transform 0.3s var(--ease); }
-.fold[aria-expanded="true"] .chev .ic { transform: rotate(-90deg); }
-.fold-body { display: grid; grid-template-rows: 0fr; margin-bottom: 4px; transition: grid-template-rows 0.3s var(--ease); }
+/* карточка со ссылкой: свой цвет, мордочка, лапа; ниже карточки с кошкой. Шаги открывает стрелка */
+.linkbox { margin-top: 16px; }
+.hero + .linkbox { margin-top: 4px; }
+.pass { position: relative; overflow: hidden; padding: 12px; border-radius: var(--radius); background: linear-gradient(115deg, var(--pass)); color: var(--on-accent); }
+.pass::before { content: ""; position: absolute; right: -70px; top: -120px; width: 260px; height: 260px; border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 255, 255, 0.36), transparent); }
+.pass > * { position: relative; }
+.pass > .pass-paw { position: absolute; right: 26px; top: -16px; width: 88px; height: 88px; fill: #fff; opacity: 0.17; transform: rotate(18deg); }
+.pass-top { display: flex; align-items: center; gap: 10px; }
+.pass-face { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, 0.3); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55); }
+.cat-face { width: 34px; display: block; margin-top: -1px; }
+.pass-main { flex: 1; min-width: 0; }
+.pass-name { font-size: 17px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pass-url { display: block; width: 100%; font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pass-url b { font-weight: 600; }
+.pass-how { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin: 0 -8px 0 -6px; }
+.pass-how .ic { width: 20px; height: 20px; transform: rotate(90deg); transition: transform 0.3s var(--ease); }
+.pass-how[aria-expanded="true"] .ic { transform: rotate(-90deg); }
+.pass-url:active, .pass-how:active, .pass-round:active { opacity: 0.6; }
+.pass .btn-row { margin-top: 10px; gap: 8px; }
+.pass .btn { min-width: 0; height: 44px; padding: 0 8px; gap: 7px; font-size: 16px; }
+.pass .pass-copy { background: #fff; color: #14161f; }
+.pass .pass-send { background: rgba(255, 255, 255, 0.22); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.32); color: inherit; }
+.pass-round { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+.mini .pass-top { gap: 8px; }
+.mini .pass-name { font-size: 15px; line-height: 20px; font-weight: 600; }
+.mini .pass-url { font-size: 13px; line-height: 18px; }
+.mini .pass > .pass-paw { display: none; }
+@media (max-width: 360px) { .linkbox .pass-name { font-size: 15px; } }
+@media (max-width: 385px) { .mini .pass-face { display: none; } .mini .pass-main { padding-left: 6px; } }
+.fold-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s var(--ease); }
 .fold-body > div { min-height: 0; overflow: hidden; visibility: hidden; transition: visibility 0.3s; }
-.fold[aria-expanded="true"] + .fold-body { grid-template-rows: 1fr; margin-bottom: 0; }
-.fold[aria-expanded="true"] + .fold-body > div { visibility: visible; }
-.fold-body .steps { padding-top: 6px; }
+.how .fold-body { grid-template-rows: 1fr; }
+.how .fold-body > div { visibility: visible; }
+.fold-body .steps { padding: 14px 16px 0; }
 .steps { margin: 0 0 16px; padding: 0; list-style: none; counter-reset: s; }
 .steps li { position: relative; min-height: 28px; padding: 3px 0 3px 40px; font-size: 16px; line-height: 22px; counter-increment: s; }
 .steps li + li { margin-top: 10px; }

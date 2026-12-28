@@ -15,6 +15,7 @@ from . import keyboards as K
 from . import texts as T
 from .config import Settings
 from .db import Booking, Database
+from .gallery import wanted_photo
 from .i18n import use_lang
 from .locale_mw import user_lang
 from .utils import now_local, unanswered
@@ -51,9 +52,10 @@ async def remove_reply_keyboard(bot: Bot, chat_id: int) -> None:
         log.debug("Не удалось убрать клавиатуру: %s", e)
 
 
-async def safe_send(bot: Bot, chat_id: int, text: str, markup=None) -> Message | None:
+async def safe_send(bot: Bot, chat_id: int, text: str, markup=None, *, silent: bool = False) -> Message | None:
+    """silent — сообщение придёт без звука."""
     try:
-        return await bot.send_message(chat_id, text, reply_markup=markup)
+        return await bot.send_message(chat_id, text, reply_markup=markup, disable_notification=silent or None)
     except TelegramAPIError as e:
         log.warning("Не удалось отправить сообщение в %s: %s", chat_id, e)
         return None
@@ -78,9 +80,10 @@ def master_recipients(settings: Settings, booking: Booking) -> list[tuple[int, b
 
 async def send_master_cards(bot: Bot, db: Database, settings: Settings, booking: Booking) -> None:
     d = today(settings)
+    photo = await wanted_photo(db, settings, booking)
     for chat_id, is_demo in master_recipients(settings, booking):
         async with speaking_to(db, chat_id):
-            msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo),
+            msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo, photo=photo),
                                   K.master_card_kb(booking.id))
         if msg is not None:
             await db.add_master_card(booking.id, chat_id, msg.message_id, is_demo)
@@ -95,11 +98,13 @@ async def refresh_master_cards(bot: Bot, db: Database, settings: Settings, booki
         return
     d = today(settings)
     missed = unanswered(booking, settings.tz)
+    photo = await wanted_photo(db, settings, booking)
     for chat_id, message_id, is_demo in await db.master_cards(booking_id):
         try:
             async with speaking_to(db, chat_id):
                 await bot.edit_message_text(
-                    T.master_card(booking, d, demo_copy=is_demo, missed=missed), chat_id=chat_id, message_id=message_id,
+                    T.master_card(booking, d, demo_copy=is_demo, missed=missed, photo=photo),
+                    chat_id=chat_id, message_id=message_id,
                     reply_markup=K.master_card_kb(booking.id) if booking.status == "pending" and not missed else None,
                 )
         except TelegramAPIError as e:

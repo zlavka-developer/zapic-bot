@@ -87,6 +87,14 @@ class Where(CallbackData, prefix="wh"):
     id: int
 
 
+class Hot(CallbackData, prefix="hot"):
+    """«Освободилось время»: лист ожидания."""
+
+    action: str  # take | leave
+    id: int
+    m: int = -1  # выбранное время, минуты
+
+
 class Rate(CallbackData, prefix="rv"):
     """Отзыв после визита."""
 
@@ -389,6 +397,12 @@ def reminder_soon_kb(booking_id: int) -> InlineKeyboardMarkup:
         [ib(_("Как нас найти"), E.pin, cb=Where(id=booking_id)),
          ib(_("Отменить"), E.cross, cb=Remind(action="no", id=booking_id), style="danger")],
     )
+
+
+def hot_kb(wait_id: int, starts: list[int]) -> InlineKeyboardMarkup:
+    rows: list = chunk([ib(hm(m), cb=Hot(action="take", id=wait_id, m=m), style="success") for m in starts], 3)
+    rows.append([ib(_("Больше не ждать"), E.cross, cb=Hot(action="leave", id=wait_id))])
+    return kb(*rows)
 
 
 def review_kb(booking_id: int) -> InlineKeyboardMarkup:

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import date
 
-from .db import Account, Booking, Review
+from .db import Account, Booking, Review, Wait
 from .emoji import E, by_name
 from .i18n import _, get_lang, plural, tr_title
+from .paws import Paws
 from .salon import Combo, Salon, Service
 from .utils import (
     esc,
@@ -272,10 +273,13 @@ def bad_phone() -> str:
 
 
 def booking_details(s_title: str, price: int, duration: int, day: str, start_min: int,
-                    today: date, name: str | None = None, phone: str | None = None, currency: str = "RUB") -> str:
+                    today: date, name: str | None = None, phone: str | None = None, currency: str = "RUB",
+                    discount: int = 0) -> str:
+    """price — уже со скидкой discount (проценты, карта с лапками)."""
     lines = [
         f"{E.brush} {esc(tr_title(s_title))}",
         f"{E.wallet} {fmt_price(price, currency)} · {E.stopwatch} {fmt_duration(duration)}",
+        *(["🐾 " + _("Скидка {percent}% по карте с лапками", percent=discount)] if discount else []),
         f"{E.calendar} {fmt_date(day, today)}",
         f"{E.clock} {hm(start_min)}–{hm(start_min + duration)}",
     ]
@@ -284,6 +288,11 @@ def booking_details(s_title: str, price: int, duration: int, day: str, start_min
     if phone:
         lines.append(f"{E.phone} {esc(phone)}")
     return "\n".join(lines)
+
+
+def details_of(b: Booking, today: date, contacts: bool = True) -> str:
+    return booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today,
+                           b.client_name if contacts else None, b.phone if contacts else None, b.currency, b.discount)
 
 
 def summary(details: str) -> str:
@@ -306,6 +315,10 @@ def too_many(limit: int) -> str:
         f"{E.hand} " + _("У вас уже {n} активные записи — это максимум.", n=limit) + "\n"
         + _("Отмените одну из них в «Моих записях», чтобы записаться снова.")
     )
+
+
+def too_many_alert(limit: int) -> str:
+    return _("У вас уже {n} активные записи — это максимум. Отмените одну, чтобы записаться снова.", n=limit)
 
 
 def booking_cancelled_by_user() -> str:
@@ -336,12 +349,34 @@ def my_bookings(bookings: list[Booking], today: date) -> str:
 def cancel_ask(b: Booking, today: date) -> str:
     return (
         f"{E.warning} <b>" + _("Отменить запись?") + "</b>\n\n"
-        + booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today, currency=b.currency)
+        + details_of(b, today, contacts=False)
     )
 
 
 def cancelled_ok() -> str:
     return f"{E.trash} " + _("Запись отменена. Время освободилось для других клиентов.")
+
+
+# ── лист ожидания ────────────────────────────────────────────────────────
+
+
+def hot_offer(w: Wait, title: str, today: date) -> str:
+    return (
+        "🔥 <b>" + _("Освободилось время!") + "</b>\n\n"
+        + f"{E.calendar} {fmt_date(w.day, today)}\n{E.brush} {esc(tr_title(title))}\n\n"
+        + _("Об этом узнали все, кто ждал этот день. Кто первый нажмёт на время, тот и записан.")
+    )
+
+
+def hot_missed(w: Wait, today: date) -> str:
+    return (
+        f"{E.pending} <b>" + _("Это время уже заняли") + "</b>\n\n"
+        + _("Вы по-прежнему в листе ожидания на {date}. Освободится ещё — сразу напишу.", date=fmt_date(w.day, today))
+    )
+
+
+def hot_left() -> str:
+    return f"{E.check} " + _("Хорошо, больше не буду писать про этот день.")
 
 
 # ── уведомления клиенту ──────────────────────────────────────────────────
@@ -360,7 +395,7 @@ def address_line(salon: Salon) -> str:
 def client_confirmed(b: Booking, salon: Salon, today: date) -> str:
     return (
         f"{E.verified} <b>" + _("Запись подтверждена!") + "</b>\n\n"
-        + booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today, currency=b.currency) + "\n"
+        + details_of(b, today, contacts=False) + "\n"
         + address_line(salon) + "\n"
         + f"{E.remind} " + _("Напомню о визите за 24 часа. До встречи!") + f" {E.heart}"
     )
@@ -431,10 +466,20 @@ def fmt_rating(avg: float) -> str:
     return text if get_lang() == "en" else text.replace(".", ",")
 
 
-def review_ask(b: Booking, today: date) -> str:
+def paw_line(paws: Paws | None) -> str:
+    """Сколько лапок на карте после визита; пусто — карты нет или она только началась."""
+    if paws is None or not paws.count or paws.booked:
+        return ""
+    if paws.ready:
+        return "🐾 " + _("Карта с лапками заполнена! Следующий визит — со скидкой {percent}%.", percent=paws.percent) + "\n\n"
+    return "🐾 " + _("Кошка поставила вам лапку: {n} из {goal}. На полной карте — скидка {percent}%.",
+                    n=paws.count, goal=paws.goal, percent=paws.percent) + "\n\n"
+
+
+def review_ask(b: Booking, today: date, paws: Paws | None = None) -> str:
     return (
         f"{E.star_filled} <b>" + _("Как прошёл визит?") + "</b>\n\n"
-        + when_line(b, today) + "\n\n"
+        + when_line(b, today) + "\n\n" + paw_line(paws)
         + _("Оцените, пожалуйста, работу мастера от 1 до 5 — это пара секунд, а мастеру очень важно.")
     )
 
@@ -551,27 +596,33 @@ def demo_notice_note() -> str:
     return f"{E.robot} <i>" + _("Демо: такое уведомление получит мастер.") + "</i>\n\n"
 
 
-def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool = False) -> str:
+def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool = False,
+                photo: str | None = None) -> str:
+    """photo — ссылка на работу, которую клиент выбрал кнопкой «Хочу так же»."""
     if b.status == "pending" and not missed:
         head = f"{E.megaphone} <b>" + _("Новая запись #{id}", id=b.id) + "</b>"
     else:
         head = f"{E.note} <b>" + _("Запись #{id}", id=b.id) + "</b>"
     text = (
         f"{head}\n\n"
-        f"{booking_details(b.service_title, b.price, b.duration, b.day, b.start_min, today, currency=b.currency)}\n"
+        f"{details_of(b, today, contacts=False)}\n"
         f"{E.person_circle} {client_link(b)}\n"
-        f"{E.phone} {esc(b.phone)}\n\n"
-        f"{status_line(b, missed)}"
+        f"{E.phone} {esc(b.phone)}\n"
+        + ("🔥 " + _("Из листа ожидания") + "\n" if b.source == "wait" else "")
+        + (f'📸 <a href="{esc(photo)}">' + _("Хочет так же: фото") + "</a>\n" if photo else "")
+        + f"\n{status_line(b, missed)}"
     )
     return (demo_card_note() + text) if demo_copy and b.status == "pending" and not missed else text
 
 
-def master_client_cancelled(b: Booking, today: date) -> str:
+def master_client_cancelled(b: Booking, today: date, told: int = 0) -> str:
+    """told — скольким из листа ожидания уже написали."""
     return (
         f"{E.trash} <b>" + _("Клиент отменил запись #{id}", id=b.id) + "</b>\n\n"
         + f"{fmt_date(b.day, today)}, {hm(b.start_min)}–{hm(b.end_min)} · {esc(tr_title(b.service_title))}\n"
         + f"{E.person_circle} {client_link(b)}\n\n"
         + _("Время снова доступно для записи.")
+        + ("\n🔥 " + _("Уже зову тех, кто ждал этот день: {n}", n=told) if told else "")
     )
 
 
@@ -590,6 +641,14 @@ def my_link(url: str) -> str:
     return (
         f"{E.plane} <b>" + _("Ваша ссылка для клиентов") + f"</b>\n\n{esc(url)}\n\n"
         + _("Отправьте её клиентам и поставьте в шапку профиля. По ней человек сразу попадает на запись к вам.")
+    )
+
+
+def story_ready(url: str) -> str:
+    return (
+        "🔥 <b>" + _("Картинка для сторис готова") + "</b>\n\n"
+        + _("Сохраните её и выложите в сторис. Ссылка для наклейки — нажмите, чтобы скопировать:")
+        + f"\n<code>{esc(url)}</code>"
     )
 
 

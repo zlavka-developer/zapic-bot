@@ -70,8 +70,8 @@ async def on_cancel_yes(cb: CallbackQuery, callback_data: K.My, db: Database, se
     booking = await db.get_booking(callback_data.id)
     if booking is None or booking.user_id != cb.from_user.id:
         return await cb.answer(_("Запись не найдена"), show_alert=True)
-    settings, _salon = await follow(db, settings, salon, booking)
-    if not await cancel_by_client(cb.bot, db, settings, booking):
+    settings, salon = await follow(db, settings, salon, booking)
+    if not await cancel_by_client(cb.bot, db, settings, salon, booking):
         await cb.answer(_("Эта запись уже неактивна"), show_alert=True)
         return await render_my(cb, db, settings)
     await render_my(cb, db, settings, prefix=T.cancelled_ok())

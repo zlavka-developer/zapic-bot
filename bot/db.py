@@ -55,7 +55,10 @@ CREATE TABLE IF NOT EXISTS bookings (
     return_asked  INTEGER NOT NULL DEFAULT 0,  -- позвали записаться снова
     cancel_seen   INTEGER NOT NULL DEFAULT 0,  -- мастер посмотрел отмену клиента в мини-приложении
     salon_id      INTEGER NOT NULL DEFAULT 0,  -- чья запись: masters.id; 0 — салон из bot/salon.py (демо)
-    currency      TEXT NOT NULL DEFAULT 'RUB'  -- валюта цены на момент записи
+    currency      TEXT NOT NULL DEFAULT 'RUB', -- валюта цены на момент записи
+    discount      INTEGER NOT NULL DEFAULT 0,  -- скидка в процентах по карте с лапками; price — уже со скидкой
+    source        TEXT,                        -- wait: клиент из листа ожидания занял освободившееся время
+    photo_id      INTEGER                      -- «Хочу так же»: photos.id
 );
 CREATE INDEX IF NOT EXISTS ix_bookings_day ON bookings(day, status);
 CREATE INDEX IF NOT EXISTS ix_bookings_user ON bookings(user_id, status);
@@ -162,6 +165,46 @@ CREATE TABLE IF NOT EXISTS weekly_breaks (
     breaks   TEXT NOT NULL,
     PRIMARY KEY (owner_id, weekday)
 );
+-- заметки мастера о клиенте; owner_id — как у графика, client — ключ из utils.client_key
+CREATE TABLE IF NOT EXISTS client_notes (
+    owner_id   INTEGER NOT NULL,
+    client     TEXT NOT NULL,
+    note       TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, client)
+);
+-- лист ожидания: клиент ждёт свободное время в занятый день (bot/waitlist.py)
+CREATE TABLE IF NOT EXISTS waitlist (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    salon_id   INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    username   TEXT,
+    name       TEXT NOT NULL,
+    phone      TEXT NOT NULL,
+    day        TEXT NOT NULL,
+    services   TEXT NOT NULL,               -- id услуг через запятую
+    offered    INTEGER NOT NULL DEFAULT 0,  -- 1: про свободное время уже написали; занято снова — опять 0
+    created_at TEXT NOT NULL,
+    UNIQUE (salon_id, user_id, day)
+);
+-- карта с лапками: визит — лапка, на полной карте скидка (bot/paws.py)
+CREATE TABLE IF NOT EXISTS paw_cards (
+    salon_id INTEGER PRIMARY KEY,
+    goal     INTEGER NOT NULL,              -- сколько визитов нужно
+    percent  INTEGER NOT NULL,
+    since    TEXT NOT NULL,                 -- визиты считаем с этого дня
+    active   INTEGER NOT NULL DEFAULT 1
+);
+-- фото работ мастера; name — часть адреса картинки, её не подобрать
+CREATE TABLE IF NOT EXISTS photos (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    salon_id   INTEGER NOT NULL,
+    name       TEXT NOT NULL UNIQUE,
+    service_id INTEGER,
+    data       BLOB NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_photos_salon ON photos(salon_id);
 """
 
 
@@ -193,6 +236,9 @@ class Booking:
     cancel_seen: int = 0
     salon_id: int = 0
     currency: str = "RUB"
+    discount: int = 0
+    source: str | None = None
+    photo_id: int | None = None
 
     @property
     def is_manual(self) -> bool:
@@ -226,6 +272,33 @@ class Review:
     def is_public(self) -> bool:
         """Хорошая оценка с текстом — её показываем другим клиентам."""
         return self.rating >= 4 and bool(self.text)
+
+
+@dataclass(frozen=True)
+class Wait:
+    """Клиент ждёт свободное время в этот день."""
+
+    id: int
+    salon_id: int
+    user_id: int
+    username: str | None
+    name: str
+    phone: str
+    day: str
+    services: str
+    offered: int
+    created_at: str
+
+
+@dataclass(frozen=True)
+class PawCard:
+    """Условия карты с лапками у мастера."""
+
+    salon_id: int
+    goal: int
+    percent: int
+    since: str
+    active: int
 
 
 @dataclass(frozen=True)
@@ -309,6 +382,9 @@ class Database:
             await self.conn.execute("ALTER TABLE bookings ADD COLUMN salon_id INTEGER NOT NULL DEFAULT 0")
         if "currency" not in columns:
             await self.conn.execute("ALTER TABLE bookings ADD COLUMN currency TEXT NOT NULL DEFAULT 'RUB'")
+        for column, kind in (("discount", "INTEGER NOT NULL DEFAULT 0"), ("source", "TEXT"), ("photo_id", "INTEGER")):
+            if column not in columns:
+                await self.conn.execute(f"ALTER TABLE bookings ADD COLUMN {column} {kind}")
         await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_bookings_salon ON bookings(salon_id, day, status)")
         async with self.conn.execute("PRAGMA table_info(users)") as cur:
             columns = {row[1] for row in await cur.fetchall()}
@@ -520,6 +596,10 @@ class Database:
         cur = await self.conn.execute(
             "DELETE FROM master_services WHERE id=? AND salon_id=?", (service_id, salon_id)
         )
+        if cur.rowcount:   # фото остаются, просто уже без услуги
+            await self.conn.execute(
+                "UPDATE photos SET service_id=NULL WHERE service_id=? AND salon_id=?", (service_id, salon_id)
+            )
         return cur.rowcount > 0
 
     async def longest_repeat(self) -> int:
@@ -585,6 +665,9 @@ class Database:
         created_by: int | None = None,
         salon_id: int = 0,
         currency: str = "RUB",
+        discount: int = 0,
+        source: str | None = None,
+        photo_id: int | None = None,
     ) -> int:
         """Создаёт запись. Если время пересекается с другой активной записью — SlotTaken."""
         end_min = start_min + duration
@@ -598,11 +681,12 @@ class Database:
             cur = await self.conn.execute(
                 """INSERT INTO bookings(user_id, username, client_name, phone, service_id, service_title,
                                         price, duration, day, start_min, end_min, status, created_at,
-                                        confirmed_at, updated_at, created_by, salon_id, currency)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        confirmed_at, updated_at, created_by, salon_id, currency,
+                                        discount, source, photo_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (user_id, username, client_name, phone, service_id, service_title, price, duration,
                  day, start_min, end_min, status, now, now if status == "confirmed" else None, now, created_by,
-                 salon_id, currency),
+                 salon_id, currency, discount, source, photo_id),
             )
             booking_id = cur.lastrowid
         return int(booking_id)
@@ -739,6 +823,127 @@ class Database:
                ON CONFLICT(user_id) DO UPDATE SET no_return=excluded.no_return""",
             (user_id, int(value), utc_now_iso()),
         )
+
+    # ── заметки о клиентах ───────────────────────────────────────────────
+
+    async def notes(self, owner_id: int) -> dict[str, str]:
+        async with self.conn.execute("SELECT client, note FROM client_notes WHERE owner_id=?", (owner_id,)) as cur:
+            return {row[0]: row[1] async for row in cur}
+
+    async def set_note(self, owner_id: int, client: str, note: str) -> None:
+        """Пустая заметка удаляется."""
+        if not note:
+            await self.conn.execute("DELETE FROM client_notes WHERE owner_id=? AND client=?", (owner_id, client))
+            return
+        await self.conn.execute(
+            """INSERT INTO client_notes(owner_id, client, note, updated_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(owner_id, client) DO UPDATE SET note=excluded.note, updated_at=excluded.updated_at""",
+            (owner_id, client, note, utc_now_iso()),
+        )
+
+    # ── лист ожидания ────────────────────────────────────────────────────
+
+    async def _waits(self, where: str, params: tuple) -> list[Wait]:
+        async with self.conn.execute(f"SELECT * FROM waitlist WHERE {where} ORDER BY id", params) as cur:
+            return [Wait(**dict(row)) for row in await cur.fetchall()]
+
+    async def wait(self, wait_id: int) -> Wait | None:
+        return next(iter(await self._waits("id=?", (wait_id,))), None)
+
+    async def waits_of_salon(self, salon_id: int, day_from: str, day_to: str) -> list[Wait]:
+        return await self._waits("salon_id=? AND day BETWEEN ? AND ?", (salon_id, day_from, day_to))
+
+    async def waits_of_user(self, user_id: int, salon_id: int, day_from: str) -> list[Wait]:
+        return await self._waits("user_id=? AND salon_id=? AND day>=?", (user_id, salon_id, day_from))
+
+    async def all_waits(self) -> list[Wait]:
+        """Все, кто ждёт, у всех мастеров — только для фоновой проверки."""
+        return await self._waits("1=1", ())
+
+    async def add_wait(self, *, salon_id: int, user_id: int, username: str | None, name: str, phone: str,
+                       day: str, services: str) -> None:
+        await self.conn.execute(
+            """INSERT INTO waitlist(salon_id, user_id, username, name, phone, day, services, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(salon_id, user_id, day) DO UPDATE SET username=excluded.username, name=excluded.name,
+                   phone=excluded.phone, services=excluded.services, offered=0""",
+            (salon_id, user_id, username, name, phone, day, services, utc_now_iso()),
+        )
+
+    async def set_offered(self, wait_id: int, offered: bool) -> bool:
+        """False — уже стояло так же: другая проверка успела раньше, писать второй раз не нужно."""
+        cur = await self.conn.execute(
+            "UPDATE waitlist SET offered=? WHERE id=? AND offered<>?", (int(offered), wait_id, int(offered)))
+        return cur.rowcount > 0
+
+    async def drop_wait(self, wait_id: int, user_id: int) -> bool:
+        cur = await self.conn.execute("DELETE FROM waitlist WHERE id=? AND user_id=?", (wait_id, user_id))
+        return cur.rowcount > 0
+
+    async def drop_wait_for_day(self, salon_id: int, user_id: int, day: str) -> None:
+        await self.conn.execute("DELETE FROM waitlist WHERE salon_id=? AND user_id=? AND day=?", (salon_id, user_id, day))
+
+    async def drop_old_waits(self, before: str) -> None:
+        await self.conn.execute("DELETE FROM waitlist WHERE day<?", (before,))
+
+    # ── карта с лапками ──────────────────────────────────────────────────
+
+    async def paw_card(self, salon_id: int) -> PawCard | None:
+        async with self.conn.execute("SELECT * FROM paw_cards WHERE salon_id=?", (salon_id,)) as cur:
+            row = await cur.fetchone()
+        return PawCard(**dict(row)) if row else None
+
+    async def set_paw_card(self, salon_id: int, goal: int, percent: int, active: bool, today: str) -> None:
+        """Счёт идёт с первого включения: выключили и включили снова — лапки на месте."""
+        await self.conn.execute(
+            """INSERT INTO paw_cards(salon_id, goal, percent, since, active) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(salon_id) DO UPDATE SET goal=excluded.goal, percent=excluded.percent, active=excluded.active""",
+            (salon_id, goal, percent, today, int(active)),
+        )
+
+    async def visits_for_paws(self, salon_id: int, user_id: int, phone: str, since: str) -> list[Booking]:
+        """Визиты одного человека к мастеру. У клиента из Telegram — его записи и те, что мастер добавил сам
+        на его телефон (телефон подтверждён записью у этого мастера). Без Telegram — всё по телефону."""
+        if user_id > 0:
+            whose = """(user_id=? OR (user_id=0 AND phone<>'' AND phone IN
+                       (SELECT phone FROM bookings WHERE salon_id=? AND user_id=? AND status='confirmed')))"""
+            params: tuple = (user_id, salon_id, user_id)
+        elif phone:
+            whose, params = "phone=?", (phone,)
+        else:
+            return []
+        return await self._select(f"salon_id=? AND status IN ('pending','confirmed') AND day>=? AND {whose}",
+                                  (salon_id, since, *params))
+
+    # ── фото работ ───────────────────────────────────────────────────────
+
+    async def photos(self, salon_id: int) -> list[dict]:
+        """Без самих картинок: новые сверху."""
+        async with self.conn.execute(
+            "SELECT id, name, service_id FROM photos WHERE salon_id=? ORDER BY id DESC", (salon_id,)
+        ) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+    async def photo_data(self, name: str) -> bytes | None:
+        async with self.conn.execute("SELECT data FROM photos WHERE name=?", (name,)) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else None
+
+    async def add_photo(self, salon_id: int, name: str, service_id: int | None, data: bytes) -> int:
+        cur = await self.conn.execute(
+            "INSERT INTO photos(salon_id, name, service_id, data, created_at) VALUES (?, ?, ?, ?, ?)",
+            (salon_id, name, service_id, data, utc_now_iso()),
+        )
+        return int(cur.lastrowid)
+
+    async def set_photo_service(self, salon_id: int, photo_id: int, service_id: int | None) -> bool:
+        cur = await self.conn.execute(
+            "UPDATE photos SET service_id=? WHERE id=? AND salon_id=?", (service_id, photo_id, salon_id))
+        return cur.rowcount > 0
+
+    async def delete_photo(self, salon_id: int, photo_id: int) -> bool:
+        cur = await self.conn.execute("DELETE FROM photos WHERE id=? AND salon_id=?", (photo_id, salon_id))
+        return cur.rowcount > 0
 
     # ── отзывы ───────────────────────────────────────────────────────────
 

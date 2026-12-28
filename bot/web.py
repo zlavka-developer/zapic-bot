@@ -13,18 +13,20 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
 from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import BufferedInputFile
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
-from . import accounts, actions, reviews
+from . import accounts, actions, gallery, paws, reviews, slots, waitlist
 from . import texts as T
 from .config import Settings
-from .db import ACTIVE, Booking, Database, SlotTaken
+from .db import ACTIVE, Booking, Database, SlotTaken, Wait
 from .emoji import by_name
 from .i18n import LANG_NAMES, LANGS, _, lang_from_code, reset_lang, set_lang, tr_title
 from .locale_mw import user_lang
@@ -36,7 +38,7 @@ from .schedule import (Schedule, ScheduleError, add_break, is_sandbox, load_sche
 from .timezones import TIMEZONES, options as tz_options, tz_label, utc_offset_minutes, zone
 from .profile import apply_chat_language
 from .ui import today
-from .utils import (CURRENCIES, clean_name, currency_sign, free_windows, minutes_of, normalize_phone, now_local, overlaps,
+from .utils import (CURRENCIES, clean_name, client_key, currency_sign, free_windows, minutes_of, normalize_phone, now_local, overlaps,
                     unanswered)
 
 log = logging.getLogger(__name__)
@@ -47,6 +49,7 @@ DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ALL_STATUSES = ("pending", "confirmed", "declined", "cancelled")
 THEME_MODES = ("light", "dark")   # тема одна, выбирают светлую или тёмную и цвет
 COLOR_RE = re.compile(r"#[0-9a-f]{6}")
+NOTE_LIMIT = 500
 
 
 class ApiError(Exception):
@@ -71,6 +74,8 @@ class Ctx:
     db: Database
     salon: Salon
     bot: Bot
+    notes: dict[str, str] = field(default_factory=dict)    # заметки мастера о клиентах; у клиента всегда пусто
+    photos: dict[int, str] = field(default_factory=dict)   # фото работ: id -> адрес
 
     @property
     def sandbox(self) -> bool:
@@ -86,6 +91,7 @@ DB = web.AppKey("db", Database)
 SETTINGS = web.AppKey("settings", Settings)
 SALON = web.AppKey("salon", Salon)
 ASSET_VERSION = web.AppKey("asset_version", str)
+STORIES = web.AppKey("stories", gallery.Stories)
 CTX = web.RequestKey("ctx", Ctx)
 
 
@@ -122,8 +128,18 @@ async def _body(request: web.Request) -> dict:
     return data
 
 
+def _key(b: Booking) -> str:
+    return client_key(b.client_name, "" if b.is_demo_sample else b.phone)
+
+
 def booking_json(b: Booking, ctx: Ctx) -> dict:
+    """Запись для кабинета мастера: с заметкой, которую клиент не видит."""
     return {
+        "client": _key(b),
+        "note": ctx.notes.get(_key(b), ""),
+        "discount": b.discount,
+        "from_wait": b.source == "wait",
+        "photo": ctx.photos.get(b.photo_id),
         "id": b.id,
         "day": b.day,
         "start": b.start_min,
@@ -247,10 +263,29 @@ Handler = Callable[[web.Request], Awaitable[web.Response]]
 def master_only(handler: Handler) -> Handler:
     """Разделы кабинета мастера: клиенту — 403."""
     async def wrapper(request: web.Request) -> web.Response:
-        if not _ctx(request).can_master:
+        ctx = _ctx(request)
+        if not ctx.can_master:
             raise ApiError(403, _("Кабинет доступен только мастеру"), "forbidden")
+        ctx.notes = await ctx.db.notes(ctx.owner)
+        ctx.photos = {p["id"]: gallery.photo_path(p["name"]) for p in await _photos(ctx)}
         return await handler(request)
     return wrapper
+
+
+async def _photos(ctx: Ctx) -> list[dict]:
+    return await ctx.db.photos(ctx.salon.id) if ctx.salon.id else []
+
+
+def _photos_json(photos: list[dict]) -> list[dict]:
+    return [{"id": p["id"], "url": gallery.photo_path(p["name"]),
+             "service": str(p["service_id"]) if p["service_id"] else None} for p in photos]
+
+
+def paws_json(card: paws.Paws | None) -> dict | None:
+    if card is None:
+        return None
+    return {"goal": card.goal, "percent": card.percent, "count": card.count, "ready": card.ready,
+            "booked": card.booked.day if card.booked else None}
 
 
 # ── общее ────────────────────────────────────────────────────────────────
@@ -306,6 +341,8 @@ async def api_bootstrap(request: web.Request) -> web.Response:
         ],
         "stats": await _stats(ctx) if ctx.can_master else None,
         "reviews": await _reviews_json(ctx),
+        "photos": _photos_json(await _photos(ctx)),
+        "paws": paws_json(await paws.paws_of(ctx.db, s, ctx.uid)),   # карта человека как клиента
     })
 
 
@@ -327,8 +364,13 @@ async def _mine(ctx: Ctx) -> dict | None:
 async def _account_json(ctx: Ctx) -> dict:
     """Кабинет мастера для него самого: ссылка, подписка, профиль и услуги без перевода — как он их написал."""
     account = await ctx.db.account(ctx.salon.id)
+    card = await ctx.db.paw_card(account.id)
     return {
         "link": await accounts.link(ctx.bot, account),
+        "paws": {"active": bool(card and card.active), "goal": card.goal if card else 5,
+                 "percent": card.percent if card else 10,
+                 "goals": list(paws.GOALS), "percents": list(paws.PERCENTS)},
+        "max_photos": gallery.MAX_PHOTOS,
         "subscription": {
             **accounts.subscription(ctx.settings, account),
             "auto": bool(ctx.settings.root.subscription_stars) and await ctx.db.has_payments(account.id),
@@ -512,6 +554,98 @@ async def api_service_delete(request: web.Request) -> web.Response:
     return await _services_json(ctx)
 
 
+async def api_paws(request: web.Request) -> web.Response:
+    """Карта с лапками: включить, число визитов и скидка."""
+    ctx = _ctx(request)
+    try:
+        card = paws.parse(await _body(request))
+    except ValueError as e:
+        raise ApiError(400, str(e)) from None
+    await ctx.db.set_paw_card(ctx.salon.id, today=ctx.today.isoformat(), **card)
+    return _json({"ok": True})
+
+
+# ── картинки: фото работ и сторис ────────────────────────────────────────
+
+
+async def _jpeg(request: web.Request, limit: int) -> bytes:
+    """Картинка телом запроса: приложение само уменьшает её и переводит в JPEG."""
+    try:
+        data = await request.clone(client_max_size=limit).read()
+    except web.HTTPRequestEntityTooLarge:
+        raise ApiError(413, _("Картинка слишком большая")) from None
+    if not gallery.is_jpeg(data):
+        raise ApiError(400, _("Не получилось открыть картинку — попробуйте другую"))
+    return data
+
+
+def _photo_service(ctx: Ctx, value: object) -> int | None:
+    if not value:
+        return None
+    if ctx.salon.service(str(value)) is None:
+        raise ApiError(404, _("Такой услуги нет"))
+    return int(str(value))
+
+
+async def api_photo_add(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    service = _photo_service(ctx, request.query.get("service"))
+    if len(await _photos(ctx)) >= gallery.MAX_PHOTOS:
+        raise ApiError(400, _("Не больше {n} фото — удалите старое, чтобы добавить новое", n=gallery.MAX_PHOTOS))
+    await ctx.db.add_photo(ctx.salon.id, gallery.new_name(), service, await _jpeg(request, gallery.MAX_PHOTO_BYTES))
+    return _json({"photos": _photos_json(await _photos(ctx))})
+
+
+async def api_photo_update(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    service = _photo_service(ctx, (await _body(request)).get("service"))
+    if not await ctx.db.set_photo_service(ctx.salon.id, int(request.match_info["id"]), service):
+        raise ApiError(404, _("Этого фото уже нет"))
+    return _json({"photos": _photos_json(await _photos(ctx))})
+
+
+async def api_photo_delete(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    if not await ctx.db.delete_photo(ctx.salon.id, int(request.match_info["id"])):
+        raise ApiError(404, _("Этого фото уже нет"))
+    return _json({"photos": _photos_json(await _photos(ctx))})
+
+
+async def api_story(request: web.Request) -> web.Response:
+    """Картинка «Свободные окошки»: прислать мастеру в чат (to=chat) или дать ссылку для истории Telegram."""
+    ctx = _ctx(request)
+    data = await _jpeg(request, gallery.MAX_STORY_BYTES)
+    if request.query.get("to") == "chat":
+        account = await ctx.db.account(ctx.salon.id)
+        try:
+            await ctx.bot.send_photo(ctx.uid, BufferedInputFile(data, "zabook.jpg"),
+                                     caption=T.story_ready(await accounts.link(ctx.bot, account)))
+        except TelegramAPIError as e:
+            log.warning("Картинка для сторис не отправлена %s: %s", ctx.uid, e)
+            raise ApiError(502, _("Не получилось прислать картинку. Откройте чат с ботом и нажмите «Начать».")) from None
+        return _json({"ok": True})
+    url = gallery.public_url(ctx.settings, f"/story/{request.app[STORIES].add(data)}.jpg")
+    if url is None:
+        raise ApiError(503, _("Сейчас не получится — пришлите картинку в чат"))
+    return _json({"url": url})
+
+
+def _image(data: bytes | None, cache: str) -> web.Response:
+    """Адрес открыт всем, но имя картинки не подобрать."""
+    if data is None:
+        raise web.HTTPNotFound
+    return web.Response(body=data, content_type="image/jpeg",
+                        headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff"})
+
+
+async def photo_file(request: web.Request) -> web.Response:
+    return _image(await request.app[DB].photo_data(request.match_info["name"]), "public, max-age=31536000, immutable")
+
+
+async def story_file(request: web.Request) -> web.Response:
+    return _image(request.app[STORIES].get(request.match_info["name"]), "no-store")
+
+
 async def api_subscribe(request: web.Request) -> web.Response:
     """Продлить подписку: счёт в Telegram Stars, а если оплата в боте выключена — просьба владельцу бота."""
     ctx = _ctx(request)
@@ -533,15 +667,59 @@ async def api_client_slots(request: web.Request) -> web.Response:
     schedule = await schedule_for(ctx.db, ctx.settings, ctx.salon, ctx.uid)
     if combo.duration > schedule.longest_day:
         raise ApiError(400, _("Столько услуг не поместится в один визит — уберите что-нибудь"))
-    days = await actions.client_slots(ctx.db, ctx.settings, ctx.salon, combo, ctx.uid)
+    days = await slots.client_slots(ctx.db, ctx.settings, ctx.salon, combo, ctx.uid)
+    waiting = {w.day: w.id for w in await _my_waits(ctx)}
     return _json({
-        "days": [{"day": d.isoformat(), "starts": starts, "off": schedule.hours(d) is None} for d, starts in days],
+        "days": [{"day": d.isoformat(), "starts": starts, "off": schedule.hours(d) is None,
+                  "wait": waiting.get(d.isoformat()),   # уже в листе ожидания: номер, чтобы можно было выйти
+                  "can_wait": not starts and slots.can_free_up(ctx.settings, schedule, combo, d)} for d, starts in days],
         "duration": combo.duration, "price": combo.price, "title": tr_title(combo.title),
     })
 
 
+async def _my_waits(ctx: Ctx) -> list[Wait]:
+    return await ctx.db.waits_of_user(ctx.uid, ctx.salon.id, ctx.today.isoformat())
+
+
+async def api_client_wait(request: web.Request) -> web.Response:
+    """«Сообщить, если освободится»: клиент встаёт в лист ожидания на занятый день."""
+    ctx = _ctx(request)
+    body = await _body(request)
+    combo = _combo(ctx, body.get("services"))
+    d = _parse_day(body.get("day"), ctx, ahead=ctx.settings.booking_days - 1)
+    name, phone = await _save_contacts(ctx, body)
+    try:
+        await waitlist.join(ctx.db, ctx.settings, ctx.salon, user_id=ctx.uid, username=ctx.username,
+                            combo=combo, d=d, name=name, phone=phone)
+    except waitlist.CannotWait as e:
+        raise ApiError(409, {
+            "free": _("На этот день уже есть свободное время"),
+            "many": _("Можно ждать не больше {n} дней сразу", n=waitlist.MAX_WAITS),
+        }.get(e.reason, _("В этот день записаться не получится")), e.reason) from None
+    return _json({"ok": True})
+
+
+async def api_client_unwait(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    await ctx.db.drop_wait(int(request.match_info["id"]), ctx.uid)
+    return _json({"ok": True})
+
+
+async def _save_contacts(ctx: Ctx, body: dict) -> tuple[str, str]:
+    name = clean_name(str(body.get("name", "")))
+    if not name:
+        raise ApiError(400, _("Напишите имя — 2–40 букв"))
+    phone = normalize_phone(str(body.get("phone", "")))
+    if phone is None:
+        raise ApiError(400, _("Проверьте номер телефона — например, +7 900 123-45-67"))
+    await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
+    await ctx.db.save_contacts(ctx.uid, name, phone)
+    return name, phone
+
+
 def _client_booking(b: Booking) -> dict:
     return {
+        "discount": b.discount,
         "id": b.id, "day": b.day, "start": b.start_min, "end": b.end_min, "title": tr_title(b.service_title),
         "services": b.service_id.split(","), "price": b.price, "currency": currency_sign(b.currency),
         "duration": b.duration,
@@ -561,7 +739,14 @@ async def api_client_bookings(request: web.Request) -> web.Response:
     return _json({
         "upcoming": [_client_booking(b) for b in upcoming],
         "history": [_client_booking(b) for b in history[:15]],
+        "waits": [{"id": w.id, "day": w.day, "title": _wait_title(ctx, w)} for w in await _my_waits(ctx)],
+        "paws": paws_json(await paws.paws_of(ctx.db, ctx.settings, ctx.uid)),
     })
+
+
+def _wait_title(ctx: Ctx, w: Wait) -> str:
+    combo = ctx.salon.combo(w.services.split(","))
+    return tr_title(combo.title) if combo else ""
 
 
 async def api_client_book(request: web.Request) -> web.Response:
@@ -572,18 +757,14 @@ async def api_client_book(request: web.Request) -> web.Response:
     start = body.get("start")
     if not isinstance(start, int):
         raise ApiError(400, _("Выберите время"))
-    name = clean_name(str(body.get("name", "")))
-    if not name:
-        raise ApiError(400, _("Напишите имя — 2–40 букв"))
-    phone = normalize_phone(str(body.get("phone", "")))
-    if phone is None:
-        raise ApiError(400, _("Проверьте номер телефона — например, +7 900 123-45-67"))
-    await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
-    await ctx.db.save_contacts(ctx.uid, name, phone)
+    photo_id = body.get("photo")   # «Хочу так же»; чужого или удалённого фото у этого мастера нет — запишем без него
+    if photo_id not in {p["id"] for p in await _photos(ctx)}:
+        photo_id = None
+    name, phone = await _save_contacts(ctx, body)
     try:
         booking = await actions.book_as_client(
             ctx.bot, ctx.db, ctx.settings, ctx.salon, user_id=ctx.uid, username=ctx.username,
-            combo=combo, d=d, start=start, name=name, phone=phone, confirm_in_chat=True,
+            combo=combo, d=d, start=start, name=name, phone=phone, confirm_in_chat=True, photo_id=photo_id,
         )
     except actions.TooMany:
         limit = ctx.settings.max_active_per_user
@@ -601,7 +782,7 @@ async def api_client_cancel(request: web.Request) -> web.Response:
     booking = await ctx.db.get_booking(int(request.match_info["id"]))
     if booking is None or booking.user_id != ctx.uid or booking.salon_id != ctx.salon.id:
         raise ApiError(404, _("Запись не найдена"))
-    if not await actions.cancel_by_client(ctx.bot, ctx.db, ctx.settings, booking):
+    if not await actions.cancel_by_client(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking):
         raise ApiError(409, _("Эта запись уже неактивна"))
     return _json({"booking": _client_booking(await ctx.db.get_booking(booking.id))})
 
@@ -622,6 +803,8 @@ async def api_days(request: web.Request) -> web.Response:
     everyone = await ctx.db.bookings_between(d_from.isoformat(), d_to.isoformat(), salon_id=ctx.salon.id)
     visible = await ctx.db.bookings_between(d_from.isoformat(), d_to.isoformat(), ctx.scope, salon_id=ctx.salon.id)
     visible_ids = {b.id for b in visible}
+    waits = [w for w in await ctx.db.waits_of_salon(ctx.salon.id, d_from.isoformat(), d_to.isoformat())
+             if ctx.scope is None or w.user_id == ctx.scope]
     now = now_local(ctx.settings.tz)
     step = ctx.settings.slot_step
 
@@ -654,6 +837,7 @@ async def api_days(request: web.Request) -> web.Response:
             "free": [list(x) for x in free],
             "clients": len(clients),
             "revenue": sum(b.price for b in clients),
+            "waiting": [w.name for w in waits if w.day == iso],
         })
     return _json({"days": days, "stats": await _stats(ctx)})
 
@@ -687,7 +871,7 @@ async def api_booking_action(request: web.Request) -> web.Response:
     if action in ("confirm", "decline"):
         changed = await actions.decide(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking, action == "confirm")
     elif action == "cancel":
-        changed = await actions.cancel_by_master(ctx.bot, ctx.db, ctx.settings, booking)
+        changed = await actions.cancel_by_master(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking)
     else:
         raise ApiError(404, _("Неизвестное действие"))
     booking = await ctx.db.get_booking(booking.id)
@@ -745,17 +929,20 @@ async def api_clients(request: web.Request) -> web.Response:
     """Клиенты из истории записей: контакты, число визитов, сумма, ближайший визит."""
     ctx = _ctx(request)
     d0 = ctx.today.isoformat()
+    card = await paws.active_card(ctx.db, ctx.settings)
     clients: dict[str, dict] = {}
+    visits: dict[str, list[Booking]] = {}   # для карты с лапками
     for b in await ctx.db.bookings_in_scope(ctx.scope, ALL_STATUSES, ctx.salon.id):
-        digits = re.sub(r"\D", "", b.phone)
-        key = f"p{digits}" if digits and not b.is_demo_sample else f"n{b.client_name.lower()}"
+        key = _key(b)
         c = clients.setdefault(key, {
             "key": key, "name": b.shown_name, "phone": b.phone, "username": b.username,
             "telegram": False, "visits": 0, "spent": 0, "last": None, "next": None, "sample": b.is_demo_sample,
-            "history": [],
+            "history": [], "note": ctx.notes.get(key, ""),
         })
         c["username"] = c["username"] or b.username
         c["telegram"] = c["telegram"] or b.user_id > 0
+        if b.status in ACTIVE:
+            visits.setdefault(key, []).append(b)
         if b.status in ACTIVE and not unanswered(b, ctx.settings.tz):   # без ответа — визита не было
             c["visits"] += 1
             c["spent"] += b.price
@@ -766,8 +953,24 @@ async def api_clients(request: web.Request) -> web.Response:
                 c["last"] = b.day
         if len(c["history"]) < 20:
             c["history"].append(booking_json(b, ctx))
+    if card:
+        now = paws.now_key(ctx.settings)
+        for key, c in clients.items():
+            c["paws"] = paws_json(paws.count(card, visits.get(key, ()), now))
     result = sorted(clients.values(), key=lambda c: (c["next"] is None, c["name"].lower()))
     return _json({"clients": result})
+
+
+async def api_note(request: web.Request) -> web.Response:
+    """Заметка о клиенте: аллергия, любимая форма, номер цвета. Видит только мастер."""
+    ctx = _ctx(request)
+    body = await _body(request)
+    client, note = body.get("client"), body.get("note")
+    if not isinstance(client, str) or not re.fullmatch(r"p\d{5,15}|n.{1,60}", client) or not isinstance(note, str):
+        raise ApiError(400, _("Неверный запрос"))
+    note = note.strip()[:NOTE_LIMIT]
+    await ctx.db.set_note(ctx.owner, client, note)
+    return _json({"client": client, "note": note})
 
 
 async def api_schedule(request: web.Request) -> web.Response:
@@ -863,7 +1066,7 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 def _asset_version() -> str:
     """Меняется при каждом изменении файлов приложения — Telegram не покажет старую версию из кэша."""
     digest = hashlib.sha1()
-    for name in ("app.js", "app.css", "cat.js", "scene.js", "i18n.js"):
+    for name in ("app.js", "app.css", "cat.js", "scene.js", "story.js", "i18n.js"):
         digest.update((WEBAPP_DIR / name).read_bytes())
     return digest.hexdigest()[:10]
 
@@ -880,10 +1083,13 @@ async def health(request: web.Request) -> web.Response:
 def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> web.Application:
     app = web.Application(middlewares=[api_middleware], client_max_size=64 * 1024)
     app[BOT], app[DB], app[SETTINGS], app[SALON], app[ASSET_VERSION] = bot, db, settings, salon, _asset_version()
+    app[STORIES] = gallery.Stories()
     r = app.router
     r.add_get("/", index)
     r.add_get("/health", health)
     r.add_static("/static", WEBAPP_DIR, append_version=False)
+    r.add_get(r"/photo/{name:[\w-]+}.jpg", photo_file)
+    r.add_get(r"/story/{name:[\w-]+}.jpg", story_file)
     r.add_get("/api/bootstrap", api_bootstrap)
     r.add_put("/api/role", api_role)
     r.add_put("/api/settings", api_settings)
@@ -896,8 +1102,15 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_post("/api/account/services", account_only(api_service_add))
     r.add_put(r"/api/account/services/{id:\d+}", account_only(api_service_update))
     r.add_delete(r"/api/account/services/{id:\d+}", account_only(api_service_delete))
+    r.add_put("/api/account/paws", account_only(api_paws))
+    r.add_post("/api/account/photos", account_only(api_photo_add))
+    r.add_put(r"/api/account/photos/{id:\d+}", account_only(api_photo_update))
+    r.add_delete(r"/api/account/photos/{id:\d+}", account_only(api_photo_delete))
+    r.add_post("/api/account/story", account_only(api_story))
     # клиент
     r.add_get("/api/client/slots", api_client_slots)
+    r.add_post("/api/client/waits", api_client_wait)
+    r.add_delete(r"/api/client/waits/{id:\d+}", api_client_unwait)
     r.add_get("/api/client/bookings", api_client_bookings)
     r.add_post("/api/client/bookings", api_client_book)
     r.add_post(r"/api/client/bookings/{id:\d+}/cancel", api_client_cancel)
@@ -909,6 +1122,7 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_get("/api/slots", master_only(api_slots))
     r.add_post("/api/bookings", master_only(api_create_booking))
     r.add_get("/api/clients", master_only(api_clients))
+    r.add_put("/api/clients/note", master_only(api_note))
     r.add_get("/api/schedule", master_only(api_schedule))
     r.add_put("/api/schedule/weekly", master_only(api_schedule_weekly))
     r.add_put("/api/schedule/day", master_only(api_schedule_day))

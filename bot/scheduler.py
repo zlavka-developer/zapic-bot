@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,13 +15,15 @@ from . import keyboards as K
 from . import texts as T
 from .config import Settings
 from .accounts import subscription
-from .db import Booking, Database, SlotTaken
+from .db import Booking, Database, SlotTaken, Wait
+from .paws import paws_of
 from .places import open_account
 from .salon import Salon
 from .schedule import load_schedule, owner_for
 from .timezones import resolve_tz
 from .ui import safe_send, speaking_to
 from .utils import free_starts, now_local, start_dt
+from .waitlist import offer
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +38,7 @@ class _Places:
         self.salons: dict[int, tuple[Settings, Salon] | None] = {0: (self.settings, salon)}
         self.zones: dict[int, ZoneInfo] = {}
 
-    async def of(self, b: Booking) -> tuple[Salon, ZoneInfo] | None:
+    async def of(self, b: Booking | Wait) -> tuple[Salon, ZoneInfo] | None:
         if b.salon_id not in self.salons:
             account = await self.db.account(b.salon_id)
             self.salons[b.salon_id] = await open_account(self.db, self.settings, account) if account else None
@@ -47,6 +50,11 @@ class _Places:
         if owner not in self.zones:
             self.zones[owner] = await resolve_tz(self.db, settings, owner)
         return salon, self.zones[owner]
+
+    async def opened(self, b: Booking | Wait) -> tuple[Settings, Salon] | None:
+        """Настройки места целиком, уже с нужным часовым поясом."""
+        place = await self.of(b)
+        return (replace(self.salons[b.salon_id][0], tz=place[1]), place[0]) if place else None
 
 
 async def send_due_reminders(bot: Bot, db: Database, settings: Settings, salon: Salon,
@@ -138,8 +146,9 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
             if not _awake(now.astimezone(tz)):
                 continue
             await db.mark(b.id, "review_asked")
+            card = await paws_of(db, (await places.opened(b))[0], b.user_id)
             async with speaking_to(db, b.user_id):
-                text, markup = T.review_ask(b, now.astimezone(tz).date()), K.review_kb(b.id)
+                text, markup = T.review_ask(b, now.astimezone(tz).date(), card), K.review_kb(b.id)
             if await safe_send(bot, b.user_id, text, markup):
                 sent += 1
 
@@ -172,6 +181,20 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
     if sent:
         log.info("Отправлено сообщений после визита: %s", sent)
     return sent
+
+
+async def check_waitlist(bot: Bot, db: Database, settings: Settings, salon: Salon,
+                         now: datetime | None = None) -> int:
+    """Время могло появиться и без отмены: мастер открыл день или добавил часы. Отмены пишут сами, сразу."""
+    now = now or now_local(settings.tz)
+    await db.drop_old_waits((now.date() - timedelta(days=1)).isoformat())
+    places = _Places(db, settings, salon)
+    told = 0
+    for w in await db.all_waits():
+        place = await places.opened(w)
+        if place is not None:
+            told += await offer(bot, db, *place, [w])
+    return told
 
 
 async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
@@ -242,6 +265,7 @@ async def background_loop(bot: Bot, db: Database, settings: Settings, salon: Sal
                 await seed_demo_bookings(db, settings, salon)
             await send_due_reminders(bot, db, settings, salon)
             await send_after_visit(bot, db, settings, salon)
+            await check_waitlist(bot, db, settings, salon)
             await send_subscription_notices(bot, db, settings)
         except asyncio.CancelledError:
             raise

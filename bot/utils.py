@@ -312,6 +312,12 @@ def normalize_phone(raw: str) -> str | None:
     return "+" + digits
 
 
+def client_key(name: str, phone: str) -> str:
+    """Один человек в списке клиентов: по телефону, а если его нет — по имени."""
+    digits = re.sub(r"\D", "", phone)
+    return f"p{digits}" if digits else f"n{name.lower()}"
+
+
 def clean_name(raw: str) -> str | None:
     name = " ".join((raw or "").split())
     if not 2 <= len(name) <= 40 or name.startswith("/"):

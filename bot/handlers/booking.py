@@ -11,12 +11,14 @@ from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as K
 from .. import texts as T
-from ..actions import Closed, TooMany, available_days, available_starts, book_as_client
+from ..actions import Closed, TooMany, book_as_client
 from ..config import Settings
 from ..db import Database, SlotTaken
 from ..places import follow
+from ..paws import discount_for, with_discount
 from ..salon import Combo, Salon
 from ..schedule import schedule_for
+from ..slots import available_days, available_starts
 from ..ui import remove_reply_keyboard, show, today
 from ..utils import clean_name, normalize_phone
 from ..i18n import _, variants
@@ -53,12 +55,13 @@ async def show_times(event, state: FSMContext, db: Database, settings: Settings,
     await show(event, (prefix + "\n\n" + text) if prefix else text, K.times_kb(starts))
 
 
-async def show_summary(event, state: FSMContext, settings: Settings, salon: Salon) -> None:
+async def show_summary(event, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
     data = await state.get_data()
     combo = salon.combo(data.get("service_ids", []))
+    percent = await discount_for(db, settings, event.from_user.id)
     details = T.booking_details(
-        combo.title, combo.price, combo.duration, data["day"], data["start"],
-        today(settings), data["name"], data["phone"], combo.currency,
+        combo.title, with_discount(combo.price, percent), combo.duration, data["day"], data["start"],
+        today(settings), data["name"], data["phone"], combo.currency, percent,
     )
     await show(event, T.summary(details), K.summary_kb())
 
@@ -208,7 +211,7 @@ async def on_use_saved(cb: CallbackQuery, state: FSMContext, db: Database, setti
     if combo is None or not (user and user.name and user.phone):
         return await expired(cb, state, salon)
     await state.update_data(name=user.name, phone=user.phone)
-    await show_summary(cb, state, settings, salon)
+    await show_summary(cb, state, db, settings, salon)
     await cb.answer()
 
 
@@ -268,7 +271,7 @@ async def on_phone(message: Message, state: FSMContext, db: Database, settings: 
     await state.update_data(phone=phone)
     await state.set_state(None)
     await remove_reply_keyboard(message.bot, message.chat.id)
-    await show_summary(message, state, settings, salon)
+    await show_summary(message, state, db, settings, salon)
 
 
 @router.message(BookingForm.phone)
@@ -304,11 +307,7 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
         return await cb.answer()
 
     await state.clear()
-    details = T.booking_details(
-        booking.service_title, booking.price, booking.duration, booking.day, booking.start_min,
-        today(settings), booking.client_name, booking.phone, booking.currency,
-    )
-    await show(cb, T.booking_sent(details), K.after_booking_kb())
+    await show(cb, T.booking_sent(T.details_of(booking, today(settings))), K.after_booking_kb())
     await cb.answer(_("Заявка отправлена мастеру"))
 
 

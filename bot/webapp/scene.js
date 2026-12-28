@@ -170,25 +170,30 @@
   const CHIP = 'M0 2.4L8 1L9 6.4L1 7.8Z', SPARK = 'M5 0C5.6 3.2 6.8 4.4 10 5C6.8 5.6 5.6 6.8 5 10C4.4 6.8 3.2 5.6 0 5C3.2 4.4 4.4 3.2 5 0Z';
   const JOY = ['#ffffff', '#ffc4dc', '#fff0b3', '#d6ccff', '#ffffff', '#ffb3cf'];
   const spark = (x, y, s, d) => `<svg class="sp-spark" viewBox="0 0 10 10" style="${at(x, y, `width:${s}%;animation-delay:-${d}s;`)}"><path d="${SPARK}" fill="#fff6c9"/></svg>`;
-  // гирлянда: две дуги, на них флажки нежных цветов с белым краем и сердечком, звёздочкой или горошком
-  const HEART = 'M0 9.6C-4.6 6.6 -3.6 3.6 -1.6 3.9C-0.7 4 -0.2 4.6 0 5.2C0.2 4.6 0.7 4 1.6 3.9C3.6 3.6 4.6 6.6 0 9.6Z', STAR = 'M0 3.2L1 5.4L3.3 5.6L1.6 7.1L2.1 9.4L0 8.2L-2.1 9.4L-1.6 7.1L-3.3 5.6L-1 5.4Z';
+  // гирлянда: одна лента дугой, к ней в ряд пришиты флажки. Верх каждого повторяет изгиб ленты и не двигается,
+  // кончик смотрит вниз; ветер пробегает по всем по очереди и качает только кончики
+  const HEART = 'M0 8.8C-4.4 6 -3.5 3.1 -1.5 3.4C-0.7 3.5 -0.2 4 0 4.6C0.2 4 0.7 3.5 1.5 3.4C3.5 3.1 4.4 6 0 8.8Z', STAR = 'M0 2.6L1 4.8L3.3 5L1.6 6.5L2.1 8.8L0 7.6L-2.1 8.8L-1.6 6.5L-3.3 5L-1 4.8Z';
   const FLAGS = [['#ff9cc2', '#fff'], ['#fff3c4', '#ffb52e'], ['#b9a8ff', '#fff'], ['#ffffff', '#ff7fae'], ['#8fe3d6', '#fff']];
-  const flag = (x, y, turn, i) => { const [cloth, mark] = FLAGS[i % FLAGS.length];
-    return `<g transform="translate(${f1(x)} ${f1(y)}) rotate(${f1(turn)})"><g class="sp-flag" style="animation-delay:-${f1((i * 0.37) % 2.4)}s">${fill('M-8.4 0H8.4L1.7 15.2Q0 17.8 -1.7 15.2Z', cloth, ` stroke="${cloth}" stroke-width="1.4" stroke-linejoin="round"`)}
-      ${fill('M0 0H8.4L1.7 15.2Q0.9 16.6 0 16.6Z', '#3b2a78', ' opacity="0.07"')}${i % 3 === 2 ? dot(0, 6.4, 1.9, mark) : fill(i % 3 ? STAR : HEART, mark)}${line('M-8.4 0.4H8.4', '#ffffff', 2)}</g></g>`; };
-  const swag = (x0, x1, y0, y1, sag, n, from) => { const at = (t) => [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + 4 * sag * t * (1 - t)];
-    return line(`M${x0} ${y0}Q${(x0 + x1) / 2} ${(y0 + y1) / 2 + 2 * sag} ${x1} ${y1}`, '#ffffff', 1.4, ' opacity="0.9"')
-      + Array.from({ length: n }, (_, i) => { const t = (i + 0.5) / n, [x, y] = at(t), [a, b] = [at(t - 0.02), at(t + 0.02)]; return flag(x, y, Math.atan2(b[1] - a[1], b[0] - a[0]) * 57.3, i + from); }).join(''); };
+  const swag = (x0, x1, y0, y1, sag, n, from) => {
+    const y = (x) => { const t = (x - x0) / (x1 - x0); return y0 + (y1 - y0) * t + 4 * sag * t * (1 - t); }, step = (x1 - x0) / n, half = step / 2 - 0.9;
+    const flag = (i) => { const x = x0 + step * (i + 0.5), top = y(x), l = f1(y(x - half) - top), r = f1(y(x + half) - top), [cloth, mark] = FLAGS[(i + from) % FLAGS.length];
+      return `<g transform="translate(${f1(x)} ${f1(top)})"><g class="sp-flag" style="animation-delay:-${f1(6 - (i + from) * 0.24)}s">${fill(`M${-half} ${l}Q0 ${f1(-(l + r) / 2)} ${half} ${r}L1.6 14.4Q0 16.6 -1.6 14.4Z`, cloth)}
+        ${fill(`M0 0L${half} ${r}L1.6 14.4Q0.9 15.5 0 15.5Z`, '#3b2a78', ' opacity="0.06"')}${(i + from) % 3 === 2 ? dot(0, 5.8, 1.8, mark) : fill((i + from) % 3 ? STAR : HEART, mark)}</g></g>`; };
+    const tape = `M${x0} ${y0}Q${(x0 + x1) / 2} ${(y0 + y1) / 2 + 2 * sag} ${x1} ${y1}`;
+    return Array.from({ length: n }, (_, i) => flag(i)).join('') + line(tape, '#2a5fa8', 3.4, ' opacity="0.16" transform="translate(0 0.9)"') + line(tape, '#ffffff', 3);
+  };
+  // бантик там, где лента приколота
+  const bow = (x, y) => `<g transform="translate(${x} ${y})">${fill('M0 0C-3 -5 -10 -5.4 -9.4 0C-10 5 -3 4.6 0 0ZM0 0C3 -5 10 -5.4 9.4 0C10 5 3 4.6 0 0Z', '#ff8fbb')}${fill('M-0.6 0.6L-5 8.6L-1.8 7.6L0 3L1.8 7.6L5 8.6L0.6 0.6Z', '#ff78ab')}${dot(0, 0, 2.1, '#ffd0e2')}</g>`;
   const bolt = (x, y, s, d) => `<svg class="sp-bolt" viewBox="0 0 20 34" style="${at(x, y, `width:${s}%;animation-delay:-${d}s;`)}"><path d="M12 1L2 19H9L6 33L18 13H11L15 1Z" fill="#ffe27a" stroke="#ffe27a" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
   const SPECIAL = {
     party: {
       back: '#2388ea, #4fb2fb 50%, #a8e2ff',
       behind: () => `<i class="sp-rays" style="${at(300, 80)}"></i>${clouds([[1, 20, 60, 1, 0.35], [0, 150, 40, 0.8, 0.3], [2, 330, 46, 1.2, 0.5]], ['#ffffff', '#e4f5ff'])}
-        ${layer('sp-flags', swag(200, 408, 3, 7, 8, 9, 4))}
+        ${layer('sp-flags', swag(200, 410, 5, 4, 8, 10, 10))}
         ${layer('', soft('M178 150C176 137 190 130 202 133C205 122 224 119 233 128C243 117 266 118 272 128C282 118 304 119 310 129C320 119 342 120 346 131C358 124 374 128 376 137C390 134 404 140 404 150Z', ['#ffffff', '#d3edff']))}
         ${spark(206, 52, 3.4, 0.4)}${spark(170, 116, 2.6, 1.3)}${spark(20, 132, 2.6, 2.1)}${falling(10, JOY, CHIP, 2.1)}`,
       // левая дуга — поверх дымки, что под буквами: иначе флажки тускнеют
-      front: () => layer('sp-flags', swag(-8, 200, 7, 3, 8, 9, 0) + dot(200, 3, 2.6, '#fff')) + falling(7, [...JOY].reverse(), PETAL, 2.4),
+      front: () => layer('sp-flags', swag(-10, 200, 4, 5, 8, 10, 0) + bow(200, 5.6)) + falling(7, [...JOY].reverse(), PETAL, 2.4),
       mood: { light: ['#d2ecff', '#a5d9ff', '#bfeaf9', '#b9dcff', '#d5e6ff'], dark: ['#0c2440', '#134a80', '#124f66', '#1a4078', '#1b3a70'] },
     },
     alert: {

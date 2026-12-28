@@ -632,7 +632,7 @@ button.cw { transition: transform 0.2s; }
 .sp-ring { width: 74%; aspect-ratio: 1; margin: -37% 0 0 -37%; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.75); background: rgba(255, 255, 255, 0.1); animation: sp-ring 3.3s ease-out infinite; }
 .sp-bolt { overflow: visible; animation: sp-bolt 3.4s linear infinite; }
 @keyframes sp-turn { to { transform: rotate(360deg); } }
-@keyframes sp-flag { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+@keyframes sp-flag { 0%, 100% { transform: skewX(-9deg); } 50% { transform: skewX(9deg); } }
 @keyframes sp-ring { 0% { transform: scale(0.25); opacity: 0.8; } 100% { transform: scale(1.15); opacity: 0; } }
 @keyframes sp-bolt { 0%, 38%, 100% { opacity: 0; transform: scale(0.9); } 42%, 46% { opacity: 1; transform: scale(1.08); } 50% { opacity: 0.25; } 54%, 74% { opacity: 1; transform: scale(1); } 84% { opacity: 0; } }
 @keyframes sc-drift { to { transform: translateX(-50%); } }

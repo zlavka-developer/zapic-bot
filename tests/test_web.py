@@ -471,12 +471,15 @@ def test_mini_app_files_agree():
         assert f"['{theme}', () =>" in js
         assert theme == "blue" or css.count(f'[data-theme="{theme}"]') == 2, theme
     assert css.count(".cw {") >= 1 and "window.ZCat" in (WEBAPP_DIR / "cat.js").read_text() and "/static/cat.js" in (WEBAPP_DIR / "index.html").read_text()
-    # пейзажи виджета: у каждого места и времени суток есть все слои
-    for hour in ("morning", "day", "evening", "night"):
-        assert (WEBAPP_DIR / "scene" / f"meadow-{hour}-front.webp").exists()
-        for place in ("meadow", "sea"):
-            for layer in ("sky", "clouds", "land"):
-                assert (WEBAPP_DIR / "scene" / f"{place}-{hour}-{layer}.webp").stat().st_size < 90_000
+    # пейзажи виджета: у каждого места есть рисунок и краски на утро, день, вечер и ночь
+    scene = (WEBAPP_DIR / "scene.js").read_text()
+    places = re.findall(r"'(\w+)'", re.search(r"const SCENES = \[(.*?)\]", scene)[1])
+    paints, drawings = scene.split("const PLACE = {")
+    assert len(places) == 4 and "/static/scene.js" in (WEBAPP_DIR / "index.html").read_text()
+    for place in places:
+        block = re.search(rf"(?ms)^    {place}: \{{\n(.*?)^    \}},", paints)[1]
+        assert re.findall(r"(?m)^      (\w+): \{ sky:", block) == ["morning", "day", "evening", "night"], place
+        assert re.search(rf"(?m)^    {place}: \(c, time\) =>", drawings), place
     keys = {k.replace("\\'", "'") for k in re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", js)}
     uk, en = i18n[:i18n.index("  en: {")], i18n[i18n.index("  en: {"):]
     for catalog in (uk, en):

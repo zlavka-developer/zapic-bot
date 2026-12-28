@@ -360,6 +360,7 @@ async def _account_json(ctx: Ctx) -> dict:
         "paws": {"active": bool(card and card.active), "goal": card.goal if card else 5,
                  "percent": card.percent if card else 10,
                  "goals": list(paws.GOALS), "percents": list(paws.PERCENTS)},
+        "story": await ctx.db.story_style(account.id),
         "subscription": {
             **accounts.subscription(ctx.settings, account),
             "auto": bool(ctx.settings.root.subscription_stars) and await ctx.db.has_payments(account.id),
@@ -587,6 +588,13 @@ async def api_story(request: web.Request) -> web.Response:
     if url is None:
         raise ApiError(503, _("Сейчас не получится — пришлите картинку в чат"))
     return _json({"url": url})
+
+
+async def api_story_style(request: web.Request) -> web.Response:
+    """Запомнить вид картинки: в следующий раз она сразу будет такой."""
+    ctx = _ctx(request)
+    await ctx.db.set_story_style(ctx.salon.id, accounts.parse_story_style(await _body(request)))
+    return _json({"ok": True})
 
 
 def _image(data: bytes | None, cache: str) -> web.Response:
@@ -1020,6 +1028,8 @@ def _asset_version() -> str:
     digest = hashlib.sha1()
     for name in ("app.js", "app.css", "cat.js", "scene.js", "story.js", "i18n.js"):
         digest.update((WEBAPP_DIR / name).read_bytes())
+    for font in sorted((WEBAPP_DIR / "fonts").glob("*.woff2")):
+        digest.update(font.read_bytes())
     return digest.hexdigest()[:10]
 
 
@@ -1055,6 +1065,7 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_delete(r"/api/account/services/{id:\d+}", account_only(api_service_delete))
     r.add_put("/api/account/paws", account_only(api_paws))
     r.add_post("/api/account/story", account_only(api_story))
+    r.add_put("/api/account/story-style", account_only(api_story_style))
     # клиент
     r.add_get("/api/client/slots", api_client_slots)
     r.add_post("/api/client/waits", api_client_wait)

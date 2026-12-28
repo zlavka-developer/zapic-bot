@@ -49,5 +49,7 @@
   const peek = () => `<svg class="cat" viewBox="222 492 496 430" aria-hidden="true">${defs('p')}<clipPath id="p-edge"><path d="M100 380H840V850H100Z"/></clipPath>
     <g clip-path="url(#p-edge)"><g class="pk-head">${edge(HEAD)}${fill(HEAD, 'p', 'head')}<path d="${EARS}" fill="${K.ear}"/>${eye(0, 'p')}${eye(1, 'p')}</g></g><g class="pk-paws">${paw(318)}${paw(612)}</g></svg>`;
 
-  window.ZCat = { cat, face, peek, mono: (on) => { K = on ? BLACK : WHITE; } };
+  // кошка нужного цвета, каким бы ни было оформление приложения, — для картинки в сторис
+  const of = (dark) => { const was = K; K = dark ? BLACK : WHITE; const svg = cat(); K = was; return svg; };
+  window.ZCat = { cat, face, peek, of, mono: (on) => { K = on ? BLACK : WHITE; } };
 })();

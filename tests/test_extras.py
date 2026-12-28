@@ -337,6 +337,19 @@ async def test_story_goes_to_chat_or_gets_a_link(env, api):
     await send_image(await api(CLIENT), "/account/story", status=403)
 
 
+async def test_story_style_is_remembered(api):
+    """Мастер настроил картинку — в следующий раз она такая же. Чужое и лишнее не сохраняем."""
+    master, boot = await signup(api, ANNA, "Анна")
+    assert boot["account"]["story"] == {}
+    mine = {"room": "loft", "view": "night", "cat": "black", "font": "hand", "wall": "#1F2C4D", "chip": "#c9a35f",
+            "title": "Есть места", "name": ""}
+    await master.put("/account/story-style", mine)
+    assert (await master.get("/bootstrap"))["account"]["story"] == mine | {"wall": "#1f2c4d"}
+    await master.put("/account/story-style", {"room": "castle", "font": ["hand"], "wall": "red;", "ink": 5, "title": "  ", "name": "я" * 90, "x": 1})
+    assert (await master.get("/bootstrap"))["account"]["story"] == {"name": "я" * 40}
+    await (await api(CLIENT)).put("/account/story-style", mine, status=403)
+
+
 def test_stories_are_forgotten(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(gallery.time, "monotonic", lambda: clock[0])

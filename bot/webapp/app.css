@@ -469,7 +469,41 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 .row-value b { color: var(--text); }
 
 /* картинка для сторис */
-.story { display: block; height: min(54vh, 470px); aspect-ratio: 9 / 16; margin: 0 auto 14px; border-radius: 22px; background: var(--fill); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.16); }
+.story { display: block; height: min(39vh, 370px); aspect-ratio: 9 / 16; margin: 0 auto 14px; border-radius: 18px; background: var(--fill); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.16); }
+/* редактор картинки: вкладки, под ними одна панель одной высоты, чтобы картинка не прыгала */
+.st-tabs { margin-bottom: 12px; }
+.st-panel { min-height: 214px; }
+.st-panel > .seg + .seg { margin-top: 10px; }
+.st-panel .seg button { padding: 0 2px; }
+.st-panel .group { margin-bottom: 0; }
+.st-cols { display: flex; align-items: center; gap: 10px; margin: 0 calc(-1 * var(--gutter)); padding: 11px var(--gutter); overflow-x: auto; scrollbar-width: none; }
+.st-cols::-webkit-scrollbar { display: none; }
+.st-col { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(128, 128, 136, 0.35); }
+.st-col.on { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+.st-col.auto { width: auto; padding: 0 13px; border-radius: 17px; background: var(--fill); box-shadow: none; font-size: 14px; font-weight: 600; }
+.st-pad {
+  position: relative; height: 92px; border-radius: 14px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; --s: 50%;
+  background: linear-gradient(rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0) 54%, rgba(0, 0, 0, 0) 54%, rgba(0, 0, 0, 0.8)),
+    linear-gradient(to right, hsl(0, var(--s), 50%), hsl(60, var(--s), 50%), hsl(120, var(--s), 50%), hsl(180, var(--s), 50%), hsl(240, var(--s), 50%), hsl(300, var(--s), 50%), hsl(360, var(--s), 50%));
+}
+.st-pad i { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); pointer-events: none; transition: transform 0.15s; }
+.st-pad.drag i { transform: scale(1.35); }
+.st-range { display: flex; align-items: center; gap: 12px; padding-top: 12px; color: var(--hint); font-size: 14px; }
+.st-sat { flex: 1; min-width: 0; height: 10px; margin: 7px 0; border-radius: 5px; -webkit-appearance: none; appearance: none; outline: none; }
+.st-sat::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); }
+.st-sat::-moz-range-thumb { width: 26px; height: 26px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); }
+.st-fonts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.st-fonts button { display: flex; flex-direction: column; align-items: center; justify-content: space-between; min-width: 0; height: 84px; padding: 0 2px 10px; border-radius: 16px; background: var(--fill); text-align: center; }
+.st-fonts button.on { box-shadow: inset 0 0 0 2.5px var(--accent); }
+.st-fonts b { display: flex; align-items: center; flex: 1; font-size: 27px; line-height: 1; }
+.st-fonts span { font-size: 13px; color: var(--hint); }
+.f-strict { font: 800 25px "zb-strict", sans-serif; } .f-wide { font: 700 23px "zb-wide", sans-serif; } .f-narrow { font: 600 29px "zb-narrow", sans-serif; } .f-slim { font: 700 32px "zb-slim", serif; }
+.f-book { font: 700 30px "zb-book", serif; } .f-hand { font: 700 35px "zb-hand", cursive; } .f-script { font: 400 34px "zb-script", cursive; }
+.st-word { height: 36px; flex: none; padding: 0 14px; border-radius: 18px; background: var(--fill); font-size: 15px; font-weight: 500; white-space: nowrap; }
+.st-word.on { background: var(--tint); color: var(--on-accent); }
+.st-reset { width: 100%; margin-top: 14px; }
+.story { transition: height 0.3s; }
+.story.big { height: min(66vh, 620px); }
 .story-acts:not(:first-child) { margin-top: 10px; }
 .story-acts .btn { min-width: 0; padding: 0 8px; white-space: nowrap; font-size: 16px; }
 

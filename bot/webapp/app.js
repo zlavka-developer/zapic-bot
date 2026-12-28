@@ -2547,43 +2547,137 @@
     if (!S.days.length || S.daysStale) await loadDays().catch(handleError);
     const rows = storyRows(), free = rows.filter((r) => r.slots.length);
     if (!free.length) return toast(rows.length ? t('На этой неделе всё занято. Показывать нечего!') : t('Сначала откройте рабочие дни в «Графике».'));
-    const LOOK_NAMES = { morning: t('Утро'), day: t('День##время суток'), evening: t('Вечер'), night: t('Ночь'), black: t('Чёрная'), white: t('Белая') };
-    const story = { look: isMono() ? 'black' : window.ZScene.part(nowMin()), file: null };
-    const data = {
-      title: t('Свободные окошки'), name: S.boot.salon.name, dates: rows.length > 1 ? `${dmLong(rows[0].day)} – ${dmLong(rows[rows.length - 1].day)}` : dmLong(rows[0].day),
+    const mine = { ...S.boot.account.story }, base = storyBase();
+    const story = { mine, tab: 'room', target: 'wall', file: null, work: Promise.resolve(), queued: false };
+    story.style = () => ({ ...base, ...mine });
+    const name = S.boot.salon.name, title = t('Свободные окошки');
+    const data = () => ({
+      title: mine.title || title, name: mine.name ?? name, dates: rows.length > 1 ? `${dmLong(rows[0].day)} – ${dmLong(rows[rows.length - 1].day)}` : dmLong(rows[0].day),
       rows, busy: t('всё занято'), link: S.boot.account.link.replace('https://', ''), sign: t('Онлайн-запись в Telegram · Zabook'),
-    };
+    });
+    const tabs = [['room', t('Стиль')], ['color', t('Цвет')], ['font', t('Шрифт')], ['text', t('Текст')]];
     const sheet = openSheet({
       title: t('Картинка для сторис'),
-      body: `<canvas class="story" width="1080" height="1920"></canvas><div class="seg">${window.ZStory.LOOKS[isMono() ? 'mono' : 'color'].map((x) => `<button data-look="${x}">${LOOK_NAMES[x]}</button>`).join('')}</div>
-        <p class="fine">${t('В Instagram добавьте на картинку наклейку «Ссылка». Ваша ссылка скопируется сама, останется вставить.')}</p>`,
+      body: `<canvas class="story" width="1080" height="1920"></canvas><div class="seg st-tabs">${tabs.map(([id, label]) => `<button data-stab="${id}">${label}</button>`).join('')}</div>
+        <div class="st-panel"></div><p class="fine">${t('В Instagram добавьте на картинку наклейку «Ссылка». Ваша ссылка скопируется сама, останется вставить.')}</p>`,
+      onClose: () => { if (saving) { clearTimeout(saving); save(); } },
     });
-    const canvas = $('.story', sheet.el);
-    const paint = async (look) => {
-      story.look = look;
-      $$('[data-look]', sheet.el).forEach((b) => b.classList.toggle('on', b.dataset.look === look));
-      try {
-        await window.ZStory.draw(canvas, look, data);
-        const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.9));
-        if (story.look !== look) return;
-        story.file = new File([blob], 'zabook.jpg', { type: 'image/jpeg' });
-        const share = canShare(story.file), tgStory = has('7.8');
-        const chat = `<button class="btn ${share ? 'soft' : 'primary'}" data-story="chat">${t('Прислать в чат')}</button>`, own = tgStory ? `<button class="btn soft" data-story="telegram">${t('История Telegram')}</button>` : '';
-        sheet.set('foot', `${share ? `<button class="btn primary" data-story="share">${icon('share', 'ic-sm')}${t('Поделиться')}</button>` : ''}<div class="btn-row story-acts">${share ? chat + own : own + chat}</div>`);
-      } catch (e) { handleError(e); }
+    const canvas = $('.story', sheet.el), panel = $('.st-panel', sheet.el);
+
+    // рисуем только последнее: пока палец едет по палитре, лишние кадры пропускаем
+    let later = null, saving = null;
+    const fresh = async () => { await story.work; story.file = story.file || new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92)).then((blob) => new File([blob], 'zabook.jpg', { type: 'image/jpeg' })); return story.file; };
+    const paint = () => {
+      story.file = null;
+      clearTimeout(later); later = setTimeout(fresh, 300);
+      if (story.queued) return story.work;
+      story.queued = true;
+      story.work = story.work.then(() => { story.queued = false; story.file = null; return window.ZStory.draw(canvas, story.style(), data()); }).catch(handleError);
+      return story.work;
+    };
+    const save = () => { saving = null; S.boot.account.story = { ...mine }; api('/account/story-style', { method: 'PUT', body: mine }).catch(handleError); };
+    const changed = () => { clearTimeout(saving); saving = setTimeout(save, 700); paint(); };
+    const put = (key, value) => { if (value === undefined) delete mine[key]; else mine[key] = value; changed(); };
+    const show = (tab = story.tab) => {
+      story.tab = tab;
+      $$('[data-stab]', sheet.el).forEach((b) => b.classList.toggle('on', b.dataset.stab === tab));
+      panel.innerHTML = STORY_PANEL[tab](story, { title, name });
+      if (tab === 'font') window.ZStory.FONTS.forEach((id) => window.ZStory.loadFont(id));
     };
     sheet.el.addEventListener('click', (e) => {
-      const look = e.target.closest('[data-look]'), act = e.target.closest('[data-story]');
-      if (look) { haptic.select(); paint(look.dataset.look); }
-      if (act) sendStory(act, story.file);
+      const at = (q) => e.target.closest(q);
+      if (at('canvas')) { haptic.tap(); canvas.classList.toggle('big'); $('.sheet-body', sheet.el).scrollTop = 0; }
+      const tab = at('[data-stab]'), pick = at('[data-set]'), target = at('[data-target]'), act = at('[data-story]');
+      if (tab) { haptic.select(); show(tab.dataset.stab); }
+      if (target) { haptic.select(); story.target = target.dataset.target; show(); }
+      if (pick) { haptic.select(); put(pick.dataset.set, pick.dataset.value || undefined); show(); }
+      if (at('[data-sreset]')) { haptic.tap(); Object.keys(mine).forEach((k) => delete mine[k]); changed(); show(); }
+      if (act) sendStory(act, fresh);
     });
-    paint(story.look);
+    sheet.el.addEventListener('input', (e) => {
+      const key = e.target.dataset.stext;
+      if (key) {
+        const v = e.target.value.trim(), same = v === { title, name }[key];
+        put(key, same || (key === 'title' && !v) ? undefined : v);
+        $$('.st-word', panel).forEach((b) => b.classList.toggle('on', b.textContent === (mine.title || title)));
+      }
+      if (e.target.dataset.sat !== undefined) colorTo({ s: Number(e.target.value) / 100 });
+    });
+    // палитра: оттенок по горизонтали, вверх светлее, вниз темнее; ползунок под ней — насыщенность
+    const colorTo = (part) => {
+      const pad = $('.st-pad', panel), hsl = { h: Number(pad.dataset.h), s: Number(pad.dataset.s), l: Number(pad.dataset.l), ...part };
+      Object.assign(pad.dataset, hsl);
+      const hex = hexOf(fromHsl(hsl.h, hsl.s, hsl.l));
+      pad.style.cssText = padStyle(hsl); $('i', pad).style.cssText = pointStyle(hsl, hex);
+      $('.st-sat', panel).style.cssText = satStyle(hsl); $('.st-sat', panel).value = hsl.s * 100;
+      $$('.st-col.on', panel).forEach((b) => b.classList.remove('on'));
+      put(story.target, hex);
+    };
+    let drag = null;
+    const move = (e) => {
+      const box = drag.getBoundingClientRect(), k = (v, from, size) => Math.max(0, Math.min(1, (v - from) / size));
+      colorTo({ h: Math.min(0.999, k(e.clientX, box.left, box.width)), l: PAD_TOP - PAD_ROOM * k(e.clientY, box.top, box.height) });
+    };
+    panel.addEventListener('pointerdown', (e) => { drag = e.target.closest('.st-pad'); if (!drag) return; e.preventDefault(); drag.setPointerCapture(e.pointerId); drag.classList.add('drag'); move(e); });
+    panel.addEventListener('pointermove', (e) => { if (drag) move(e); });
+    for (const name of ['pointerup', 'pointercancel']) panel.addEventListener(name, () => { if (drag) { drag.classList.remove('drag'); drag = null; haptic.select(); } });
+
+    show();
+    await paint();
+    const share = canShare(await fresh()), tgStory = has('7.8');
+    const chat = `<button class="btn ${share ? 'soft' : 'primary'}" data-story="chat">${t('Прислать в чат')}</button>`, own = tgStory ? `<button class="btn soft" data-story="telegram">${t('История Telegram')}</button>` : '';
+    sheet.set('foot', `${share ? `<button class="btn primary" data-story="share">${icon('share', 'ic-sm')}${t('Поделиться')}</button>` : ''}<div class="btn-row story-acts">${share ? chat + own : own + chat}</div>`);
   }
-  async function sendStory(btn, file) {
+
+  // пока мастер ничего не менял: спокойная комната в цвет его оформления, за окном — то же время суток, что сейчас
+  function storyBase() {
+    const own = colorNow();
+    if (isMono()) return { room: 'loft', view: 'gray', cat: 'black', wall: currentScheme() === 'dark' ? '#161618' : '#ffffff', chip: '', ink: '', font: 'strict' };
+    return { room: 'clean', view: window.ZScene.part(nowMin()), cat: 'white', wall: own ? hexOf(fromHsl(hslOf(rgbOf(own))[0], 0.5, 0.89)) : '#f3e7da', chip: '', ink: '', font: 'strict' };
+  }
+  const STORY_COLORS = {
+    wall: ['#f3e7da', '#ffffff', '#e8cfc4', '#eac7cb', '#c9d3bf', '#c5dae8', '#d5cce6', '#b9694c', '#6d2438', '#1f4a40', '#1f2c4d', '#1a1a1c'],
+    chip: ['#1c1c1f', '#ffffff', '#c9a35f', '#e8c98f', '#8a5a44', '#b5475f', '#e0708f', '#5f7f5f', '#3f7f9f', '#5a56a8', '#6d2438', '#1f2c4d'],
+    ink: ['#1c1c1f', '#ffffff', '#4a3528', '#6d2438', '#1f4a40', '#1f2c4d', '#c9a35f', '#e8c98f', '#b5475f', '#5a56a8', '#8c8c93', '#f3e7da'],
+  };
+  const PAD_TOP = 0.97, PAD_ROOM = 0.87;   // самый светлый цвет вверху палитры и сколько до самого тёмного
+  const padStyle = ({ s }) => `--s: ${Math.round(s * 100)}%`;
+  const pointStyle = ({ h, l }, hex) => `left: ${(h * 100).toFixed(1)}%; top: ${(Math.max(0, Math.min(1, (PAD_TOP - l) / PAD_ROOM)) * 100).toFixed(1)}%; background: ${hex}`;
+  const satStyle = ({ h, l }) => { const at = (s) => hexOf(fromHsl(h, s, Math.max(0.3, Math.min(0.7, l)))); return `background: linear-gradient(to right, ${at(0)}, ${at(1)})`; };
+  const storySeg = (key, now, list) => `<div class="seg" role="group">${list.map(([id, label]) => `<button class="${id === now ? 'on' : ''}" data-set="${key}" data-value="${id}">${label}</button>`).join('')}</div>`;
+  const STORY_PANEL = {
+    room({ style, mine }) {
+      const s = style();
+      return storySeg('room', s.room, [['clean', t('Спокойный')], ['cozy', t('Уютный')], ['loft', t('Лофт')]])
+        + storySeg('view', s.view, [['morning', t('Утро')], ['day', t('День##время суток')], ['evening', t('Вечер')], ['night', t('Ночь')], ['gray', t('Ч/б')]])
+        + storySeg('cat', s.cat, [['white', t('Белая кошка')], ['black', t('Чёрный кот')]])
+        + (Object.keys(mine).length ? `<button class="btn soft st-reset" data-sreset>${t('Вернуть как было')}</button>` : '');
+    },
+    color({ style, target, mine }) {
+      const now = target === 'wall' ? style().wall : mine[target] || window.ZStory.tones(style())[target], [h, own, l] = hslOf(rgbOf(now)), sat = own < 0.12 ? 0.5 : own, hsl = { h, s: sat, l };   // у чёрного и белого оттенка нет, а палитра всё равно цветная
+      const auto = target === 'wall' ? '' : `<button class="st-col auto ${mine[target] ? '' : 'on'}" data-set="${target}" data-value="" aria-label="${t('Подобрать само')}">${t('Авто')}</button>`;
+      return `<div class="seg" role="group">${[['wall', t('Фон')], ['chip', t('Время')], ['ink', t('Буквы')]].map(([id, label]) => `<button class="${id === target ? 'on' : ''}" data-target="${id}">${label}</button>`).join('')}</div>
+        <div class="st-cols">${auto}${STORY_COLORS[target].map((hex) => `<button class="st-col ${hex === (target === 'wall' ? now : mine[target]) ? 'on' : ''}" style="--c: ${hex}" data-set="${target}" data-value="${hex}" aria-label="${hex}"></button>`).join('')}</div>
+        <div class="st-pad" data-h="${h}" data-s="${sat}" data-l="${l}" style="${padStyle(hsl)}" aria-label="${t('Проведите пальцем по палитре')}"><i style="${pointStyle(hsl, now)}"></i></div>
+        <label class="st-range"><span>${t('Мягче')}</span><input class="st-sat" type="range" min="0" max="100" data-sat value="${sat * 100}" style="${satStyle(hsl)}" aria-label="${t('Насыщенность')}"><span>${t('Ярче')}</span></label>`;
+    },
+    font({ style }) {
+      const names = { plain: t('Простой'), strict: t('Строгий'), wide: t('Широкий'), narrow: t('Узкий'), slim: t('Изящный'), book: t('Книжный'), hand: t('От руки'), script: t('Нарядный') };
+      return `<div class="st-fonts" role="group">${window.ZStory.FONTS.map((id) => `<button class="${id === style().font ? 'on' : ''}" data-set="font" data-value="${id}"><b class="f-${id}">Аа</b><span>${names[id]}</span></button>`).join('')}</div>`;
+    },
+    text({ mine }, { title, name }) {
+      const now = mine.title || title;
+      return `<div class="group fields"><input class="field" data-stext="title" maxlength="40" autocomplete="off" placeholder="${t('Заголовок')}" aria-label="${t('Заголовок')}" value="${esc(now)}">
+          <input class="field" data-stext="name" maxlength="40" autocomplete="off" placeholder="${t('Подпись')}" aria-label="${t('Подпись')}" value="${esc(mine.name ?? name)}"></div>
+        <div class="st-cols">${[title, t('Запись открыта'), t('Есть места'), t('Жду вас')].map((x) => `<button class="st-word ${x === now ? 'on' : ''}" data-set="title" data-value="${x === title ? '' : x}">${x}</button>`).join('')}</div>`;
+    },
+  };
+  async function sendStory(btn, fresh) {
     const how = btn.dataset.story;
     copyText(S.boot.account.link).catch(() => {});   // сразу по нажатию: позже телефон не разрешит
     btn.classList.add('loading');
     try {
+      const file = await fresh();
       if (how === 'share') await navigator.share({ files: [file] });
       else if (how === 'chat') { await api('/account/story?to=chat', { method: 'POST', body: file }); toast(t('Картинка ждёт вас в чате с ботом')); }
       else tg.shareToStory((await api('/account/story', { method: 'POST', body: file })).url, { text: S.boot.account.link });

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -199,6 +200,11 @@ CREATE TABLE IF NOT EXISTS paw_cards (
 CREATE TABLE IF NOT EXISTS salon_looks (
     salon_id INTEGER PRIMARY KEY,
     look     TEXT NOT NULL                  -- mono — чёрное
+);
+-- картинка для сторис: что мастер поменял в её виде (JSON, bot/accounts.py: parse_story_style)
+CREATE TABLE IF NOT EXISTS story_styles (
+    salon_id INTEGER PRIMARY KEY,
+    style    TEXT NOT NULL
 );
 -- кого бот позвал «пора снова к мастеру»: запись после этого — его заслуга (bot/earned.py)
 CREATE TABLE IF NOT EXISTS return_calls (
@@ -499,6 +505,17 @@ class Database:
         await self.conn.execute(
             "INSERT INTO salon_looks(salon_id, look) VALUES (?, ?) ON CONFLICT(salon_id) DO UPDATE SET look=excluded.look",
             (salon_id, look),
+        )
+
+    async def story_style(self, salon_id: int) -> dict:
+        async with self.conn.execute("SELECT style FROM story_styles WHERE salon_id=?", (salon_id,)) as cur:
+            row = await cur.fetchone()
+        return json.loads(row[0]) if row else {}
+
+    async def set_story_style(self, salon_id: int, style: dict) -> None:
+        await self.conn.execute(
+            "INSERT INTO story_styles(salon_id, style) VALUES (?, ?) ON CONFLICT(salon_id) DO UPDATE SET style=excluded.style",
+            (salon_id, json.dumps(style, ensure_ascii=False)),
         )
 
     async def get_tz(self, owner_id: int) -> str | None:

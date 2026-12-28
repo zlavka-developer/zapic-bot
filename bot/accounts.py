@@ -157,6 +157,27 @@ def parse_profile(data: dict) -> dict:
     }
 
 
+# что можно настроить в картинке для сторис; те же названия — в bot/webapp/story.js
+STORY_CHOICES = {
+    "room": {"clean", "cozy", "loft"},
+    "view": {"morning", "day", "evening", "night", "gray"},
+    "cat": {"white", "black"},
+    "font": {"plain", "strict", "wide", "narrow", "slim", "book", "hand", "script"},
+}
+
+
+def parse_story_style(data: dict) -> dict:
+    """Вид картинки для сторис: храним только то, что мастер поменял; незнакомое пропускаем."""
+    style = {k: data[k] for k, known in STORY_CHOICES.items() if isinstance(data.get(k), str) and data[k] in known}
+    style |= {k: data[k].lower() for k in ("wall", "chip", "ink")
+              if isinstance(data.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", data[k])}
+    if title := _text(data.get("title"), 40):
+        style["title"] = title
+    if isinstance(data.get("name"), str):      # пустая подпись — тоже выбор: имя на картинке не нужно
+        style["name"] = _text(data["name"], 40)
+    return style
+
+
 def parse_week(data: dict) -> dict[int, tuple[int, int] | None]:
     """Рабочие дни и часы: days — дни недели (0 — понедельник), hours — [начало, конец] в минутах."""
     days, hours = data.get("days"), data.get("hours")

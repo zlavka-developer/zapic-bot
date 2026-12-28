@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from aiogram.methods import EditMessageText
 from aiohttp.test_utils import TestClient
 
+from bot import accounts
 from bot.salon import SALON
 from bot.ui import today
 from bot.web import WEBAPP_DIR
@@ -556,14 +557,19 @@ def test_mini_app_files_agree():
     air = re.search(r"(?ms)^  Object\.assign\(C, \{ air: \{\n(.*?)^  \} \}\);", scene)[1]
     assert re.findall(r"(?m)^    (\w+): \{ sky:.* ball: .* basket: .* tint: ", air) == ["morning", "day", "evening", "night"]
     assert "scene: 'air'" in js and all(f"@keyframes {k} " in css for k in ("craft-fly", "cat-leap", "rider-head", "rider-paws"))
-    # картинка для сторис: свой вид для каждого времени суток, файл подключён раньше приложения
+    # картинка для сторис: всё, что можно выбрать, есть и в рисунке, и на сервере; файл подключён раньше приложения
     story, page = (WEBAPP_DIR / "story.js").read_text(), (WEBAPP_DIR / "index.html").read_text()
-    assert re.findall(r"(?m)^    (\w+): \{ wall:", story) == ["morning", "day", "evening", "night"]
+    known = {key: set(re.findall(r"'(\w+)'", re.search(rf"{name} = \[(.*?)\]", story)[1])) for key, name in (("room", "ROOMS"), ("cat", "CATS"))}
+    known["view"] = set(re.findall(r"(?m)^    (\w+): \{ sky:.* hills: .* town: .* lamp: ", story))
+    known["font"] = set(re.findall(r"(?m)^    (\w+): \{ (?:file: true, )?title: ", story))
+    assert known == accounts.STORY_CHOICES
+    files = {f.stem for f in (WEBAPP_DIR / "fonts").glob("*.woff2")}
+    assert files == set(re.findall(r"(?m)^    (\w+): \{ file: true, title: ", story)) == known["font"] - {"plain"}
+    assert all(f'"zb-{f}"' in css for f in files) and "SIL Open Font License" in (WEBAPP_DIR / "fonts" / "OFL.txt").read_text()
     assert 0 < page.index("/static/story.js") < page.index("/static/app.js")
-    # чёрное оформление: свой город вместо холмов и две картинки для сторис
+    # чёрное оформление: свой город вместо холмов
     city = re.search(r"(?ms)^  MONO\.city = \{\n(.*?)^  \};", scene)[1]
     assert re.findall(r"(?m)^    (\w+): \{ sky:", city) == ["morning", "day", "evening", "night"] and "PLACE.city = (c, time) =>" in scene
-    assert re.findall(r"(?m)^    (\w+): \{ loft: true, wall:", story) == ["black", "white"]
     assert all(f'[data-tone="mono"][data-scheme="{mode}"]' in css for mode in ("light", "dark"))
     keys = {k.replace("\\'", "'") for k in re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", js)}
     uk, en = i18n[:i18n.index("  en: {")], i18n[i18n.index("  en: {"):]

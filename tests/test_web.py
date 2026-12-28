@@ -466,6 +466,7 @@ def test_mini_app_files_agree():
     for theme in THEMES:
         assert f"['{theme}', () =>" in js
         assert theme == "blue" or css.count(f'[data-theme="{theme}"]') == 2, theme
+    assert css.count(".cw {") >= 1 and "window.ZCat" in (WEBAPP_DIR / "cat.js").read_text() and "/static/cat.js" in (WEBAPP_DIR / "index.html").read_text()
     keys = {k.replace("\\'", "'") for k in re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", js)}
     uk, en = i18n[:i18n.index("  en: {")], i18n[i18n.index("  en: {"):]
     for catalog in (uk, en):

@@ -840,9 +840,9 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 
 
 def _asset_version() -> str:
-    """Меняется при каждом изменении app.js / app.css / i18n.js — Telegram не покажет старую версию из кэша."""
+    """Меняется при каждом изменении файлов приложения — Telegram не покажет старую версию из кэша."""
     digest = hashlib.sha1()
-    for name in ("app.js", "app.css", "i18n.js"):
+    for name in ("app.js", "app.css", "cat.js", "i18n.js"):
         digest.update((WEBAPP_DIR / name).read_bytes())
     return digest.hexdigest()[:10]
 

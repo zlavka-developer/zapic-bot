@@ -506,8 +506,8 @@
     return `<section class="page picker">
       <header class="hero">
         <h1 class="hero-title">${t('Здравствуйте, {name}', { name: esc(b.user.first_name) })}</h1>
-        <p class="hero-sub">${t('Это онлайн-запись к мастерам.')}</p>
       </header>
+      ${catCard({ top: t('Онлайн-запись'), big: 'Zabook', sub: t('Я напомню о каждом визите') })}
       <div class="sec-title">${t('Я мастер')}</div>
       <div class="group"><button class="row role" data-act="wiz-open"><span class="role-ic">${glyph('plus')}</span>
         <div class="row-main"><div class="row-title">${t('Создать свой кабинет')}</div><div class="row-sub wrap">${t('Свои услуги, график и ссылка для клиентов')}</div></div>
@@ -576,6 +576,7 @@
     return `
       <section class="page">
         <header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Записи')}</h1></header>
+        ${catCard(homeNote())}
         <div class="group sum-box">
           <div class="sum">
             <div><span>${t('Сегодня')}</span><b>${st.today}</b></div>
@@ -683,6 +684,60 @@
 
   function emptyState(ic, title, text, action = '') {
     return `<div class="empty"><div class="empty-ic">${icon(ic)}</div><h3>${title}</h3><p>${text}</p>${action}</div>`;
+  }
+
+  // ── кошка: ближайший визит ────────────────────────────────────────────
+
+  // место фигур узора: x и y в процентах, размер в px, поворот
+  const CAT_BG = [
+    ['face', 4, 12, 26, -12], ['paw', 24, 4, 22, 14], ['moon', 43, 14, 22, -8], ['hat', 60, 3, 26, 10], ['paw', 90, 8, 24, -14],
+    ['hat', 12, 46, 24, 8], ['face', 33, 50, 24, 12], ['paw', 52, 46, 22, -10], ['face', 91, 44, 26, 12],
+    ['moon', 3, 78, 22, 6], ['paw', 21, 80, 24, -12], ['hat', 41, 82, 26, -6], ['moon', 57, 80, 20, 10], ['hat', 90, 80, 24, 8],
+  ];
+  const shape = ([kind, x, y, size, turn], i) => `<svg viewBox="0 0 52 52" style="left:${x}%;top:${y}%;width:${size}px;--r:${turn}deg;animation-delay:${-i * 0.7}s">${window.ZCat.SHAPES[kind]}</svg>`;
+
+  // что сказать: строка сверху, крупно и подпись; count — идёт обратный отсчёт, sleep — кошка спит
+  function visitNote(list, own) {
+    const now = nowMin(), today = S.boot.today;
+    const sorted = [...list].filter((b) => !isOver(b)).sort((a, b) => (a.day === b.day ? a.start - b.start : a.day < b.day ? -1 : 1));
+    const next = sorted.find((b) => b.day > today || b.start > now);
+    const cur = sorted.find((b) => b.day === today && b.start <= now);
+    const who = (b) => esc(own ? b.title : b.name);
+    if (next && next.day === today && next.status === 'confirmed') {
+      const left = next.start - now;
+      return { b: next, count: true, soon: left <= 15, top: own ? t('До вашего визита') : t('Следующий клиент через'), big: dur(left), sub: `${hm(next.start)} · ${who(next)}` };
+    }
+    if (cur) return { b: cur, top: own ? t('Сейчас ваш визит') : t('Сейчас у вас'), big: who(cur), sub: t('до {time}', { time: hm(cur.end) }) };
+    if (next) {
+      const top = next.status === 'pending' ? t('Ждём ответа мастера') : own ? t('Ваш визит') : t('Следующий клиент');
+      return { b: next, top, big: whenShort(next.day, next.start), sub: who(next) };
+    }
+    return own ? null : { sleep: true, top: t('Записей пока нет'), big: t('Можно отдохнуть'), sub: t('Здесь появится следующий клиент') };
+  }
+  const homeNote = () => (S.days.length ? visitNote(S.days.flatMap((d) => d.bookings.filter((b) => b.status === 'confirmed')), false) : { top: '', big: '', sub: '' });
+  const myNote = () => (S.my ? visitNote(S.my.upcoming, true) : null);
+
+  const noteText = (n) => `<span class="cw-top">${n.top}</span><b class="cw-big${n.count ? ' left' : ''}">${n.big}</b><span class="cw-sub">${n.sub}</span>`;
+  function catCard(n) {
+    if (!n) return '';
+    const link = S.mode === 'master' && n.b;
+    const tag = link ? 'button' : 'div';
+    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${n.soon ? ' soon' : ''}" id="cw" ${link ? `data-act="open-booking" data-id="${n.b.id}"` : ''}>
+        <span class="cw-bg" aria-hidden="true">${CAT_BG.map(shape).join('')}</span>
+        <span class="cw-text" id="cw-text">${noteText(n)}</span>
+        <span class="cw-cat">${window.ZCat.cat(n.sleep)}</span></${tag}>`;
+  }
+  // минуты идут сами, без перерисовки экрана: иначе кошка каждый раз замирала бы
+  function tickCat() {
+    const box = $('#cw-text');
+    if (!box || document.hidden) return;
+    const n = S.tab === 'home' ? homeNote() : S.tab === 'my' ? myNote() : null;
+    if (!n) return;
+    const html = noteText(n);
+    if (box.dataset.now !== html) { box.innerHTML = html; box.dataset.now = html; }
+    const card = $('#cw');
+    card.classList.toggle('soon', !!n.soon);
+    if (card.dataset.id && n.b) card.dataset.id = n.b.id;
   }
 
   // ── экран «Заявки» ────────────────────────────────────────────────────
@@ -1566,7 +1621,7 @@
         <button class="row" data-act="cl-repeat" data-id="${b.id}">
           <div class="row-main"><div class="row-title">${dayShort(b.day)}, ${hm(b.start)}</div><div class="row-sub">${esc(b.title)}</div></div>
           ${clientStatus(b)}</button>`).join('')}</div><p class="fine">${t('Нажмите на запись, чтобы записаться на то же самое.')}</p>` : '';
-    return `<section class="page">${head}${upcoming}${history}</section>`;
+    return `<section class="page">${head}${catCard(myNote())}${upcoming}${history}</section>`;
   }
 
   function myCard(b) {
@@ -2450,6 +2505,7 @@
     };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
     if (has('8.0')) tg.onEvent('activated', refreshNow);
+    setInterval(tickCat, 5000);
     setInterval(() => { if (!document.hidden && !stack.length && !$('#q:focus')) refreshTab(S.tab); }, 60000);
   }
 

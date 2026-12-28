@@ -432,6 +432,7 @@ async def api_signup_form(request: web.Request) -> web.Response:
         "telegram": ctx.username or "",
         "trial_days": ctx.settings.root.trial_days,
         "price": accounts.price(ctx.settings),
+        "later_price": accounts.later_price(ctx.settings),
         **_account_options(),
     })
 

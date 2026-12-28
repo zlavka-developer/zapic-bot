@@ -10,6 +10,7 @@ from aiogram.methods import AnswerPreCheckoutQuery, CreateInvoiceLink
 from aiogram.types import Chat, Message, PreCheckoutQuery, SuccessfulPayment, Update
 
 from bot import accounts as A
+from bot import texts as T
 from bot.db import Database
 from bot.places import place_for
 from bot.salon import SALON
@@ -485,6 +486,21 @@ async def test_stars_subscription(env, api):
     assert (await pay("c1", ends + timedelta(days=300)))["days_left"] == 31   # повтор того же платежа не считается
     assert s.texts_to(ANNA) == []
     assert (await pay("c2", ends + timedelta(days=30)))["days_left"] == 61
+
+
+async def test_launch_price(env, api):
+    """Акция: мастер видит, что цена стартовая. Без акции и без оплаты звёздами её нет."""
+    plain, _boot = await signup(api, VERA, "Вера")
+    assert (await plain.get("/bootstrap"))["account"]["subscription"]["later_price"] == ""
+    only_later = await api(VERA, subscription_stars_later=1000)
+    assert (await only_later.get("/signup"))["later_price"] == ""
+    promo = await api(ANNA, subscription_stars=750, subscription_stars_later=1000)
+    form = await promo.get("/signup")
+    assert (form["price"], form["later_price"]) == ("750 ⭐", "1000 ⭐")
+    await signup(api, ANNA, "Анна")
+    state = (await promo.get("/bootstrap"))["account"]["subscription"]
+    assert (state["price"], state["later_price"]) == ("750 ⭐", "1000 ⭐")
+    assert "1000 ⭐" in T.subscription_soon(state)
 
 
 async def test_pay_support(env, client):

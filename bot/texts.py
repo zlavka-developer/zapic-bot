@@ -601,6 +601,8 @@ def subscription_soon(state: dict) -> str:
         + _("Онлайн-запись открыта до {date}. Чтобы клиенты и дальше записывались сами, продлите подписку: "
             "{price} за 30 дней. Кнопка — в кабинете, раздел «Подписка».",
             date=fmt_date_long(date.fromisoformat(state["until"])), price=esc(state["price"]))
+        + (" " + _("Сейчас стартовая цена, потом будет {price}.", price=esc(state["later_price"]))
+           if state["later_price"] else "")
     )
 
 

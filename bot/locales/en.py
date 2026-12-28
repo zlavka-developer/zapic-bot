@@ -574,6 +574,7 @@ MESSAGES: dict[str, str] = {
     'Онлайн-запись клиентов, напоминания и график. 30 дней, продлевается сама.': 'Online booking, reminders and schedule. 30 days, renews automatically.',
     'Онлайн-запись открыта до {date}. Спасибо!': 'Online booking is open until {date}. Thank you!',
     'Онлайн-запись открыта до {date}. Чтобы клиенты и дальше записывались сами, продлите подписку: {price} за 30 дней. Кнопка — в кабинете, раздел «Подписка».': 'Online booking is open until {date}. To let clients keep booking themselves, renew: {price} for 30 days. The button is in your dashboard under “Subscription”.',
+    'Сейчас стартовая цена, потом будет {price}.': 'This is the launch price; later it will be {price}.',
     'Оставьте хотя бы одну услугу — иначе клиентам не на что записаться': 'Keep at least one service, otherwise clients have nothing to book',
     'Открыт другой мастер — обновляю экран': 'Another specialist is open — refreshing the screen',
     'Отметьте хотя бы один рабочий день': 'Choose at least one working day',

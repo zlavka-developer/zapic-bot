@@ -61,6 +61,7 @@ class Settings:
     trial_days: int = 14                # сколько дней бесплатно
     subscription_price: str = "15 €"    # цена за 30 дней — показывается мастеру
     subscription_stars: int = 0         # оплата в Telegram Stars; 0 — выключена, продлевает владелец бота
+    subscription_stars_later: int = 0   # цена после акции: больше нынешней — мастер видит, что сейчас стартовая
     # Чья запись открыта. Заполняет bot/places.py: у аккаунта мастера свои настройки, где он — единственный мастер
     salon_id: int = 0                   # 0 — салон из bot/salon.py
     own_salon_id: int = 0               # свой аккаунт человека, который сейчас пользуется ботом
@@ -132,4 +133,5 @@ def get_settings() -> Settings:
         trial_days=_int("TRIAL_DAYS", 14),
         subscription_price=os.getenv("SUBSCRIPTION_PRICE", "").strip() or "15 €",
         subscription_stars=_int("SUBSCRIPTION_STARS", 0),
+        subscription_stars_later=_int("SUBSCRIPTION_STARS_LATER", 0),
     )

@@ -210,6 +210,13 @@ def price(settings: Settings) -> str:
     return f"{base.subscription_stars} ⭐" if base.subscription_stars else base.subscription_price
 
 
+def later_price(settings: Settings) -> str:
+    """Цена после акции или пустая строка, если акции нет."""
+    base = settings.root
+    promo = 0 < base.subscription_stars < base.subscription_stars_later
+    return f"{base.subscription_stars_later} ⭐" if promo else ""
+
+
 def subscription(settings: Settings, account: Account, now: datetime | None = None) -> dict:
     """Состояние подписки: free — кабинет владельца бота, trial, active или over."""
     base = settings.root
@@ -227,6 +234,7 @@ def subscription(settings: Settings, account: Account, now: datetime | None = No
         "until": until.astimezone(settings.tz).date().isoformat(),
         "days_left": max(0, -(-int(left.total_seconds()) // 86400)),
         "price": price(settings),
+        "later_price": later_price(settings),
         "stars": base.subscription_stars,
     }
 

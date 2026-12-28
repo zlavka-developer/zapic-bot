@@ -1881,6 +1881,9 @@
       <p class="fine">${t('Рабочие часы и перерывы меняются во вкладке «График».')}</p>`;
   }
 
+  const promoNote = (later) => (later
+    ? `<p class="fine">${t('Это стартовая цена, потом будет {price}. Кто оформил подписку сейчас, продлевает по нынешней цене.', { price: esc(later) })}</p>` : '');
+
   function subscriptionBlock(sub) {
     const date = dmLong(sub.until);
     const [label, value, cls] = {
@@ -1898,7 +1901,7 @@
     const button = sub.state === 'free' || (sub.auto && sub.state === 'active') ? ''
       : `<button class="row" data-act="subscribe"><div class="row-title accent">${t('Продлить на 30 дней')}</div><div class="row-value">${esc(sub.price)}</div></button>`;
     return `<div class="group"><div class="row"><div class="row-title">${label}</div><div class="row-value ${cls}">${value}</div></div>${button}</div>
-      ${note ? `<p class="fine">${note}</p>` : ''}`;
+      ${note ? `<p class="fine">${note}</p>` : ''}${button ? promoNote(sub.later_price) : ''}`;
   }
 
   function openCabinet() {
@@ -2153,7 +2156,7 @@
 
   function wizContacts() {
     return `<div class="group">${CONTACT_FIELDS().map(([id, label, attrs]) => field(label, 'w-' + id, W.f[id], `data-w="${id}" ${attrs}`)).join('')}</div>
-      <p class="fine">${t('Первые {days} бесплатно, потом {price} за 30 дней. Сами деньги не спишутся.', { days: plural(W.form.trial_days, t('день|дня|дней')), price: esc(W.form.price) })}</p>`;
+      <p class="fine">${t('Первые {days} бесплатно, потом {price} за 30 дней. Сами деньги не спишутся.', { days: plural(W.form.trial_days, t('день|дня|дней')), price: esc(W.form.price) })}</p>${promoNote(W.form.later_price)}`;
   }
 
   function viewWizardDone() {

@@ -596,9 +596,7 @@ def demo_notice_note() -> str:
     return f"{E.robot} <i>" + _("Демо: такое уведомление получит мастер.") + "</i>\n\n"
 
 
-def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool = False,
-                photo: str | None = None) -> str:
-    """photo — ссылка на работу, которую клиент выбрал кнопкой «Хочу так же»."""
+def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool = False) -> str:
     if b.status == "pending" and not missed:
         head = f"{E.megaphone} <b>" + _("Новая запись #{id}", id=b.id) + "</b>"
     else:
@@ -610,7 +608,6 @@ def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool =
         f"{E.phone} {esc(b.phone)}\n"
         + ("🔥 " + _("Из листа ожидания") + "\n" if b.source == "wait" else "")
         + ("💌 " + _("Бот позвал снова, и клиент записался") + "\n" if b.source == "return" else "")
-        + (f'📸 <a href="{esc(photo)}">' + _("Хочет так же: фото") + "</a>\n" if photo else "")
         + f"\n{status_line(b, missed)}"
     )
     return (demo_card_note() + text) if demo_copy and b.status == "pending" and not missed else text

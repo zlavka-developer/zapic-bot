@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     currency      TEXT NOT NULL DEFAULT 'RUB', -- валюта цены на момент записи
     discount      INTEGER NOT NULL DEFAULT 0,  -- скидка в процентах по карте с лапками; price — уже со скидкой
     source        TEXT,                        -- кого привёл бот (bot/earned.py): wait — из листа ожидания, return — позвали снова
-    photo_id      INTEGER                      -- «Хочу так же»: photos.id
+    photo_id      INTEGER                      -- не используется: были фото работ
 );
 CREATE INDEX IF NOT EXISTS ix_bookings_day ON bookings(day, status);
 CREATE INDEX IF NOT EXISTS ix_bookings_user ON bookings(user_id, status);
@@ -204,16 +204,6 @@ CREATE TABLE IF NOT EXISTS return_calls (
     sent_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_return_calls ON return_calls(salon_id, user_id);
--- фото работ мастера; name — часть адреса картинки, её не подобрать
-CREATE TABLE IF NOT EXISTS photos (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    salon_id   INTEGER NOT NULL,
-    name       TEXT NOT NULL UNIQUE,
-    service_id INTEGER,
-    data       BLOB NOT NULL,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ix_photos_salon ON photos(salon_id);
 """
 
 
@@ -605,10 +595,6 @@ class Database:
         cur = await self.conn.execute(
             "DELETE FROM master_services WHERE id=? AND salon_id=?", (service_id, salon_id)
         )
-        if cur.rowcount:   # фото остаются, просто уже без услуги
-            await self.conn.execute(
-                "UPDATE photos SET service_id=NULL WHERE service_id=? AND salon_id=?", (service_id, salon_id)
-            )
         return cur.rowcount > 0
 
     async def longest_repeat(self) -> int:
@@ -676,7 +662,6 @@ class Database:
         currency: str = "RUB",
         discount: int = 0,
         source: str | None = None,
-        photo_id: int | None = None,
     ) -> int:
         """Создаёт запись. Если время пересекается с другой активной записью — SlotTaken."""
         end_min = start_min + duration
@@ -691,11 +676,11 @@ class Database:
                 """INSERT INTO bookings(user_id, username, client_name, phone, service_id, service_title,
                                         price, duration, day, start_min, end_min, status, created_at,
                                         confirmed_at, updated_at, created_by, salon_id, currency,
-                                        discount, source, photo_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        discount, source)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (user_id, username, client_name, phone, service_id, service_title, price, duration,
                  day, start_min, end_min, status, now, now if status == "confirmed" else None, now, created_by,
-                 salon_id, currency, discount, source, photo_id),
+                 salon_id, currency, discount, source),
             )
             booking_id = cur.lastrowid
         return int(booking_id)
@@ -944,36 +929,6 @@ class Database:
             return []
         return await self._select(f"salon_id=? AND status IN ('pending','confirmed') AND day>=? AND {whose}",
                                   (salon_id, since, *params))
-
-    # ── фото работ ───────────────────────────────────────────────────────
-
-    async def photos(self, salon_id: int) -> list[dict]:
-        """Без самих картинок: новые сверху."""
-        async with self.conn.execute(
-            "SELECT id, name, service_id FROM photos WHERE salon_id=? ORDER BY id DESC", (salon_id,)
-        ) as cur:
-            return [dict(row) for row in await cur.fetchall()]
-
-    async def photo_data(self, name: str) -> bytes | None:
-        async with self.conn.execute("SELECT data FROM photos WHERE name=?", (name,)) as cur:
-            row = await cur.fetchone()
-        return row[0] if row else None
-
-    async def add_photo(self, salon_id: int, name: str, service_id: int | None, data: bytes) -> int:
-        cur = await self.conn.execute(
-            "INSERT INTO photos(salon_id, name, service_id, data, created_at) VALUES (?, ?, ?, ?, ?)",
-            (salon_id, name, service_id, data, utc_now_iso()),
-        )
-        return int(cur.lastrowid)
-
-    async def set_photo_service(self, salon_id: int, photo_id: int, service_id: int | None) -> bool:
-        cur = await self.conn.execute(
-            "UPDATE photos SET service_id=? WHERE id=? AND salon_id=?", (service_id, photo_id, salon_id))
-        return cur.rowcount > 0
-
-    async def delete_photo(self, salon_id: int, photo_id: int) -> bool:
-        cur = await self.conn.execute("DELETE FROM photos WHERE id=? AND salon_id=?", (photo_id, salon_id))
-        return cur.rowcount > 0
 
     # ── отзывы ───────────────────────────────────────────────────────────
 

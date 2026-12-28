@@ -638,7 +638,6 @@ MESSAGES: dict[str, str] = {
     'Кошка поставила вам лапку: {n} из {goal}. На полной карте — скидка {percent}%.': 'The cat gave you a paw: {n} of {goal}. A full card means {percent}% off.',
     'Можно ждать не больше {n} дней сразу': 'You can wait for up to {n} days at a time',
     'На этот день уже есть свободное время': 'This day already has free time',
-    'Не больше {n} фото — удалите старое, чтобы добавить новое': 'Up to {n} photos — delete an old one to add a new one',
     'Не получилось открыть картинку — попробуйте другую': "Couldn't open the picture — try another one",
     'Не получилось прислать картинку. Откройте чат с ботом и нажмите «Начать».': "Couldn't send the picture. Open the chat with the bot and tap Start.",
     'Об этом узнали все, кто ждал этот день. Кто первый нажмёт на время, тот и записан.': 'Everyone waiting for this day got this message. The first to tap a time gets it.',
@@ -649,10 +648,8 @@ MESSAGES: dict[str, str] = {
     'Уже зову тех, кто ждал этот день: {n}': 'Already messaging those waiting for this day: {n}',
     'Успели! Время ваше': 'You made it! The time is yours',
     'Хорошо, больше не буду писать про этот день.': 'OK, no more messages about this day.',
-    'Хочет так же: фото': 'Wants the same: photo',
     'Это время уже заняли': 'This time is already taken',
     'Это предложение уже неактуально': 'This offer is no longer available',
-    'Этого фото уже нет': 'This photo no longer exists',
     'За 30 дней Zabook вернул вам {money}': 'Zabook has earned you {money} in 30 days',
     'Бот позвал снова, и клиент записался': 'The bot invited them back, and they booked',
 }

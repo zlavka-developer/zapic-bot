@@ -76,7 +76,6 @@ class Ctx:
     salon: Salon
     bot: Bot
     notes: dict[str, str] = field(default_factory=dict)    # заметки мастера о клиентах; у клиента всегда пусто
-    photos: dict[int, str] = field(default_factory=dict)   # фото работ: id -> адрес
 
     @property
     def sandbox(self) -> bool:
@@ -140,7 +139,6 @@ def booking_json(b: Booking, ctx: Ctx) -> dict:
         "note": ctx.notes.get(_key(b), ""),
         "discount": b.discount,
         "source": b.source,
-        "photo": ctx.photos.get(b.photo_id),
         "id": b.id,
         "day": b.day,
         "start": b.start_min,
@@ -269,18 +267,8 @@ def master_only(handler: Handler) -> Handler:
         if not ctx.can_master:
             raise ApiError(403, _("Кабинет доступен только мастеру"), "forbidden")
         ctx.notes = await ctx.db.notes(ctx.owner)
-        ctx.photos = {p["id"]: gallery.photo_path(p["name"]) for p in await _photos(ctx)}
         return await handler(request)
     return wrapper
-
-
-async def _photos(ctx: Ctx) -> list[dict]:
-    return await ctx.db.photos(ctx.salon.id) if ctx.salon.id else []
-
-
-def _photos_json(photos: list[dict]) -> list[dict]:
-    return [{"id": p["id"], "url": gallery.photo_path(p["name"]),
-             "service": str(p["service_id"]) if p["service_id"] else None} for p in photos]
 
 
 def paws_json(card: paws.Paws | None) -> dict | None:
@@ -343,7 +331,6 @@ async def api_bootstrap(request: web.Request) -> web.Response:
         ],
         "stats": await _stats(ctx) if ctx.can_master else None,
         "reviews": await _reviews_json(ctx),
-        "photos": _photos_json(await _photos(ctx)),
         "paws": paws_json(await paws.paws_of(ctx.db, s, ctx.uid)),   # карта человека как клиента
     })
 
@@ -372,7 +359,6 @@ async def _account_json(ctx: Ctx) -> dict:
         "paws": {"active": bool(card and card.active), "goal": card.goal if card else 5,
                  "percent": card.percent if card else 10,
                  "goals": list(paws.GOALS), "percents": list(paws.PERCENTS)},
-        "max_photos": gallery.MAX_PHOTOS,
         "subscription": {
             **accounts.subscription(ctx.settings, account),
             "auto": bool(ctx.settings.root.subscription_stars) and await ctx.db.has_payments(account.id),
@@ -567,7 +553,7 @@ async def api_paws(request: web.Request) -> web.Response:
     return _json({"ok": True})
 
 
-# ── картинки: фото работ и сторис ────────────────────────────────────────
+# ── картинка для сторис ──────────────────────────────────────────────────
 
 
 async def _jpeg(request: web.Request, limit: int) -> bytes:
@@ -579,38 +565,6 @@ async def _jpeg(request: web.Request, limit: int) -> bytes:
     if not gallery.is_jpeg(data):
         raise ApiError(400, _("Не получилось открыть картинку — попробуйте другую"))
     return data
-
-
-def _photo_service(ctx: Ctx, value: object) -> int | None:
-    if not value:
-        return None
-    if ctx.salon.service(str(value)) is None:
-        raise ApiError(404, _("Такой услуги нет"))
-    return int(str(value))
-
-
-async def api_photo_add(request: web.Request) -> web.Response:
-    ctx = _ctx(request)
-    service = _photo_service(ctx, request.query.get("service"))
-    if len(await _photos(ctx)) >= gallery.MAX_PHOTOS:
-        raise ApiError(400, _("Не больше {n} фото — удалите старое, чтобы добавить новое", n=gallery.MAX_PHOTOS))
-    await ctx.db.add_photo(ctx.salon.id, gallery.new_name(), service, await _jpeg(request, gallery.MAX_PHOTO_BYTES))
-    return _json({"photos": _photos_json(await _photos(ctx))})
-
-
-async def api_photo_update(request: web.Request) -> web.Response:
-    ctx = _ctx(request)
-    service = _photo_service(ctx, (await _body(request)).get("service"))
-    if not await ctx.db.set_photo_service(ctx.salon.id, int(request.match_info["id"]), service):
-        raise ApiError(404, _("Этого фото уже нет"))
-    return _json({"photos": _photos_json(await _photos(ctx))})
-
-
-async def api_photo_delete(request: web.Request) -> web.Response:
-    ctx = _ctx(request)
-    if not await ctx.db.delete_photo(ctx.salon.id, int(request.match_info["id"])):
-        raise ApiError(404, _("Этого фото уже нет"))
-    return _json({"photos": _photos_json(await _photos(ctx))})
 
 
 async def api_story(request: web.Request) -> web.Response:
@@ -638,10 +592,6 @@ def _image(data: bytes | None, cache: str) -> web.Response:
         raise web.HTTPNotFound
     return web.Response(body=data, content_type="image/jpeg",
                         headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff"})
-
-
-async def photo_file(request: web.Request) -> web.Response:
-    return _image(await request.app[DB].photo_data(request.match_info["name"]), "public, max-age=31536000, immutable")
 
 
 async def story_file(request: web.Request) -> web.Response:
@@ -759,14 +709,11 @@ async def api_client_book(request: web.Request) -> web.Response:
     start = body.get("start")
     if not isinstance(start, int):
         raise ApiError(400, _("Выберите время"))
-    photo_id = body.get("photo")   # «Хочу так же»; чужого или удалённого фото у этого мастера нет — запишем без него
-    if photo_id not in {p["id"] for p in await _photos(ctx)}:
-        photo_id = None
     name, phone = await _save_contacts(ctx, body)
     try:
         booking = await actions.book_as_client(
             ctx.bot, ctx.db, ctx.settings, ctx.salon, user_id=ctx.uid, username=ctx.username,
-            combo=combo, d=d, start=start, name=name, phone=phone, confirm_in_chat=True, photo_id=photo_id,
+            combo=combo, d=d, start=start, name=name, phone=phone, confirm_in_chat=True,
         )
     except actions.TooMany:
         limit = ctx.settings.max_active_per_user
@@ -1090,7 +1037,6 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_get("/", index)
     r.add_get("/health", health)
     r.add_static("/static", WEBAPP_DIR, append_version=False)
-    r.add_get(r"/photo/{name:[\w-]+}.jpg", photo_file)
     r.add_get(r"/story/{name:[\w-]+}.jpg", story_file)
     r.add_get("/api/bootstrap", api_bootstrap)
     r.add_put("/api/role", api_role)
@@ -1105,9 +1051,6 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_put(r"/api/account/services/{id:\d+}", account_only(api_service_update))
     r.add_delete(r"/api/account/services/{id:\d+}", account_only(api_service_delete))
     r.add_put("/api/account/paws", account_only(api_paws))
-    r.add_post("/api/account/photos", account_only(api_photo_add))
-    r.add_put(r"/api/account/photos/{id:\d+}", account_only(api_photo_update))
-    r.add_delete(r"/api/account/photos/{id:\d+}", account_only(api_photo_delete))
     r.add_post("/api/account/story", account_only(api_story))
     # клиент
     r.add_get("/api/client/slots", api_client_slots)

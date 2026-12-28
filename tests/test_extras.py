@@ -1,4 +1,4 @@
-"""Лист ожидания, карта с лапками, фото работ, картинка для сторис и заметки о клиентах."""
+"""Лист ожидания, карта с лапками, сколько вернул бот, картинка для сторис и заметки о клиентах."""
 
 import sqlite3
 from datetime import datetime, timedelta
@@ -312,63 +312,11 @@ async def test_invitation_expires(env):
     assert not await db.called_back(5, CLIENT, utc_ago_iso(timedelta(days=14)))
 
 
-# ── фото работ ───────────────────────────────────────────────────────────
-
-
 async def send_image(api_, path, data=JPEG, status=200):
     resp = await api_.http.post("/api" + path, headers=api_.headers, data=data)
     body = await resp.json()
     assert resp.status == status, (resp.status, body)
     return body
-
-
-async def test_photos_and_i_want_the_same(env, api):
-    master, boot = await signup(api, ANNA, "Анна")
-    service = boot["services"][0]["id"]
-    photo = (await send_image(master, f"/account/photos?service={service}"))["photos"][0]
-    assert photo["service"] == service
-    assert (await send_image(master, "/account/photos"))["photos"][0]["service"] is None
-    await send_image(master, "/account/photos", b"<html>", status=400)
-    await send_image(master, "/account/photos", b"\xff\xd8\xff" + bytes(gallery.MAX_PHOTO_BYTES), status=413)
-    await send_image(master, "/account/photos?service=9999", status=404)
-
-    # картинку видно без подписи Telegram, но только по точному адресу
-    resp = await master.http.get(photo["url"])
-    assert resp.status == 200 and resp.content_type == "image/jpeg" and await resp.read() == JPEG
-    assert (await master.http.get("/photo/nope.jpg")).status == 404
-
-    client = await enter(api, CLIENT, boot)
-    mine = await client.get("/bootstrap")
-    assert [p["id"] for p in mine["photos"]] == [photo["id"] + 1, photo["id"]] and mine["account"] is None
-    await send_image(client, "/account/photos", status=403)
-    day = working_day(env["settings"]).isoformat()
-    body = {"services": [service], "day": day, "start": 600, **CONTACTS}
-    await client.post("/client/bookings", {**body, "photo": photo["id"]})
-    await client.post("/client/bookings", {**body, "start": 720, "photo": 777})   # такого фото нет — просто запись
-    first, second = (await master.get("/pending"))["bookings"]
-    assert first["photo"] == photo["url"] and second["photo"] is None
-
-    # чужие фото не изменить и не удалить
-    vera, _ = await signup(api, VERA, "Вера")
-    await vera.call("DELETE", f"/account/photos/{photo['id']}", status=404)
-    await vera.put(f"/account/photos/{photo['id']}", {"service": None}, status=404)
-
-    # услугу удалили — фото осталось без услуги
-    await master.call("DELETE", f"/account/services/{service}")
-    left = (await master.call("DELETE", f"/account/photos/{photo['id'] + 1}"))["photos"]
-    assert left == [{"id": photo["id"], "url": photo["url"], "service": None}]
-
-
-async def test_photo_link_is_on_the_card(env, api):
-    master = await api(ANNA, webapp_url="https://zabook.example")
-    await master.post("/signup", form("Анна"))
-    boot = await master.get("/bootstrap")
-    photo = (await send_image(master, "/account/photos"))["photos"][0]
-    client = await api(CLIENT, webapp_url="https://zabook.example")
-    await client.put("/place", {"to": code_of(boot)})
-    await client.post("/client/bookings", {"services": [boot["services"][0]["id"]], "photo": photo["id"], "start": 600,
-                                           "day": working_day(env["settings"]).isoformat(), **CONTACTS})
-    assert f'https://zabook.example{photo["url"]}' in env["session"].texts_to(ANNA)[-1]
 
 
 # ── картинка для сторис ──────────────────────────────────────────────────
@@ -438,7 +386,7 @@ async def test_old_database_gets_new_columns(tmp_path):
     await db.connect()
     for column in ("discount", "source", "photo_id"):
         await db.conn.execute(f"ALTER TABLE bookings DROP COLUMN {column}")
-    for table in ("client_notes", "waitlist", "paw_cards", "photos"):
+    for table in ("client_notes", "waitlist", "paw_cards", "return_calls"):
         await db.conn.execute(f"DROP TABLE {table}")
     await db.close()
     con = sqlite3.connect(path)
@@ -449,5 +397,5 @@ async def test_old_database_gets_new_columns(tmp_path):
     db = Database(str(path))
     await db.connect()
     b = await db.get_booking(1)
-    assert (b.discount, b.source, b.photo_id) == (0, None, None) and await db.photos(1) == []
+    assert (b.discount, b.source, b.photo_id) == (0, None, None)
     await db.close()

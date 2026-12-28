@@ -457,24 +457,8 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 .dchip-bell { position: absolute; right: 1px; top: 16px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--card); color: var(--accent); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18); }
 .dchip-bell .ic { width: 13px; height: 13px; stroke-width: 2.6; }
 
-/* фото работ */
-.shots { display: flex; gap: 8px; margin: 0 calc(-1 * var(--gutter)) 16px; padding: 0 var(--gutter); overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding: 0 var(--gutter); }
-.shots::-webkit-scrollbar, .viewer::-webkit-scrollbar { display: none; }
-.shot { position: relative; flex: none; width: 92px; height: 92px; border-radius: 18px; overflow: hidden; background: var(--fill); scroll-snap-align: start; transition: opacity 0.2s; }
-.shot:active { opacity: 0.6; }
-.shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.shotgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.shotgrid .shot { width: auto; height: auto; aspect-ratio: 1; }
-.shot.add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--accent); font-size: 13px; line-height: 18px; font-weight: 500; cursor: pointer; }
-.shot.add input { position: absolute; inset: 0; opacity: 0; font-size: 0; cursor: pointer; }
-.viewer { display: flex; margin: 0 calc(-1 * var(--gutter)); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
-.viewer figure { flex: none; width: 100%; margin: 0; padding: 0 var(--gutter); scroll-snap-align: center; display: grid; place-items: center; }
-.viewer img { display: block; max-width: 100%; max-height: 58vh; border-radius: 22px; }
-.viewer + .own { margin-top: 16px; }
-.thumb { display: inline-block; width: 40px; height: 40px; margin: -4px 0; border-radius: 11px; object-fit: cover; vertical-align: middle; }
+/* новая цена рядом с зачёркнутой */
 .row-value b { color: var(--text); }
-.wish { margin-bottom: 16px; }
-.group + .wish { margin-top: 16px; }
 
 /* картинка для сторис */
 .story { display: block; height: min(54vh, 470px); aspect-ratio: 9 / 16; margin: 0 auto 14px; border-radius: 22px; background: var(--fill); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.16); }

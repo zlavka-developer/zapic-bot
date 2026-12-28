@@ -106,7 +106,6 @@
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     bell: '<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
     note: '<path d="M5 3.5h14A1.5 1.5 0 0 1 20.5 5v9.5l-6 6H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5z"/><path d="M20.5 14.5h-4.5a1.5 1.5 0 0 0-1.5 1.5v4.5M7.5 8h9M7.5 12h5"/>',
-    photo: '<rect x="3" y="4" width="18" height="16" rx="3.5"/><circle cx="8.5" cy="9.5" r="1.7"/><path d="m21 15.5-4.5-4.5L6 20"/>',
     window: '<path d="M5 21V10a7 7 0 0 1 14 0v11"/><path d="M12 3v18M5 12.5h14M3 21h18"/>',
     paw: '<path d="M12 12.2c-2.8 0-5 2.7-5 5 0 1.7 1.2 2.6 2.6 2.6.9-.2 1.6-.5 2.4-.5s1.5.3 2.4.5c1.4 0 2.6-.9 2.6-2.6 0-2.3-2.2-5-5-5z" fill="currentColor"/><path d="M5 9.3v1.8M9.3 5v2.2M14.7 5v2.2M19 9.3v1.8" stroke-width="3.4"/>',
     coin: '<circle cx="12" cy="12" r="9.2"/><g transform="translate(5.4 5) scale(0.55)" fill="currentColor" stroke="none"><path d="M12 11.6c-3 0-5.6 3-5.6 5.6 0 2 1.4 3 3 3 1.1-.3 1.7-.6 2.6-.6s1.5.6 2.6.6c1.6 0 3-1 3-3 0-2.6-2.6-5.6-5.6-5.6z"/><circle cx="5" cy="11" r="2.3"/><circle cx="9.2" cy="6.7" r="2.5"/><circle cx="14.8" cy="6.7" r="2.5"/><circle cx="19" cy="11" r="2.3"/></g>',
@@ -1166,7 +1165,6 @@
       ${profile(b)}
       ${b.sample ? '' : contactButtons(b) + noteBox(b.client, b.note)}
       <div class="group">
-        ${b.photo ? `<button class="row" data-act="view-photo" data-url="${b.photo}"><div class="row-title">${t('Хочет так же')}</div><span class="row-value"><img class="thumb" src="${b.photo}" alt=""></span></button>` : ''}
         ${infoRow(t('День'), dayLong(b.day))}
         ${infoRow(t('Время'), range(b.start, b.end))}
         ${infoRow(t('Стоимость'), money(b.price, b.currency))}
@@ -1574,7 +1572,6 @@
     slots: null,           // { days: [{ day, starts, off }], duration, price, title }
     day: null,
     start: null,
-    photo: null,           // «Хочу так же»: номер фото, которое увидит мастер
   };
 
   const clCanGoBack = () => S.mode === 'client' && S.tab === 'book' && C.step === 'time';
@@ -1616,7 +1613,6 @@
         </header>
         ${catCard(bookNote())}
         ${S.boot.paws && S.boot.paws.ready ? pawCard(S.boot.paws) : ''}
-        ${wishRow() || photoStrip()}
         <div class="group" id="cl-svc">${S.boot.services.map(clServiceCard).join('')}</div>
       </section>
       <div class="cta-bar ${tot.n ? 'show' : ''}" id="cl-cta">${clCta()}</div>`;
@@ -1707,7 +1703,7 @@
         <h1 class="hero-title">${t('Выберите время')}</h1><p class="hero-sub">${t('Сначала день, потом время.')}</p></header>
       <div class="group"><button class="row" data-act="cl-back">
         <div class="row-main"><div class="row-title wrap">${esc(tot.title)}</div><div class="row-sub">${dur(tot.duration)} · ${money(tot.price)}</div></div>
-        <span class="row-value accent">${t('Изменить')}</span></button></div>${wishRow()}`;
+        <span class="row-value accent">${t('Изменить')}</span></button></div>`;
     if (!sl) {
       return `<section class="page">${head}<div class="strip">${skeletonStrip()}</div>
         <div class="times" style="margin-top:28px">${Array.from({ length: 8 }, () => '<div class="sk" style="height:44px"></div>').join('')}</div></section>`;
@@ -1756,13 +1752,11 @@
     C.start = start;
     const tot = clTotals();
     const card = S.boot.paws, cut = card && card.ready ? card.percent : 0;
-    const wish = C.photo && photoOf(C.photo);
     const body = `
       <div class="when"><b>${dmLong(C.day)}, ${hm(start)}</b><span>${relDay(C.day) || WD_FULL()[weekday(C.day)]}, ${dur(tot.duration)}</span></div>
       <div class="group">
         ${infoRow(t('Услуги'), esc(tot.title), true)}
         ${S.boot.salon.address ? infoRow(t('Адрес'), esc(S.boot.salon.address), true) : ''}
-        ${wish ? infoRow(t('Хочу так же'), `<img class="thumb" src="${wish.url}" alt="">`) : ''}
         ${cut ? infoRow(t('Скидка по карте с лапками'), `${cut} %`) : ''}
         ${infoRow(t('Стоимость'), cut ? `<s>${money(tot.price)}</s> <b>${money(Math.round(tot.price * (100 - cut) / 100))}</b>` : money(tot.price))}
       </div>
@@ -1791,7 +1785,7 @@
     try {
       const data = await api('/client/bookings', {
         method: 'POST',
-        body: { services: [...C.services], day: C.day, start: C.start, photo: C.photo || undefined, name: $('#cl-name').value, phone: $('#cl-phone').value },
+        body: { services: [...C.services], day: C.day, start: C.start, name: $('#cl-name').value, phone: $('#cl-phone').value },
       });
       const b = data.booking;
       haptic.ok();
@@ -1801,7 +1795,6 @@
       C.step = 'services';
       C.slots = null;
       C.day = null;
-      C.photo = null;
       render({ keepScroll: false });
       showBooked(b);
       loadMy().then(renderTabbar).catch(() => {});
@@ -1909,53 +1902,6 @@
         <div class="row-main"><div class="row-title">${t('Ждёте время: {day}', { day: lc(dayShort(w.day)) })}</div><div class="row-sub">${esc(w.title)}</div></div>
         <button class="wait-x" data-act="cl-unwait" data-id="${w.id}" aria-label="${t('Больше не ждать')}">${icon('x', 'ic-sm')}</button></div>`).join('')}</div>` : '');
 
-  // ── фото работ ────────────────────────────────────────────────────────
-
-  const photoOf = (id) => S.boot.photos.find((x) => x.id === id);
-  const serviceOf = (id) => S.boot.services.find((x) => x.id === id);
-  // лента: на экране записи и в «Контактах»
-  const photoStrip = () => (S.boot.photos.length ? `<div class="shots" aria-label="${t('Фото работ')}">${S.boot.photos.map((x) => `<button class="shot" data-act="open-photo" data-id="${x.id}"><img src="${x.url}" loading="lazy" alt=""></button>`).join('')}</div>` : '');
-
-  function openPhotos(id) {
-    haptic.tap();
-    const list = S.boot.photos, first = Math.max(0, list.findIndex((x) => x.id === id));
-    const open = S.boot.salon.open;
-    const sheet = openSheet({
-      title: '', body: `<div class="viewer">${list.map((x) => `<figure><img src="${x.url}" alt=""></figure>`).join('')}</div>`,
-      foot: open ? `<button class="btn primary" id="want" data-act="want-photo">${t('Хочу так же')}</button>` : '',
-    });
-    const box = $('.viewer', sheet.el);
-    const show = (i) => {
-      const x = list[i], s = x && serviceOf(x.service);
-      if (!x) return;
-      $('.sheet-title', sheet.el).textContent = s ? s.title : t('{n} из {total}', { n: i + 1, total: list.length });
-      if ($('#want')) $('#want').dataset.id = x.id;
-    };
-    box.scrollLeft = first * box.clientWidth;
-    show(first);
-    box.addEventListener('scroll', () => show(Math.round(box.scrollLeft / box.clientWidth)), { passive: true });
-  }
-  function viewPhoto(url) {
-    haptic.tap();
-    openSheet({ title: t('Хочет так же'), body: `<div class="viewer"><figure><img src="${esc(url)}" alt=""></figure></div>` });
-  }
-  // «Хочу так же»: услуга с фото уже выбрана — остаётся день и время
-  function wantPhoto(id) {
-    const x = photoOf(id), s = x && serviceOf(x.service);
-    if (!x) return;
-    haptic.ok();
-    closeSheet();
-    if (s) return clStartWith([s.id], x.id);
-    C.photo = x.id;
-    if (S.tab !== 'book') switchTab('book'); else render();
-    toast(t('Выберите услугу, мастер увидит фото'));
-  }
-  const wishRow = () => {
-    const x = C.photo && photoOf(C.photo);
-    return x ? `<div class="group wish"><div class="row"><img class="thumb" src="${x.url}" alt=""><div class="row-main"><div class="row-title">${t('Хочу так же')}</div></div>
-        <button class="wait-x" data-act="drop-wish" aria-label="${t('Убрать фото')}">${icon('x', 'ic-sm')}</button></div></div>` : '';
-  };
-
   // ── «Мои записи» ──────────────────────────────────────────────────────
 
   const CLIENT_STATUS = () => ({
@@ -2024,8 +1970,7 @@
     }
   }
 
-  function clStartWith(ids, photo = null) {
-    C.photo = photo;
+  function clStartWith(ids) {
     C.services = new Set(ids.filter((id) => S.boot.services.some((s) => s.id === id)));
     C.slots = null;
     C.day = null;
@@ -2055,7 +2000,6 @@
         </header>
         ${salonContacts()}
         ${details ? `<div class="group">${details}</div>` : ''}
-        ${S.boot.photos.length ? `<div class="sec-title">${t('Фото работ')}</div>${photoStrip()}` : ''}
         ${reviewsBlock()}
         <div class="sec-title">${t('График работы')}</div>
         <div class="peekbox">${peek()}<div class="group">${salonRows(s).map((r) => `<div class="row"><div class="row-main"><div class="row-title">${esc(r.days)}</div>${r.note ? `<div class="row-note">${esc(r.note)}</div>` : ''}</div>
@@ -2510,7 +2454,6 @@
       ${linkCard(a.link)}<p class="fine">${t('Отправляйте её клиентам и поставьте в шапку профиля. По ней человек сразу записывается к вам.')}</p>
       <div class="group own menu">
         ${row('cabinet', 'data-kind="services"', 'scissors', t('Услуги и цены'), a.services.length)}
-        ${row('cabinet', 'data-kind="photos"', 'photo', t('Фото работ'), S.boot.photos.length || '')}
         ${row('cabinet', 'data-kind="paws"', 'paw', t('Карта с лапками'), a.paws.active ? `−${a.paws.percent} %` : t('Выключена'))}
         ${sub.state === 'over' ? '' : row('story', '', 'window', t('Картинка для сторис'))}
         ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'))}
@@ -2573,74 +2516,6 @@
       S.clients = null;
       if (S.tab === 'cabinet') render();
     } catch (e) { S.boot.account.paws = p; refreshCabinet(); handleError(e); }
-  }
-
-  // фото работ: уменьшаем прямо в телефоне. Заодно из снимка пропадает место съёмки
-  let sending = 0;
-  function photosBody() {
-    const list = S.boot.photos, room = S.boot.account.max_photos - list.length;
-    return `<div class="shotgrid">${room > 0 ? `<label class="shot add">${icon('plus')}<span>${t('Добавить')}</span><input type="file" accept="image/*" multiple data-change="add-photos"></label>` : ''}
-        ${'<div class="shot sk"></div>'.repeat(sending)}${list.map((x) => `<button class="shot" data-act="edit-photo" data-id="${x.id}"><img src="${x.url}" loading="lazy" alt=""></button>`).join('')}</div>
-      <p class="fine">${list.length ? t('Нажмите на фото, чтобы выбрать услугу или удалить его.') : t('Клиент листает ваши работы и нажимает «Хочу так же». Вы увидите в заявке, что ему понравилось.')}</p>`;
-  }
-  function shrink(file, side, limit) {
-    return new Promise((ok, fail) => {
-      const img = new Image(), url = URL.createObjectURL(file);
-      const end = (fn, x) => { URL.revokeObjectURL(url); fn(x); };
-      img.onerror = () => end(fail, new ApiError(t('Не получилось открыть картинку. Попробуйте другую.'), 0));
-      img.onload = () => {
-        const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.naturalWidth * k); canvas.height = Math.round(img.naturalHeight * k);
-        const g = canvas.getContext('2d');
-        g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
-        g.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const pack = (q) => canvas.toBlob((blob) => (blob && blob.size > limit && q > 0.4 ? pack(q - 0.14) : blob ? end(ok, blob) : end(fail, new ApiError(t('Не получилось открыть картинку. Попробуйте другую.'), 0))), 'image/jpeg', q);
-        pack(0.84);
-      };
-      img.src = url;
-    });
-  }
-  async function addPhotos(input) {
-    const files = [...input.files].slice(0, S.boot.account.max_photos - S.boot.photos.length);
-    if (!files.length || sending) return;
-    haptic.tap();
-    sending = files.length;
-    refreshCabinet();
-    let added = 0;
-    for (const file of files) {
-      try {
-        S.boot.photos = (await api('/account/photos', { method: 'POST', body: await shrink(file, 1080, 640 * 1024) })).photos;
-        added += 1;
-      } catch (e) { handleError(e); }
-      sending -= 1;
-      refreshCabinet();
-    }
-    if (added === files.length) { haptic.ok(); toast(t('Готово. Нажмите на фото и выберите услугу.')); }
-    if (S.tab === 'cabinet') render();
-  }
-  function editPhoto(id) {
-    haptic.tap();
-    const x = photoOf(id), list = S.boot.account.services;
-    if (!x) return;
-    const save = async (method, body, text) => {
-      try {
-        S.boot.photos = (await api(`/account/photos/${id}`, { method, body })).photos;
-        haptic.ok();
-        if (method === 'DELETE') closeSheet(sheet);
-        refreshCabinet();
-        if (S.tab === 'cabinet') render();
-        toast(text);
-      } catch (e) { handleError(e); }
-    };
-    const sheet = openSheet({
-      title: t('Фото'),
-      body: `<div class="viewer"><figure><img src="${x.url}" alt=""></figure></div>
-        <div class="group own">${pick(t('Услуга'), 'ph-svc', `<option value="">${t('Не выбрана')}</option>${options(list.map((s) => String(s.id)), x.service, (v) => list.find((s) => String(s.id) === v).title)}`)}</div>
-        <p class="fine">${t('Клиент нажмёт «Хочу так же», и эта услуга выберется сама.')}</p>
-        <div class="group own"><button class="row" id="ph-del"><div class="row-title red">${t('Удалить фото')}</div></button></div>`,
-    });
-    $('#ph-svc', sheet.el).addEventListener('change', (e) => save('PUT', { service: e.target.value || null }, t('Сохранено')));
-    $('#ph-del', sheet.el).addEventListener('click', async () => { if (await confirmDialog(t('Удалить это фото?'))) save('DELETE', null, t('Фото удалено')); });
   }
 
   // ── картинка «Свободные окошки» для сторис ────────────────────────────
@@ -2706,7 +2581,6 @@
   }
 
   const CABINET = {
-    photos: [() => t('Фото работ'), photosBody],
     paws: [() => t('Карта с лапками'), pawsBody],
     earned: [() => t('Zabook вернул вам'), earnedBody],
     services: [() => t('Услуги и цены'), servicesBody],
@@ -3057,7 +2931,6 @@
     'all-requests': () => { S.allRequests = true; haptic.tap(); render(); },
     'profile-edit': () => openProfile(),
     'story': () => openStory(),
-    'edit-photo': (el) => editPhoto(Number(el.dataset.id)),
     'svc-edit': (el) => editAccountService(Number(el.dataset.id)),
     'subscribe': (el) => subscribe(el),
     'share-link': () => shareLink(),
@@ -3092,10 +2965,6 @@
     },
     'cl-wait': (el) => clWait(el),
     'cl-unwait': (el) => clUnwait(el),
-    'open-photo': (el) => openPhotos(Number(el.dataset.id)),
-    'view-photo': (el) => viewPhoto(el.dataset.url),
-    'want-photo': (el) => wantPhoto(Number(el.dataset.id)),
-    'drop-wish': () => { haptic.select(); C.photo = null; render(); },
     'cl-time': (el) => openClientConfirm(Number(el.dataset.start)),
     'cl-send': (el) => clSend(el),
     'cl-cancel': (el) => clCancel(Number(el.dataset.id), el),
@@ -3174,7 +3043,6 @@
 
   const CHANGES = {
     'paws': () => savePaws(),
-    'add-photos': (el) => addPhotos(el),
     'brk-wd': () => breakFillStarts(),
     'brk-s': (el) => breakFillEnds(breakDay(), Number(el.value), Number(el.value) + 60),
     'brk-e': () => breakUpdateFoot(),

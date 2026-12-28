@@ -15,7 +15,6 @@ from . import keyboards as K
 from . import texts as T
 from .config import Settings
 from .db import Booking, Database
-from .gallery import wanted_photo
 from .i18n import use_lang
 from .locale_mw import user_lang
 from .utils import now_local, unanswered
@@ -80,10 +79,9 @@ def master_recipients(settings: Settings, booking: Booking) -> list[tuple[int, b
 
 async def send_master_cards(bot: Bot, db: Database, settings: Settings, booking: Booking) -> None:
     d = today(settings)
-    photo = await wanted_photo(db, settings, booking)
     for chat_id, is_demo in master_recipients(settings, booking):
         async with speaking_to(db, chat_id):
-            msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo, photo=photo),
+            msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo),
                                   K.master_card_kb(booking.id))
         if msg is not None:
             await db.add_master_card(booking.id, chat_id, msg.message_id, is_demo)
@@ -98,12 +96,11 @@ async def refresh_master_cards(bot: Bot, db: Database, settings: Settings, booki
         return
     d = today(settings)
     missed = unanswered(booking, settings.tz)
-    photo = await wanted_photo(db, settings, booking)
     for chat_id, message_id, is_demo in await db.master_cards(booking_id):
         try:
             async with speaking_to(db, chat_id):
                 await bot.edit_message_text(
-                    T.master_card(booking, d, demo_copy=is_demo, missed=missed, photo=photo),
+                    T.master_card(booking, d, demo_copy=is_demo, missed=missed),
                     chat_id=chat_id, message_id=message_id,
                     reply_markup=K.master_card_kb(booking.id) if booking.status == "pending" and not missed else None,
                 )

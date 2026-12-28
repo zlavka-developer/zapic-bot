@@ -42,8 +42,7 @@ class Closed(Exception):
 
 async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salon, *, user_id: int,
                          username: str | None, combo: Combo, d: date, start: int, name: str, phone: str,
-                         confirm_in_chat: bool = False, source: str | None = None,
-                         photo_id: int | None = None) -> Booking:
+                         confirm_in_chat: bool = False, source: str | None = None) -> Booking:
     """Клиент записывается: проверки, заявка в базе, карточка мастеру. SlotTaken / TooMany / Closed — отказ.
 
     confirm_in_chat — прислать клиенту в чат с ботом «Заявка отправлена» (когда записались из мини-приложения).
@@ -61,7 +60,7 @@ async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salo
         user_id=user_id, username=username, client_name=name, phone=phone, service_id=combo.id,
         service_title=combo.title, price=with_discount(combo.price, percent), duration=combo.duration,
         day=d.isoformat(), start_min=start, salon_id=settings.salon_id, currency=combo.currency,
-        discount=percent, source=await source_of(db, settings, user_id, source), photo_id=photo_id,
+        discount=percent, source=await source_of(db, settings, user_id, source),
     )
     await db.drop_wait_for_day(settings.salon_id, user_id, d.isoformat())   # дождался
     booking = await db.get_booking(booking_id)

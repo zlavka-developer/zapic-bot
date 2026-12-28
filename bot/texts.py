@@ -609,6 +609,7 @@ def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool =
         f"{E.person_circle} {client_link(b)}\n"
         f"{E.phone} {esc(b.phone)}\n"
         + ("🔥 " + _("Из листа ожидания") + "\n" if b.source == "wait" else "")
+        + ("💌 " + _("Бот позвал снова, и клиент записался") + "\n" if b.source == "return" else "")
         + (f'📸 <a href="{esc(photo)}">' + _("Хочет так же: фото") + "</a>\n" if photo else "")
         + f"\n{status_line(b, missed)}"
     )
@@ -663,13 +664,18 @@ def subscription_extended(until: date) -> str:
     )
 
 
-def subscription_soon(state: dict) -> str:
+def _earned_line(money: str) -> str:
+    """Сколько бот вернул мастеру за 30 дней; пока ничего — строки нет."""
+    return "💰 <b>" + _("За 30 дней Zabook вернул вам {money}", money=esc(money)) + "</b>\n\n" if money else ""
+
+
+def subscription_soon(state: dict, money: str = "") -> str:
     if state["state"] == "trial":
         head = _("Пробный период заканчивается")
     else:
         head = _("Подписка заканчивается")
     return (
-        f"{E.pending} <b>{head}</b>\n\n"
+        f"{E.pending} <b>{head}</b>\n\n" + _earned_line(money)
         + _("Онлайн-запись открыта до {date}. Чтобы клиенты и дальше записывались сами, продлите подписку: "
             "{price} за 30 дней. Кнопка — в кабинете, раздел «Подписка».",
             date=fmt_date_long(date.fromisoformat(state["until"])), price=esc(state["price"]))
@@ -678,9 +684,9 @@ def subscription_soon(state: dict) -> str:
     )
 
 
-def subscription_over(state: dict) -> str:
+def subscription_over(state: dict, money: str = "") -> str:
     return (
-        f"{E.lock} <b>" + _("Подписка закончилась") + "</b>\n\n"
+        f"{E.lock} <b>" + _("Подписка закончилась") + "</b>\n\n" + _earned_line(money)
         + _("Новые клиенты пока не могут записаться. Ваши записи, клиенты и график на месте, напоминания о "
             "сделанных записях приходят. Продлите подписку в кабинете: {price} за 30 дней.", price=esc(state["price"]))
     )

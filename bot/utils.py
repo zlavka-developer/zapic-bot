@@ -67,6 +67,10 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def utc_ago_iso(ago: timedelta) -> str:
+    return (datetime.now(timezone.utc) - ago).isoformat(timespec="seconds")
+
+
 def parse_hm(value: str) -> int:
     h, m = value.split(":")
     return int(h) * 60 + int(m)

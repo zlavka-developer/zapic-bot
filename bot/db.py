@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     salon_id      INTEGER NOT NULL DEFAULT 0,  -- чья запись: masters.id; 0 — салон из bot/salon.py (демо)
     currency      TEXT NOT NULL DEFAULT 'RUB', -- валюта цены на момент записи
     discount      INTEGER NOT NULL DEFAULT 0,  -- скидка в процентах по карте с лапками; price — уже со скидкой
-    source        TEXT,                        -- wait: клиент из листа ожидания занял освободившееся время
+    source        TEXT,                        -- кого привёл бот (bot/earned.py): wait — из листа ожидания, return — позвали снова
     photo_id      INTEGER                      -- «Хочу так же»: photos.id
 );
 CREATE INDEX IF NOT EXISTS ix_bookings_day ON bookings(day, status);
@@ -195,6 +195,15 @@ CREATE TABLE IF NOT EXISTS paw_cards (
     since    TEXT NOT NULL,                 -- визиты считаем с этого дня
     active   INTEGER NOT NULL DEFAULT 1
 );
+-- кого бот позвал «пора снова к мастеру»: запись после этого — его заслуга (bot/earned.py)
+CREATE TABLE IF NOT EXISTS return_calls (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    salon_id     INTEGER NOT NULL,
+    user_id      INTEGER NOT NULL,
+    last_booking INTEGER NOT NULL,          -- последняя запись в базе в этот момент: новые идут после неё
+    sent_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_return_calls ON return_calls(salon_id, user_id);
 -- фото работ мастера; name — часть адреса картинки, её не подобрать
 CREATE TABLE IF NOT EXISTS photos (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -811,6 +820,27 @@ class Database:
             (b.user_id, b.salon_id, b.day, b.day, b.start_min),
         ) as cur:
             return await cur.fetchone() is not None
+
+    async def add_return_call(self, salon_id: int, user_id: int) -> None:
+        await self.conn.execute(
+            """INSERT INTO return_calls(salon_id, user_id, last_booking, sent_at)
+               VALUES (?, ?, (SELECT COALESCE(MAX(id), 0) FROM bookings), ?)""", (salon_id, user_id, utc_now_iso()),
+        )
+
+    async def called_back(self, salon_id: int, user_id: int, since: str) -> bool:
+        """Бот недавно звал человека к этому мастеру, и он с тех пор ещё не записался."""
+        async with self.conn.execute(
+            """SELECT 1 FROM return_calls c WHERE c.salon_id=? AND c.user_id=? AND c.sent_at>=?
+                   AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.salon_id=c.salon_id AND b.user_id=c.user_id
+                                   AND b.id>c.last_booking AND b.status IN ('pending','confirmed')) LIMIT 1""",
+            (salon_id, user_id, since),
+        ) as cur:
+            return await cur.fetchone() is not None
+
+    async def brought(self, salon_id: int, currency: str) -> list[Booking]:
+        """Подтверждённые записи, которые привёл бот: и прошедшие, и будущие."""
+        return await self._select("salon_id=? AND currency=? AND status='confirmed' AND source IN ('wait','return')",
+                                  (salon_id, currency))
 
     async def no_return(self, user_id: int) -> bool:
         async with self.conn.execute("SELECT no_return FROM users WHERE user_id=?", (user_id,)) as cur:

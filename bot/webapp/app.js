@@ -109,6 +109,7 @@
     photo: '<rect x="3" y="4" width="18" height="16" rx="3.5"/><circle cx="8.5" cy="9.5" r="1.7"/><path d="m21 15.5-4.5-4.5L6 20"/>',
     window: '<path d="M5 21V10a7 7 0 0 1 14 0v11"/><path d="M12 3v18M5 12.5h14M3 21h18"/>',
     paw: '<path d="M12 12.2c-2.8 0-5 2.7-5 5 0 1.7 1.2 2.6 2.6 2.6.9-.2 1.6-.5 2.4-.5s1.5.3 2.4.5c1.4 0 2.6-.9 2.6-2.6 0-2.3-2.2-5-5-5z" fill="currentColor"/><path d="M5 9.3v1.8M9.3 5v2.2M14.7 5v2.2M19 9.3v1.8" stroke-width="3.4"/>',
+    coin: '<circle cx="12" cy="12" r="9.2"/><g transform="translate(5.4 5) scale(0.55)" fill="currentColor" stroke="none"><path d="M12 11.6c-3 0-5.6 3-5.6 5.6 0 2 1.4 3 3 3 1.1-.3 1.7-.6 2.6-.6s1.5.6 2.6.6c1.6 0 3-1 3-3 0-2.6-2.6-5.6-5.6-5.6z"/><circle cx="5" cy="11" r="2.3"/><circle cx="9.2" cy="6.7" r="2.5"/><circle cx="14.8" cy="6.7" r="2.5"/><circle cx="19" cy="11" r="2.3"/></g>',
     lock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     chevron: '<path d="m9 18 6-6-6-6"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
@@ -1156,7 +1157,8 @@
     if (missed) notes.push(t('На заявку не ответили до начала визита. Подтвердить её уже нельзя.'));
     if (b.status === 'cancelled' && b.cancelled_by === 'client' && future) notes.push(t('Клиент отменил визит. Это время снова свободно для записи.'));
     if (b.answer === 'coming') notes.push(t('На напоминание клиент ответил «Приду».'));
-    if (b.from_wait) notes.push(t('Клиент ждал этот день и записался, как только освободилось время.'));
+    if (b.source === 'wait') notes.push(t('Клиент ждал этот день и записался, как только освободилось время.'));
+    if (b.source === 'return') notes.push(t('Бот позвал клиента снова, и он записался.'));
     if (b.manual) notes.push(t('Вы добавили эту запись сами. Бот клиенту ничего не присылает.'));
     else if (b.telegram && !b.sample && !missed && b.status === 'pending') notes.push(t('О вашем решении клиент узнает сразу, в Telegram.'));
 
@@ -2330,7 +2332,74 @@
     if (sub.state === 'over') return html;
     // пока записей нет — подробно, что делать со ссылкой; потом одной строкой, но всегда на виду
     const started = S.days.some((d) => d.bookings.length) || S.boot.stats.pending;
-    return html + (started ? linkRow(a.link) : linkCard(a.link));
+    return html + (started ? linkRow(a.link) : linkCard(a.link)) + earnedRow();
+  }
+
+  // ── «Zabook вернул вам»: визиты, которых без бота не было бы ──────────
+  // считает сервер (bot/earned.py): только прошедшие визиты из листа ожидания и после приглашения бота
+
+  const earned = () => (S.boot.stats && S.boot.stats.earned) || null;
+  const visitsWord = () => t('визит|визита|визитов');
+  const seenKey = () => `earned:${S.boot.place}`;
+  function earnedRow() {
+    const e = earned();
+    if (!e || !(e.sum || e.ahead.sum)) return '';   // пока нечем похвастаться — места не занимаем
+    let seen = 0;
+    try { seen = Number(localStorage.getItem(seenKey())) || 0; } catch (x) { /* хранилище закрыто */ }
+    return `<button class="group earned" data-act="cabinet" data-kind="earned"><span class="earned-coin ${e.all.visits > seen ? 'fresh' : ''}">${icon('coin')}</span>
+        <span class="earned-name">${e.sum ? t('Zabook вернул вам') : t('Впереди благодаря Zabook')}</span><b>${money(e.sum || e.ahead.sum)}</b><span class="chev">${icon('chevron', 'ic-sm')}</span></button>`;
+  }
+
+  // банка: одна монетка — один визит. Верхний неполный ряд ложится от середины
+  const JAR_MAX = 24;
+  function jar(n) {
+    const shown = Math.min(n, JAR_MAX), coins = [];
+    for (let row = 0, left = shown; left > 0; row += 1) {
+      const xs = row % 2 ? [64, 86, 42, 108] : [75, 53, 97, 31, 119];
+      xs.slice(0, left).forEach((x) => coins.push([x, 146 - row * 18.6]));
+      left -= xs.length;
+    }
+    const paw = '<g transform="translate(-6.2 -6.6) scale(0.52)" fill="#c98512"><path d="M12 11.6c-3 0-5.6 3-5.6 5.6 0 2 1.4 3 3 3 1.1-.3 1.7-.6 2.6-.6s1.5.6 2.6.6c1.6 0 3-1 3-3 0-2.6-2.6-5.6-5.6-5.6z"/><circle cx="5" cy="11" r="2.3"/><circle cx="9.2" cy="6.7" r="2.5"/><circle cx="14.8" cy="6.7" r="2.5"/><circle cx="19" cy="11" r="2.3"/></g>';
+    return `<svg class="jar" viewBox="0 0 150 172" aria-hidden="true"><defs>
+        <radialGradient id="jar-gold" cx="0.36" cy="0.3" r="0.8"><stop offset="0" stop-color="#fff0a8"/><stop offset="0.55" stop-color="#ffcf4a"/><stop offset="1" stop-color="#f0a51f"/></radialGradient>
+        <linearGradient id="jar-glass" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0.62"/><stop offset="0.24" stop-color="#fff" stop-opacity="0.12"/><stop offset="0.76" stop-color="#fff" stop-opacity="0.08"/><stop offset="1" stop-color="#fff" stop-opacity="0.5"/></linearGradient></defs>
+      <path d="M30 24C30 34 13 38 13 54V146a16 16 0 0 0 16 16h92a16 16 0 0 0 16-16V54C137 38 120 34 120 24Z" fill="#fff" fill-opacity="0.3"/>
+      ${coins.map(([x, y], i) => `<g transform="translate(${x} ${y})"><g class="coin" style="--i:${i};--in:${75 - x}px;--neck:${26 - y}px"><g transform="rotate(${(i * 47) % 50 - 25})"><circle r="10.6" fill="url(#jar-gold)" stroke="#dc9114" stroke-width="1"/><circle r="8.1" fill="none" stroke="#fff4c4" stroke-opacity="0.85" stroke-width="1"/>${paw}</g></g></g>`).join('')}
+      <path d="M30 24C30 34 13 38 13 54V146a16 16 0 0 0 16 16h92a16 16 0 0 0 16-16V54C137 38 120 34 120 24Z" fill="url(#jar-glass)" stroke="#fff" stroke-opacity="0.9" stroke-width="2.4"/>
+      <path d="M23 58V128" stroke="#fff" stroke-opacity="0.85" stroke-width="5" stroke-linecap="round"/><path d="M23 140v3" stroke="#fff" stroke-opacity="0.85" stroke-width="5" stroke-linecap="round"/>
+      <rect x="25" y="12" width="100" height="13" rx="6.5" fill="#fff" fill-opacity="0.78" stroke="#fff" stroke-width="1.6"/></svg>`;
+  }
+
+  function earnedBody() {
+    const e = earned(), sub = S.boot.account.subscription;
+    const row = (title, x) => (x.visits ? `<div class="row"><div class="row-main"><div class="row-title">${title}</div><div class="row-sub">${plural(x.visits, visitsWord())}</div></div><b class="row-value earned-sum">${money(x.sum)}</b></div>` : '');
+    const rows = row(t('Горящие окошки'), e.wait) + row(t('Бот позвал снова'), e.back) + row(t('Ещё впереди'), e.ahead) + (e.all.visits > e.visits ? row(t('За всё время'), e.all) : '');
+    const how = `${t('Через несколько недель после визита бот сам зовёт клиента снова')}${S.boot.account.services.some((s) => s.repeat_days) ? '' : `. ${t('Включите это в услугах: «Позвать снова»')}`}`;
+    return `<div class="group jarbox"><div class="jar-scene">${jar(e.visits)}${window.ZCat.cat()}</div>
+        ${e.visits ? `<div class="jar-sum"><b class="num" data-sum="${e.sum}">${money(e.sum)}</b><p>${t('за последние 30 дней')}</p>${sub.state === 'free' ? '' : `<p class="jar-price">${t('Подписка на 30 дней: {price}', { price: esc(sub.price) })}</p>`}</div>`
+          : `<div class="jar-sum"><h3>${t('Банка пока пустая')}</h3><p>${t('Когда бот вернёт вам клиента, кошка положит сюда монетку.')}</p></div>`}</div>
+      ${rows ? `<div class="group">${rows}</div>` : ''}
+      ${e.visits ? `<div class="sec-title">${t('Кого вернул Zabook')}</div><div class="group">${e.last.map((x) => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.name)}</div>
+          <div class="row-sub">${dm(x.day)} · ${x.source === 'wait' ? t('ждал свободное время') : t('бот позвал снова')}</div></div><span class="row-value">${money(x.price)}</span></div>`).join('')}</div>`
+        : `<div class="sec-title">${t('Как она наполняется')}</div>${steps([t('В занятый день клиент нажимает «Сообщить, если освободится». Кто-то отменил визит — бот сам отдаст это время'), how])}
+          ${S.boot.account.services.some((s) => s.repeat_days) ? '' : `<button class="btn soft" data-act="cabinet" data-kind="services">${t('Открыть услуги')}</button>`}`}
+      <p class="fine">${t('Одна монетка — один визит. Считаем только прошедшие визиты: клиент ждал и занял освободившееся время или записался сам за две недели после приглашения бота.')}</p>`;
+  }
+
+  // сумма набегает, пока падают монетки
+  function countUp(el) {
+    const to = el && Number(el.dataset.sum);
+    if (!to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const from = performance.now() + 250, time = Math.min(1500, 700 + earned().visits * 60);
+    (function tick(now) {
+      const p = Math.min(1, Math.max(0, (now - from) / time));
+      el.textContent = money(Math.round(to * (1 - (1 - p) ** 3)));
+      if (p < 1 && el.isConnected) requestAnimationFrame(tick);
+    }(performance.now()));
+  }
+  function sawEarned() {
+    try { localStorage.setItem(seenKey(), earned().all.visits); } catch (e) { /* хранилище закрыто */ }
+    $$('.earned-coin').forEach((el) => el.classList.remove('fresh'));
   }
 
   function shareLink() {
@@ -2445,6 +2514,7 @@
         ${row('cabinet', 'data-kind="paws"', 'paw', t('Карта с лапками'), a.paws.active ? `−${a.paws.percent} %` : t('Выключена'))}
         ${sub.state === 'over' ? '' : row('story', '', 'window', t('Картинка для сторис'))}
         ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'))}
+        ${earned() ? row('cabinet', 'data-kind="earned"', 'coin', t('Zabook вернул вам'), earned().sum ? money(earned().sum) : '') : ''}
         ${row('cabinet', 'data-kind="subscription"', 'wallet', t('Подписка'), until, sub.state === 'over' ? 'red' : '')}
         ${look}
         ${row('settings', '', 'gear', t('Настройки'))}
@@ -2479,7 +2549,8 @@
     }[sub.state];
     const button = sub.state === 'free' || (sub.auto && sub.state === 'active') ? ''
       : `<button class="row" data-act="subscribe"><div class="row-title accent">${t('Продлить на 30 дней')}</div><div class="row-value">${esc(sub.price)}</div></button>`;
-    return `<div class="group"><div class="row"><div class="row-title">${label}</div><div class="row-value ${cls}">${value}</div></div>${button}</div>
+    const back = earned() && earned().sum ? `<div class="group sub-sum"><div class="row"><div class="row-main"><div class="row-title">${t('Zabook вернул вам')}</div><div class="row-sub">${t('за последние 30 дней')}</div></div><b class="row-value earned-sum">${money(earned().sum)}</b></div></div>` : '';
+    return `${back}<div class="group"><div class="row"><div class="row-title">${label}</div><div class="row-value ${cls}">${value}</div></div>${button}</div>
       ${note ? `<p class="fine">${note}</p>` : ''}${button ? promoNote(sub.later_price) : ''}`;
   }
 
@@ -2637,6 +2708,7 @@
   const CABINET = {
     photos: [() => t('Фото работ'), photosBody],
     paws: [() => t('Карта с лапками'), pawsBody],
+    earned: [() => t('Zabook вернул вам'), earnedBody],
     services: [() => t('Услуги и цены'), servicesBody],
     subscription: [() => t('Подписка'), () => subscriptionBlock(S.boot.account.subscription)],
   };
@@ -2646,6 +2718,7 @@
     const [title, body] = CABINET[kind];
     S.cabinet = openSheet({ title: title(), body: body() });
     S.cabinet.kind = kind;
+    if (kind === 'earned') { countUp($('[data-sum]', S.cabinet.el)); sawEarned(); }
   }
 
   function refreshCabinet() {

@@ -27,6 +27,7 @@ from . import accounts, actions, gallery, paws, reviews, slots, waitlist
 from . import texts as T
 from .config import Settings
 from .db import ACTIVE, Booking, Database, SlotTaken, Wait
+from .earned import earned
 from .emoji import by_name
 from .i18n import LANG_NAMES, LANGS, _, lang_from_code, reset_lang, set_lang, tr_title
 from .locale_mw import user_lang
@@ -138,7 +139,7 @@ def booking_json(b: Booking, ctx: Ctx) -> dict:
         "client": _key(b),
         "note": ctx.notes.get(_key(b), ""),
         "discount": b.discount,
-        "from_wait": b.source == "wait",
+        "source": b.source,
         "photo": ctx.photos.get(b.photo_id),
         "id": b.id,
         "day": b.day,
@@ -175,7 +176,8 @@ async def _week(ctx: Ctx, day: date) -> list[dict]:
 
 async def _stats(ctx: Ctx) -> dict:
     pending = await actions.open_requests(ctx.db, ctx.settings, ctx.scope)
-    return {"pending": len(pending), "week": await _week(ctx, ctx.today)}
+    return {"pending": len(pending), "week": await _week(ctx, ctx.today),
+            "earned": await earned(ctx.db, ctx.settings, ctx.salon.currency)}
 
 
 def _schedule_day(schedule: Schedule, d: date, bookings: list[Booking]) -> dict:

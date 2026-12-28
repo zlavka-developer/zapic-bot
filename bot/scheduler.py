@@ -16,13 +16,14 @@ from . import texts as T
 from .config import Settings
 from .accounts import subscription
 from .db import Booking, Database, SlotTaken, Wait
+from .earned import earned
 from .paws import paws_of
 from .places import open_account
 from .salon import Salon
 from .schedule import load_schedule, owner_for
 from .timezones import resolve_tz
 from .ui import safe_send, speaking_to
-from .utils import free_starts, now_local, start_dt
+from .utils import fmt_price, free_starts, now_local, start_dt
 from .waitlist import offer
 
 log = logging.getLogger(__name__)
@@ -177,6 +178,7 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
                 local_today = now.astimezone(tz).date()
                 text, markup = T.return_ask(b, local_today), K.return_kb(b.id)
             if await safe_send(bot, b.user_id, text, markup):
+                await db.add_return_call(b.salon_id, b.user_id)
                 sent += 1
     if sent:
         log.info("Отправлено сообщений после визита: %s", sent)
@@ -205,7 +207,7 @@ async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
     now = now or now_local(settings.tz)
     sent = 0
     for account in await db.accounts():
-        place, _salon = await open_account(db, settings, account)
+        place, salon = await open_account(db, settings, account)
         state = subscription(place, account, now)
         if state["state"] == "over":
             kind = "over"
@@ -218,8 +220,10 @@ async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
         if kind == "soon" and settings.subscription_stars and await db.has_payments(account.id):
             continue   # подписка в Stars продлевается сама
         await db.set_warned(account.id, kind)
+        back = await earned(db, place, salon.currency)
+        money = fmt_price(back["sum"], salon.currency) if back["sum"] else ""
         async with speaking_to(db, account.user_id):
-            text = T.subscription_over(state) if kind == "over" else T.subscription_soon(state)
+            text = T.subscription_over(state, money) if kind == "over" else T.subscription_soon(state, money)
             markup = K.my_cabinet_kb(settings)
         if await safe_send(bot, account.user_id, text, markup):
             sent += 1

@@ -405,6 +405,31 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 .waiting .ic { margin-top: 2.5px; color: var(--accent); }
 
 /* карта с лапками: пустые — бледные следы, за визит кошка ставит цветную */
+/* «Zabook вернул вам»: строка на главном и банка с монетками */
+.earned { display: flex; align-items: center; gap: 10px; width: 100%; height: 46px; margin-top: 10px; padding: 0 12px 0 14px; text-align: left; }
+.earned:active { background: var(--press); }
+.earned-coin { flex: none; display: grid; color: #f0a51f; }
+.earned-coin.fresh { animation: coin-spin 2.6s ease-in-out infinite; }
+.earned-name { flex: 1; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.earned b, .earned-sum { font-size: 17px; font-weight: 700; color: var(--green-text); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.jarbox, .sub-sum { margin-bottom: 16px; }
+.jar-scene { position: relative; height: 186px; overflow: hidden; background: linear-gradient(155deg, #ffe9a6, #ffd0dc 58%, #dcd2ff); }
+.jar-scene::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 22px; background: rgba(255, 255, 255, 0.55); }
+[data-scheme="dark"] .jar-scene { background: linear-gradient(155deg, #6a4a2c, #6b3557 58%, #40327c); }
+[data-scheme="dark"] .jar-scene::after { background: rgba(255, 255, 255, 0.14); }
+.jar { position: absolute; z-index: 1; left: 9%; bottom: 8px; width: 138px; height: 158px; overflow: visible; }
+.jar-scene .cat { position: absolute; z-index: 1; right: 5%; bottom: 7px; width: 176px; height: auto; }
+.coin { animation: coin-drop 0.62s cubic-bezier(0.3, 0, 0.6, 1) backwards; animation-delay: calc(0.25s + var(--i) * 0.07s); }
+.jar-sum { padding: 14px 16px 16px; text-align: center; }
+.jar-sum b { display: block; font-size: 40px; line-height: 46px; font-weight: 800; letter-spacing: -0.5px; color: var(--green-text); font-variant-numeric: tabular-nums; }
+.jar-sum h3 { font-size: 20px; line-height: 25px; font-weight: 700; }
+.jar-sum p { margin-top: 2px; font-size: 15px; line-height: 20px; color: var(--hint); text-wrap: balance; }
+.jarbox ~ .group + .group { margin-top: 16px; }
+.jarbox ~ .steps { margin: 0 4px 16px; }
+/* сначала в горлышко, потом на своё место */
+@keyframes coin-drop { 0% { transform: translate(var(--in), calc(var(--neck) - 60px)); opacity: 0; } 14% { opacity: 1; } 32% { transform: translate(var(--in), var(--neck)); } 68% { transform: none; } 80% { transform: translateY(-9px); } 100% { transform: none; } }
+@keyframes coin-spin { 0%, 62%, 100% { transform: none; } 72% { transform: translateY(-4px) scaleX(0.15); } 82% { transform: translateY(-4px); } 92% { transform: translateY(1px); } }
+
 .pawcard { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 16px; padding: 12px 14px 11px; }
 .pawcard p { font-size: 15px; line-height: 20px; color: var(--hint); text-align: center; }
 .pawcard.full p { color: var(--text); font-weight: 600; }

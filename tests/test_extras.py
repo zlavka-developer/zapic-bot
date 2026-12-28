@@ -1,16 +1,16 @@
 """Лист ожидания, карта с лапками, фото работ, картинка для сторис и заметки о клиентах."""
 
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from aiogram.methods import SendMessage, SendPhoto
 
-from bot import gallery, paws
+from bot import earned, gallery, paws
 from bot.db import Database, PawCard
 from bot.salon import SALON
-from bot.scheduler import check_waitlist, send_after_visit
+from bot.scheduler import check_waitlist, send_after_visit, send_subscription_notices
 from bot.ui import today
-from bot.utils import now_local, start_dt
+from bot.utils import now_local, start_dt, utc_ago_iso
 from tests.test_accounts import ANNA, CLIENT, VERA, api, book_api, code_of, form, person, signup  # noqa: F401
 from tests.test_web import working_day
 
@@ -74,7 +74,7 @@ async def test_freed_time_goes_to_the_first_who_taps(env, api):
     await first.press("10:00")
     assert "Заявка отправлена" in env["session"].texts_to(CLIENT + 1)[-1]
     taken = (await master.get("/pending"))["bookings"][0]
-    assert taken["name"] == "Оля" and taken["from_wait"] and taken["start"] == 600
+    assert taken["name"] == "Оля" and taken["source"] == "wait" and taken["start"] == 600
     assert any("Из листа ожидания" in t for t in env["session"].texts_to(ANNA))
 
     await second.press("10:00")
@@ -228,6 +228,88 @@ async def test_paw_is_mentioned_after_the_visit(env, api):
     when = start_dt(b.day, 0, env["settings"].tz) + timedelta(hours=14)
     assert await send_after_visit(env["bot"], env["db"], env["settings"], SALON, when) == 1
     assert "лапку: 1 из 5" in env["session"].texts_to(CLIENT)[-1]
+
+
+# ── сколько вернул бот ───────────────────────────────────────────────────
+
+
+async def test_money_brought_back(env, api):
+    """Бот позвал снова, клиент записался сам — после визита деньги видны мастеру. Без приглашения не считаем."""
+    db, s, settings = env["db"], env["session"], env["settings"]
+    master, boot = await signup(api, ANNA, "Анна")
+    salon, d0 = boot["place"], today(settings)
+    service = await db.services(salon)
+    await db.conn.execute("UPDATE master_services SET repeat_days=21 WHERE salon_id=?", (salon,))
+    day = working_day(settings).isoformat()
+
+    async def stats():
+        return (await master.get("/bootstrap"))["stats"]["earned"]
+
+    async def booked(b_id):
+        return (await db.get_booking(b_id)).source
+
+    assert (await stats())["sum"] == 0 and (await stats())["last"] == []
+    old = await db.create_booking(
+        user_id=CLIENT, username=None, client_name="Лена", phone="+35799111111", service_id=str(service[0]["id"]),
+        service_title="Маникюр Анна", price=25, duration=60, day=(d0 - timedelta(days=21)).isoformat(), start_min=600,
+        status="confirmed", salon_id=salon, currency="EUR")
+    await db.mark(old, "review_asked")
+    assert not await db.called_back(salon, CLIENT, "2000-01-01")
+    when = start_dt(d0.isoformat(), 0, settings.tz) + timedelta(hours=14)
+    assert await send_after_visit(env["bot"], db, settings, SALON, when) == 1
+
+    first = await book_api(api, CLIENT, boot, day, start=600)
+    assert await booked(first["id"]) == "return"
+    assert any("Бот позвал снова" in t for t in s.texts_to(ANNA))
+    second = await book_api(api, CLIENT, boot, day, start=720)      # одно приглашение — одна запись
+    stranger = await book_api(api, CLIENT + 1, boot, day, start=840)
+    assert [await booked(b["id"]) for b in (second, stranger)] == [None, None]
+
+    # отменил и записался снова — это всё ещё после приглашения
+    for b in (first, second):
+        await (await api(CLIENT)).post(f"/client/bookings/{b['id']}/cancel")
+    again = await book_api(api, CLIENT, boot, day, start=660)
+    assert await booked(again["id"]) == "return"
+    assert (await stats())["ahead"]["visits"] == 0                  # мастер ещё не ответил
+    await master.post(f"/bookings/{again['id']}/confirm")
+    e = await stats()
+    assert e["sum"] == 0 and e["ahead"]["visits"] == 1 and e["ahead"]["sum"] == again["price"]
+
+    # визит прошёл
+    await db.conn.execute("UPDATE bookings SET day=? WHERE id=?", ((d0 - timedelta(days=1)).isoformat(), again["id"]))
+    e = await stats()
+    assert e["sum"] == e["back"]["sum"] == e["all"]["sum"] == again["price"] and e["wait"]["visits"] == e["ahead"]["visits"] == 0
+    assert e["last"][0]["source"] == "return"
+
+    # чужих денег не видно, а мастеру бот напоминает о них вместе с подпиской
+    vera, _vera_boot = await signup(api, VERA, "Вера")
+    assert (await vera.get("/bootstrap"))["stats"]["earned"]["sum"] == 0
+    ends = datetime.fromisoformat((await db.account(salon)).paid_until)
+    s.reset()
+    await send_subscription_notices(env["bot"], db, settings, (ends - timedelta(days=2)).replace(hour=10))
+    assert "Zabook вернул вам" in s.texts_to(ANNA)[-1]
+    assert "Zabook вернул вам" not in "".join(s.texts_to(VERA))
+
+
+def test_old_calls_and_visits_do_not_count():
+    class B:
+        client_name = "Лена"
+
+        def __init__(self, day, price, source="wait", end=660):
+            self.day, self.price, self.source, self.start_min, self.end_min = day, price, source, 600, end
+    now = ("2026-03-31", 660)
+    e = earned.count([B("2026-03-31", 10), B("2026-03-31", 1, end=690), B("2026-03-02", 20, "return"), B("2026-03-01", 40)], now)
+    assert (e["sum"], e["visits"], e["wait"]["sum"], e["back"]["sum"], e["ahead"]["sum"], e["all"]["sum"]) == (30, 2, 10, 20, 1, 70)
+    assert [x["price"] for x in e["last"]] == [10, 20]
+
+
+async def test_invitation_expires(env):
+    db = env["db"]
+    await db.add_return_call(5, CLIENT)
+    assert await db.called_back(5, CLIENT, utc_ago_iso(timedelta(days=14)))
+    assert not await db.called_back(6, CLIENT, utc_ago_iso(timedelta(days=14)))
+    await db.conn.execute("UPDATE return_calls SET sent_at=?", (utc_ago_iso(timedelta(days=15)),))
+    assert not await db.called_back(5, CLIENT, utc_ago_iso(timedelta(days=14)))
 
 
 # ── фото работ ───────────────────────────────────────────────────────────

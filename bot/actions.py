@@ -15,6 +15,7 @@ from . import keyboards as K
 from . import texts as T
 from .config import Settings
 from .db import ACTIVE, Booking, Database, SlotTaken
+from .earned import source_of
 from .paws import discount_for, with_discount
 from .salon import Combo, Salon
 from .schedule import load_schedule, owner_for
@@ -60,7 +61,7 @@ async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salo
         user_id=user_id, username=username, client_name=name, phone=phone, service_id=combo.id,
         service_title=combo.title, price=with_discount(combo.price, percent), duration=combo.duration,
         day=d.isoformat(), start_min=start, salon_id=settings.salon_id, currency=combo.currency,
-        discount=percent, source=source, photo_id=photo_id,
+        discount=percent, source=await source_of(db, settings, user_id, source), photo_id=photo_id,
     )
     await db.drop_wait_for_day(settings.salon_id, user_id, d.isoformat())   # дождался
     booking = await db.get_booking(booking_id)

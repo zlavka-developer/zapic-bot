@@ -653,4 +653,6 @@ MESSAGES: dict[str, str] = {
     'Это время уже заняли': 'This time is already taken',
     'Это предложение уже неактуально': 'This offer is no longer available',
     'Этого фото уже нет': 'This photo no longer exists',
+    'За 30 дней Zabook вернул вам {money}': 'Zabook has earned you {money} in 30 days',
+    'Бот позвал снова, и клиент записался': 'The bot invited them back, and they booked',
 }

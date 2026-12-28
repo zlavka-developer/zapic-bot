@@ -121,6 +121,7 @@
     route: '<path d="M3 11 22 2l-9 19-2-8z"/>',
     insta: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5h.01"/>',
     coffee: '<path d="M10 2v2M14 2v2M6 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/>',
+    link: '<path d="M10 13.5a4.5 4.5 0 0 0 6.7.5l2.8-2.8a4.6 4.6 0 0 0-6.5-6.5l-1.5 1.5"/><path d="M14 10.5a4.5 4.5 0 0 0-6.7-.5l-2.8 2.8a4.6 4.6 0 0 0 6.5 6.5l1.5-1.5"/>',
     gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   };
   const icon = (name, cls = '') =>
@@ -297,7 +298,7 @@
   async function loadPending() {
     const data = await api('/pending');
     S.pending = data.bookings;
-    S.boot.stats.pending = S.pending.length;
+    if (S.boot.stats) S.boot.stats.pending = S.pending.length;
     remember(S.pending);
   }
   async function loadClients() {
@@ -320,7 +321,7 @@
   }
 
   const LOADERS = {
-    home: loadDays, requests: loadPending, clients: loadClients, schedule: loadSchedule,
+    home: () => Promise.all([loadDays(), loadPending()]), clients: loadClients, schedule: loadSchedule, cabinet: loadBoot,
     book: loadClientSlots, my: loadMy, salon: async () => {},
   };
 
@@ -346,27 +347,25 @@
   const MODES = {
     master: {
       first: 'home',
-      tabs: [['home', 'calendar', () => t('Записи')], ['requests', 'inbox', () => t('Заявки')], ['clients', 'users', () => t('Клиенты')], ['schedule', 'clock', () => t('График')]],
+      tabs: [['home', 'calendar', () => t('Записи')], ['clients', 'users', () => t('Клиенты')], ['schedule', 'clock', () => t('График')], ['cabinet', 'briefcase', () => (S.boot.account ? t('Кабинет') : t('Настройки'))]],
     },
     client: {
       first: 'book',
-      tabs: [['book', 'calendar', () => t('Запись')], ['my', 'check', () => t('Мои записи')], ['salon', 'pin', () => t('Салон')]],
+      tabs: [['book', 'calendar', () => t('Записаться')], ['my', 'check', () => t('Мои записи')], ['salon', 'pin', () => t('Контакты')]],
     },
   };
 
   function renderTabbar() {
     const bar = $('#tabbar');
-    $('#plus').hidden = !S.boot || S.mode !== 'master';
-    $('#plus').setAttribute('aria-label', t('Новая запись'));
-    if (!S.boot || !S.mode || W) { bar.hidden = $('#plus').hidden = true; return; }
+    if (!S.boot || !S.mode || W) { bar.hidden = true; return; }
     bar.hidden = false;
     const tabs = MODES[S.mode].tabs;
     const badges = {
-      requests: S.mode === 'master' && S.boot.stats ? [S.boot.stats.pending, ''] : [0],
+      home: S.mode === 'master' && S.boot.stats ? [S.boot.stats.pending, ''] : [0],
       my: S.mode === 'client' && S.my ? [S.my.upcoming.length, 'soft'] : [0],
     };
     // кнопки создаём один раз на режим и язык: тогда «линза» плавно перетекает между вкладками
-    const key = `${S.mode}-${LANG}`;
+    const key = `${S.mode}-${LANG}-${!!S.boot.account}`;
     if (bar.dataset.key !== key) {
       bar.dataset.key = key;
       bar.style.setProperty('--n', tabs.length);
@@ -415,7 +414,7 @@
   }
 
   const VIEWS = {
-    home: viewHome, requests: viewRequests, clients: viewClients, schedule: viewSchedule,
+    home: viewHome, clients: viewClients, schedule: viewSchedule, cabinet: viewCabinet,
     book: viewBook, my: viewMy, salon: viewSalon,
   };
 
@@ -461,7 +460,7 @@
   }
 
   function fatal(message, ic = 'info') {
-    $('#tabbar').hidden = $('#plus').hidden = true;
+    $('#tabbar').hidden = true;
     $('#view').innerHTML = `
       <div class="fatal"><div class="empty">
         <div class="empty-ic">${icon(ic)}</div>
@@ -507,18 +506,20 @@
       <header class="hero">
         <h1 class="hero-title">${t('Здравствуйте, {name}', { name: esc(b.user.first_name) })}</h1>
       </header>
-      ${catCard({ top: t('Онлайн-запись'), big: 'Zabook', sub: t('Я напомню о каждом визите') })}
-      <div class="sec-title">${t('Я мастер')}</div>
-      <div class="group"><button class="row role" data-act="wiz-open"><span class="role-ic">${glyph('plus')}</span>
-        <div class="row-main"><div class="row-title">${t('Создать свой кабинет')}</div><div class="row-sub wrap">${t('Свои услуги, график и ссылка для клиентов')}</div></div>
-        <span class="chev">${icon('chevron', 'ic-sm')}</span></button></div>
-      <p class="fine">${t('Первые {days} бесплатно.', { days: plural(b.trial_days, t('день|дня|дней')) })}</p>
-      <div class="sec-title">${t('Я клиент')}</div>
-      <div class="group"><div class="row role"><span class="role-ic">${glyph('user')}</span>
+      ${catCard({ top: t('Онлайн-запись'), big: 'Zabook', sub: t('Клиенты записываются сами') })}
+      <div class="sec-title">${t('Вы мастер?')}</div>
+      <div class="group pad">${steps([t('Создайте кабинет: услуги, цены и часы работы'), t('Отправьте клиентам свою ссылку'), t('Они запишутся сами, а заявка придёт вам')])}
+        <button class="btn primary" data-act="wiz-open">${t('Создать кабинет')}</button></div>
+      <p class="fine center">${t('Первые {days} бесплатно.', { days: plural(b.trial_days, t('день|дня|дней')) })}</p>
+      <div class="sec-title">${t('Вы клиент?')}</div>
+      <div class="group"><div class="row role"><span class="role-ic">${icon('link')}</span>
         <div class="row-main"><div class="row-title">${t('Откройте ссылку мастера')}</div><div class="row-sub wrap">${t('Её присылает мастер. По ней сразу откроется запись к нему.')}</div></div></div></div>
       ${langSwitch()}
     </section>`;
   }
+
+  // «что делать» по шагам, с цифрами
+  const steps = (list) => `<ol class="steps">${list.map((x) => `<li>${x}</li>`).join('')}</ol>`;
 
   // язык прямо на экране выбора роли: три кнопки, подписи — на своих языках
   function langSwitch() {
@@ -530,13 +531,16 @@
 
   // шапка экрана: подпись слева, переключатель роли (и другие кнопки) справа, заголовок — во всю ширину
   function heroTop(kicker) {
-    return `<div class="nav"><div class="hero-kicker">${kicker}</div><div class="nav-actions">${roleSwitch()}<button class="nav-btn round" data-act="settings" aria-label="${t('Настройки')}">${icon('gear')}</button></div></div>`;
+    const master = S.mode === 'master';
+    if (master && !S.boot.demo) return '';   // у мастера всё лежит во вкладке «Кабинет»
+    const gear = master ? '' : `<button class="nav-btn round" data-act="settings" aria-label="${t('Настройки')}">${icon('gear')}</button>`;
+    return `<div class="nav"><div class="hero-kicker">${kicker}</div><div class="nav-actions">${roleSwitch()}${gear}</div></div>`;
   }
 
   function roleSwitch() {
     if (!S.boot.can_master) return '';
     const to = S.mode === 'master' ? 'client' : 'master';
-    return `<button class="nav-btn" data-act="switch-role" data-role="${to}">${to === 'master' ? t('Я мастер') : t('Я клиент')}</button>`;
+    return `<button class="nav-btn" data-act="switch-role" data-role="${to}">${to === 'client' ? t('Я клиент') : S.boot.account ? t('Мой кабинет') : t('Я мастер')}</button>`;
   }
 
   async function setMode(mode, { sync = true } = {}) {
@@ -554,7 +558,6 @@
     if (mode === 'master') {
       if (!S.boot.stats) await loadBoot().catch(() => {});
       await refreshTab('home');
-      loadPending().then(renderTabbar).catch(() => {});
     } else {
       await refreshTab(S.tab);
       loadMy().then(renderTabbar).catch(() => {});
@@ -571,27 +574,28 @@
   // ── экран «Записи» ────────────────────────────────────────────────────
 
   function viewHome() {
-    const st = S.boot.stats;
     const loading = !S.days.length;
     return `
       <section class="page">
         <header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Записи')}</h1></header>
         ${catCard(homeNote())}
-        <div class="group sum-box">
-          <div class="sum">
-            <div><span>${t('Сегодня')}</span><b>${st.today}</b></div>
-            <div><span>${t('7 дней')}</span><b>${st.week}</b></div>
-            <div><span>${t('Доход за 7 дней')}</span><b>${money(st.week_revenue)}</b></div>
-          </div>
-          ${st.pending ? `<button class="row" data-act="tab" data-tab="requests">
-            <div class="row-main"><div class="row-title">${t('Новые заявки')}</div></div>
-            <span class="count">${st.pending}</span><span class="chev">${icon('chevron', 'ic-sm')}</span></button>` : ''}
-        </div>
+        ${requestsBlock()}
         ${accountCards()}
         <div class="strip" id="strip">${loading ? skeletonStrip() : S.days.map(dayChip).join('')}</div>
         <div id="day">${loading ? skeletonDay() : viewDay()}</div>
         ${demoNote()}
       </section>`;
+  }
+
+  // новые заявки — прямо на главном: ответить можно, никуда не переходя
+  const SHOW_REQUESTS = 3;
+  function requestsBlock() {
+    const list = S.pending || [];
+    if (!list.length) return '';
+    const more = S.allRequests ? 0 : list.length - SHOW_REQUESTS;
+    return `<div class="sec-title">${t('Новые заявки')} <span class="count">${list.length}</span></div>
+      ${list.slice(0, more > 0 ? SHOW_REQUESTS : list.length).map(requestCard).join('')}
+      ${more > 0 ? `<button class="btn soft" data-act="all-requests">${t('Показать ещё {n}', { n: more })}</button>` : ''}`;
   }
 
   const skeletonStrip = () => Array.from({ length: 7 }, () => '<div class="dchip"><span class="sk" style="width:38px;height:62px"></span></div>').join('');
@@ -626,8 +630,9 @@
     else sub = d.day_off ? t('День закрыт для записи') : t('Выходной по графику');
     const head = `<div class="dayhead">
         <div><h2>${dayLong(d.day)}</h2><p>${sub}</p></div>
-        <button class="link" data-act="edit-day" data-day="${d.day}">${t('Часы')}</button>
-      </div>`;
+      </div>${d.hours ? `<div class="btn-row day-acts">
+        <button class="btn sm primary" data-act="new-booking" data-day="${d.day}">${t('Записать клиента')}</button>
+        <button class="btn sm soft" data-act="edit-day" data-day="${d.day}">${t('Изменить часы')}</button></div>` : ''}`;
 
     const items = [];
     for (const b of d.bookings) items.push({ s: b.start, kind: 'bk', b });
@@ -688,14 +693,6 @@
 
   // ── кошка: ближайший визит ────────────────────────────────────────────
 
-  // место фигур узора: x и y в процентах, размер в px, поворот
-  const CAT_BG = [
-    ['cat', 3, 6, 38, -4], ['paw', 24, 8, 18, 14], ['cat', 41, 5, 36, 5], ['paw', 60, 6, 18, 10], ['cat', 87, 10, 34, 4],
-    ['paw', 12, 47, 18, 8], ['cat', 29, 38, 38, -5], ['paw', 50, 46, 18, -10], ['paw', 94, 50, 18, 12],
-    ['cat', 2, 71, 36, 6], ['paw', 21, 80, 18, -12], ['cat', 39, 70, 36, -3], ['paw', 57, 82, 18, 10], ['cat', 88, 72, 34, 8],
-  ];
-  const shape = ([kind, x, y, size, turn], i) => `<svg viewBox="0 0 52 52" style="left:${x}%;top:${y}%;width:${size}px;--r:${turn}deg;animation-delay:${-i * 0.7}s">${window.ZCat.SHAPES[kind]}</svg>`;
-
   // что сказать: строка сверху, крупно и подпись; count — идёт обратный отсчёт, sleep — кошка спит
   function visitNote(list, own) {
     const now = nowMin(), today = S.boot.today;
@@ -714,18 +711,26 @@
     }
     return own ? null : { sleep: true, top: t('Записей пока нет'), big: t('Можно отдохнуть'), sub: t('Здесь появится следующий клиент') };
   }
-  const homeNote = () => (S.days.length ? visitNote(S.days.flatMap((d) => d.bookings.filter((b) => b.status === 'confirmed')), false) : { top: '', big: '', sub: '' });
+  function homeNote() {
+    if (!S.days.length) return { top: '', big: '', sub: '' };
+    const n = visitNote(S.days.flatMap((d) => d.bookings.filter((b) => b.status === 'confirmed')), false);
+    const ask = n.sleep && (S.pending || [])[0];
+    return ask ? { b: ask, top: t('Новая заявка'), big: esc(ask.name), sub: whenShort(ask.day, ask.start) } : n;
+  }
   const myNote = () => (S.my ? visitNote(S.my.upcoming, true) : null);
+
+  // время суток за окном: мастеру — по его часовому поясу, клиенту — по часам телефона
+  const sceneMin = () => { const d = new Date(); return S.mode === 'master' ? nowMin() : d.getHours() * 60 + d.getMinutes(); };
 
   const noteText = (n) => `<span class="cw-top">${n.top}</span><b class="cw-big${n.count ? ' left' : ''}">${n.big}</b><span class="cw-sub">${n.sub}</span>`;
   function catCard(n) {
     if (!n) return '';
     const link = S.mode === 'master' && n.b;
     const tag = link ? 'button' : 'div';
-    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${n.soon ? ' soon' : ''}" id="cw" ${link ? `data-act="open-booking" data-id="${n.b.id}"` : ''}>
-        <span class="cw-bg" aria-hidden="true">${CAT_BG.map(shape).join('')}</span>
-        <span class="cw-text" id="cw-text">${noteText(n)}</span>
-        <span class="cw-cat">${window.ZCat.cat(n.sleep)}</span></${tag}>`;
+    const Z = window.ZScene, name = Z.scene(S.boot.today), time = Z.part(sceneMin());
+    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${n.soon ? ' soon' : ''}" id="cw" data-scene="${name}" data-time="${time}" ${link ? `data-act="open-booking" data-id="${n.b.id}"` : ''}>
+        ${Z.html(name, time)}<span class="cw-cat">${window.ZCat.cat(n.sleep)}</span>${Z.front(name, time)}
+        <span class="cw-text" id="cw-text">${noteText(n)}</span></${tag}>`;
   }
   // минуты идут сами, без перерисовки экрана: иначе кошка каждый раз замирала бы
   function tickCat() {
@@ -736,20 +741,12 @@
     const html = noteText(n);
     if (box.dataset.now !== html) { box.innerHTML = html; box.dataset.now = html; }
     const card = $('#cw');
+    if (card.dataset.time !== window.ZScene.part(sceneMin())) { card.outerHTML = catCard(n); return; }   // наступил вечер — меняем пейзаж
     card.classList.toggle('soon', !!n.soon);
     if (card.dataset.id && n.b) card.dataset.id = n.b.id;
   }
 
-  // ── экран «Заявки» ────────────────────────────────────────────────────
-
-  function viewRequests() {
-    const list = S.pending;
-    const head = `<header class="hero">${heroTop(t('Кабинет мастера'))}<h1 class="hero-title">${t('Заявки')}</h1></header>`;
-    if (list == null) return `<section class="page">${head}${[1, 2].map(() => '<div class="sk" style="height:160px;margin-bottom:16px"></div>').join('')}</section>`;
-    if (!list.length) return `<section class="page">${head}${emptyState('inbox', t('Новых заявок нет'), t('Когда клиент запишется, заявка появится здесь и придёт сообщением в бот.'))}</section>`;
-    return `<section class="page">${head}${list.map(requestCard).join('')}
-      <p class="fine">${t('О вашем решении клиент узнает сразу, в Telegram.')}</p></section>`;
-  }
+  // ── новая заявка ──────────────────────────────────────────────────────
 
   function requestCard(b) {
     const actions = b.can_manage
@@ -774,7 +771,7 @@
     const list = S.clients;
     const head = `<header class="hero">${heroTop(t('Кабинет мастера'))}<h1 class="hero-title">${t('Клиенты')}</h1></header>`;
     if (list == null) return `<section class="page">${head}<div class="sk" style="height:420px"></div></section>`;
-    if (!list.length) return `<section class="page">${head}${emptyState('users', t('Клиентов пока нет'), t('Здесь появится каждый, кто запишется через бота или кого вы добавите сами.'))}</section>`;
+    if (!list.length) return `<section class="page">${head}${emptyState('users', t('Клиентов пока нет'), t('Здесь появится каждый, кто запишется через бота или кого вы добавите сами.'), `<button class="btn soft" data-act="new-booking">${t('Записать клиента')}</button>`)}</section>`;
     return `<section class="page">${head}
       <div class="search"><label>${icon('search', 'ic-sm')}<input id="q" type="search" placeholder="${t('Имя или телефон')}" value="${esc(S.query)}" autocomplete="off" enterkeyhint="search"></label></div>
       <div id="client-list">${clientRows()}</div>
@@ -835,6 +832,7 @@
       <p class="fine">${t('Перерыв повторяется каждую неделю. Нажмите на него, чтобы убрать.')}</p>
       <div class="sec-title">${t('Закрыть день или часы')}</div>
       <div class="group cal">${calendar(sc.days)}</div>
+      <p class="fine">${t('Нажмите на день, чтобы закрыть его целиком или только часть часов.')}</p>
       <div class="legend">
         <span><s>12</s>${t('закрыт')}</span>
         <span><i class="warn"></i>${t('закрыты часы')}</span>
@@ -1377,8 +1375,8 @@
     const demo = S.boot.demo && S.boot.can_master;
     return `<section class="page">
         <header class="hero">${heroTop(esc(S.boot.salon.name))}
-          <h1 class="hero-title">${t('Запись')}</h1>
-          <p class="hero-sub">${demo ? t('Демо: запишитесь, потом нажмите «Я мастер» и посмотрите на свою заявку глазами мастера.') : t('Выберите одну или несколько услуг.')}</p>
+          <h1 class="hero-title">${t('Выберите услугу')}</h1>
+          <p class="hero-sub">${demo ? t('Демо: запишитесь, потом нажмите «Я мастер» и посмотрите на свою заявку глазами мастера.') : t('Шаг 1 из 2. Можно выбрать несколько.')}</p>
         </header>
         <div class="group" id="cl-svc">${S.boot.services.map(clServiceCard).join('')}</div>
       </section>
@@ -1465,7 +1463,7 @@
     const tot = clTotals();
     const sl = C.slots;
     const head = `<header class="hero"><div class="nav"><button class="nav-btn round" data-act="cl-back" aria-label="${t('Назад')}">${icon('back')}</button></div>
-        <h1 class="hero-title">${t('День и время')}</h1></header>
+        <h1 class="hero-title">${t('Выберите время')}</h1><p class="hero-sub">${t('Шаг 2 из 2. Сначала день, потом время.')}</p></header>
       <div class="group"><button class="row" data-act="cl-back">
         <div class="row-main"><div class="row-title wrap">${esc(tot.title)}</div><div class="row-sub">${dur(tot.duration)} · ${money(tot.price)}</div></div>
         <span class="row-value accent">${t('Изменить')}</span></button></div>`;
@@ -1814,7 +1812,6 @@
     render({ keepScroll: false });
     if (!S.mode) return;
     await refreshTab(S.tab);
-    if (S.mode === 'master' && S.tab !== 'requests') loadPending().then(renderTabbar).catch(() => {});
     if (S.mode === 'client' && S.tab !== 'my') loadMy().then(renderTabbar).catch(() => {});
   }
 
@@ -1874,7 +1871,7 @@
         <div class="row-main"><div class="row-title">${title}</div>${sub ? `<div class="row-sub">${sub}</div>` : ''}</div>
         <span class="chev">${icon('chevron', 'ic-sm')}</span></button>`;
     const rows = [];
-    if (b.account) rows.push(row('cabinet', '', 'briefcase', t('Мой кабинет'), t('Ссылка, услуги, подписка')));
+    if (b.account) { if (S.mode === 'client') rows.push(row('switch-role', 'data-role="master"', 'briefcase', t('Мой кабинет'), t('Ссылка, услуги, подписка'))); }
     else if (b.mine) rows.push(row('place', 'data-to="mine"', 'briefcase', b.mine.id === b.place ? t('Мой кабинет') : t('Открыть мой кабинет'), esc(b.mine.name)));
     else if (canSignUp()) rows.push(row('wiz-open', '', 'plus', t('Создать свой кабинет'), t('Для мастеров')));
     for (const m of b.masters || []) if (m.id !== b.place && !(b.mine && m.id === b.mine.id)) rows.push(row('place', `data-to="${m.id}"`, 'user', esc(m.name), esc(m.tagline)));
@@ -1895,7 +1892,7 @@
   async function reopen() {
     while (stack.length) closeSheet();
     W = null;
-    Object.assign(S, { day: null, days: [], daysStale: true, pending: null, clients: null, query: '', schedule: null, my: null, nb: null });
+    Object.assign(S, { day: null, days: [], daysStale: true, pending: null, allRequests: false, clients: null, query: '', schedule: null, my: null, nb: null });
     S.bookings.clear();
     Object.assign(C, { step: 'services', services: new Set(), slots: null, day: null, start: null });
     try { await loadBoot(); } catch (e) { return handleError(e); }
@@ -1914,18 +1911,15 @@
     const sub = a.subscription;
     let html = '';
     if (sub.state === 'over' || (sub.state !== 'free' && !sub.auto && sub.days_left <= 3)) {
-      html += `<div class="group own"><button class="row" data-act="cabinet"><div class="row-main">
+      html += `<div class="group own"><button class="row" data-act="cabinet" data-kind="subscription"><div class="row-main">
           <div class="row-title ${sub.state === 'over' ? 'red' : ''}">${sub.state === 'over' ? t('Подписка закончилась') : t('Подписка до {date}', { date: dmLong(sub.until) })}</div>
           <div class="row-sub wrap">${sub.state === 'over' ? t('Новые клиенты пока не могут записаться.') : t('Продлите, чтобы клиенты и дальше записывались сами.')}</div></div>
           <span class="chev">${icon('chevron', 'ic-sm')}</span></button></div>`;
     }
-    const empty = S.days.length && !S.days.some((d) => d.bookings.length) && !S.boot.stats.pending;
-    if (empty && sub.state !== 'over') {
-      html += `<div class="group own"><div class="row"><div class="row-main"><div class="row-title">${t('Отправьте ссылку клиентам')}</div>
-          <div class="row-sub wrap">${t('По ней они сами выберут услугу и время.')}</div></div></div>
-          <button class="row" data-act="share-link"><div class="row-title accent">${t('Поделиться ссылкой')}</div></button></div>`;
-    }
-    return html;
+    if (sub.state === 'over') return html;
+    // пока записей нет — подробно, что делать со ссылкой; потом одной строкой, но всегда на виду
+    const started = S.days.some((d) => d.bookings.length) || S.boot.stats.pending;
+    return html + (started ? linkRow(a.link) : `<div class="sec-title">${t('Ссылка для клиентов')}</div>${linkCard(a.link, true)}`);
   }
 
   function shareLink() {
@@ -1934,26 +1928,52 @@
     if (has('6.1')) tg.openTelegramLink(url); else window.open(url, '_blank');
   }
 
-  const linkCard = (link) => `<div class="group linkbox"><div class="link-url">${esc(link.replace('https://', ''))}</div>
-      <div class="btn-row"><button class="btn sm soft" data-act="copy-link">${icon('copy', 'ic-sm')}${t('Копировать')}</button>
-      <button class="btn sm primary" data-act="share-link">${icon('share', 'ic-sm')}${t('Поделиться')}</button></div></div>`;
+  const bare = (link) => esc(link.replace('https://', ''));
+  // ссылка крупно: нажали — скопировалась; how — ещё и три шага, что с ней делать
+  const linkCard = (link, how) => `<div class="group pad linkbox">
+      ${how ? steps([t('Скопируйте ссылку и отправьте клиенту: в Instagram, WhatsApp или Telegram'), t('Клиент сам выберет услугу и время'), t('Заявка придёт сюда и в бот. Нажмите «Подтвердить»')])
+        : `<p class="link-say">${t('Отправляйте её клиентам и поставьте в шапку профиля. По ней человек сразу записывается к вам.')}</p>`}
+      <button class="link-url" data-act="copy-link">${icon('link', 'ic-sm')}<span>${bare(link).replace(/start=(.+)$/, 'start=<span>$1</span>')}</span></button>
+      <div class="btn-row"><button class="btn sm primary" data-act="copy-link">${icon('copy', 'ic-sm')}${t('Скопировать')}</button>
+      <button class="btn sm soft" data-act="share-link">${icon('share', 'ic-sm')}${t('Отправить')}</button></div></div>`;
+  const linkRow = (link) => `<div class="group linkrow"><div class="row"><div class="row-main"><div class="row-title">${t('Ссылка для клиентов')}</div><div class="row-sub">${bare(link)}</div></div>
+      <button class="btn sm soft" data-act="copy-link">${t('Скопировать')}</button></div></div>`;
 
-  // ── «Мой кабинет» ─────────────────────────────────────────────────────
+  // ── вкладка «Кабинет» ─────────────────────────────────────────────────
 
-  function cabinetBody() {
-    const a = S.boot.account, p = a.profile;
-    const services = a.services.map((s) => `<button class="row" data-act="svc-edit" data-id="${s.id}">
+  function viewCabinet() {
+    const a = S.boot.account, st = S.boot.stats;
+    const row = (act, attrs, ic, title, value = '', cls = '') => `<button class="row" data-act="${act}" ${attrs}><span class="role-ic">${icon(ic)}</span>
+        <div class="row-main"><div class="row-title">${title}</div></div>${value ? `<span class="row-value ${cls}">${value}</span>` : ''}<span class="chev">${icon('chevron', 'ic-sm')}</span></button>`;
+    const sum = `<div class="group"><div class="sum">
+        <div><span>${t('Сегодня')}</span><b>${st.today}</b></div>
+        <div><span>${t('7 дней')}</span><b>${st.week}</b></div>
+        <div><span>${t('Доход за 7 дней')}</span><b>${money(st.week_revenue)}</b></div></div></div>`;
+    const look = S.boot.demo ? '' : row('switch-role', 'data-role="client"', 'user', t('Посмотреть глазами клиента'));
+    if (!a) {
+      return `<section class="page"><header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Настройки')}</h1></header>
+        ${sum}${look ? `<div class="group own">${look}</div>` : ''}<div class="own"></div>${settingsBody()}</section>`;
+    }
+    const sub = a.subscription;
+    const until = { free: t('Бесплатно'), over: t('Закончилась') }[sub.state] || t('до {date}', { date: dm(sub.until) });
+    return `<section class="page"><header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Кабинет')}</h1></header>
+      <div class="sec-title first">${t('Ссылка для клиентов')}</div>${linkCard(a.link)}
+      <div class="group own menu">
+        ${row('cabinet', 'data-kind="services"', 'scissors', t('Услуги и цены'), a.services.length)}
+        ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'))}
+        ${row('cabinet', 'data-kind="subscription"', 'wallet', t('Подписка'), until, sub.state === 'over' ? 'red' : '')}
+        ${look}
+        ${row('settings', '', 'gear', t('Настройки'))}
+      </div>
+      <div class="sec-title">${t('Записи и доход')}</div>${sum}</section>`;
+  }
+
+  function servicesBody() {
+    const rows = S.boot.account.services.map((s) => `<button class="row" data-act="svc-edit" data-id="${s.id}">
         <div class="row-main"><div class="row-title wrap">${esc(s.title)}</div><div class="row-sub">${dur(s.duration)}</div></div>
         <span class="row-value">${money(s.price)}</span><span class="chev">${icon('chevron', 'ic-sm')}</span></button>`).join('');
-    return `${linkCard(a.link)}
-      <p class="fine">${t('Поставьте ссылку в шапку профиля и отправляйте клиентам. По ней человек сразу попадает на запись к вам.')}</p>
-      <div class="sec-title">${t('Подписка')}</div>${subscriptionBlock(a.subscription)}
-      <div class="sec-title">${t('Профиль')}</div>
-      <div class="group"><button class="row" data-act="profile-edit"><div class="row-main"><div class="row-title">${esc(p.name)}</div>
-        <div class="row-sub">${esc(p.address || t('Имя, адрес, телефон, валюта'))}</div></div><span class="chev">${icon('chevron', 'ic-sm')}</span></button></div>
-      <div class="sec-title">${t('Услуги')}</div>
-      <div class="group">${services}<button class="row" data-act="svc-edit"><div class="row-title accent">${t('Добавить услугу')}</div></button></div>
-      <p class="fine">${t('Рабочие часы и перерывы меняются во вкладке «График».')}</p>`;
+    return `<div class="group">${rows}<button class="row" data-act="svc-edit"><div class="row-title accent">${t('Добавить услугу')}</div></button></div>
+      <p class="fine">${t('Нажмите на услугу, чтобы изменить её.')}</p>`;
   }
 
   const promoNote = (later) => (later
@@ -1979,14 +1999,20 @@
       ${note ? `<p class="fine">${note}</p>` : ''}${button ? promoNote(sub.later_price) : ''}`;
   }
 
-  function openCabinet() {
+  const CABINET = {
+    services: [() => t('Услуги и цены'), servicesBody],
+    subscription: [() => t('Подписка'), () => subscriptionBlock(S.boot.account.subscription)],
+  };
+  function openCabinet(kind) {
     if (!S.boot.account) return;
     haptic.tap();
-    S.cabinet = openSheet({ title: t('Мой кабинет'), body: cabinetBody() });
+    const [title, body] = CABINET[kind];
+    S.cabinet = openSheet({ title: title(), body: body() });
+    S.cabinet.kind = kind;
   }
 
   function refreshCabinet() {
-    if (S.cabinet && stack.includes(S.cabinet) && S.boot.account) S.cabinet.set('body', cabinetBody());
+    if (S.cabinet && stack.includes(S.cabinet) && S.boot.account) S.cabinet.set('body', CABINET[S.cabinet.kind][1]());
   }
 
   // После правок берём всё заново: услуги, цены и адрес видны на многих экранах
@@ -2236,8 +2262,8 @@
 
   function viewWizardDone() {
     return `<section class="page wiz"><div class="done big"><div class="done-ic">${glyph('check')}</div>
-        <h3>${t('Кабинет готов')}</h3><p>${t('Это ваша ссылка для записи. Отправьте её клиентам и поставьте в шапку профиля.')}</p></div>
-        ${linkCard(W.link)}
+        <h3>${t('Кабинет готов')}</h3><p>${t('Осталось отправить клиентам вашу ссылку.')}</p></div>
+        ${linkCard(W.link, true)}
       </section>
       <div class="cta-bar show wiz-cta"><button class="btn soft" data-act="wiz-finish">${t('Открыть кабинет')}</button></div>`;
   }
@@ -2309,12 +2335,13 @@
     'set-mode': (el) => chooseLook({ mode: el.dataset.id }),
     // аккаунт мастера
     'place': (el) => openPlace(/^\d+$/.test(el.dataset.to) ? Number(el.dataset.to) : el.dataset.to),
-    'cabinet': () => openCabinet(),
+    'cabinet': (el) => openCabinet(el.dataset.kind),
+    'all-requests': () => { S.allRequests = true; haptic.tap(); render(); },
     'profile-edit': () => openProfile(),
     'svc-edit': (el) => editAccountService(Number(el.dataset.id)),
     'subscribe': (el) => subscribe(el),
     'share-link': () => shareLink(),
-    'copy-link': async () => { await copyText(S.boot.account.link); haptic.ok(); toast(t('Ссылка скопирована')); },
+    'copy-link': async () => { await copyText(S.boot.account.link); haptic.ok(); toast(t('Ссылка скопирована. Вставьте её в сообщение клиенту.')); },
     'wiz-open': () => openWizard(),
     'wiz-back': () => wizBack(),
     'wiz-next': () => wizNext(),

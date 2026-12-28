@@ -471,6 +471,12 @@ def test_mini_app_files_agree():
         assert f"['{theme}', () =>" in js
         assert theme == "blue" or css.count(f'[data-theme="{theme}"]') == 2, theme
     assert css.count(".cw {") >= 1 and "window.ZCat" in (WEBAPP_DIR / "cat.js").read_text() and "/static/cat.js" in (WEBAPP_DIR / "index.html").read_text()
+    # пейзажи виджета: у каждого места и времени суток есть все слои
+    for hour in ("morning", "day", "evening", "night"):
+        assert (WEBAPP_DIR / "scene" / f"meadow-{hour}-front.webp").exists()
+        for place in ("meadow", "sea"):
+            for layer in ("sky", "clouds", "land"):
+                assert (WEBAPP_DIR / "scene" / f"{place}-{hour}-{layer}.webp").stat().st_size < 90_000
     keys = {k.replace("\\'", "'") for k in re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", js)}
     uk, en = i18n[:i18n.index("  en: {")], i18n[i18n.index("  en: {"):]
     for catalog in (uk, en):

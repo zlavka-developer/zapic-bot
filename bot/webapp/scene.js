@@ -179,7 +179,7 @@
 
   const bright = (hex) => [1, 3, 5].reduce((sum, i, k) => sum + parseInt(hex.slice(i, i + 2), 16) * [0.299, 0.587, 0.114][k], 0) / 255;
   const ash = (v) => { const h = Math.round(255 * Math.max(0, Math.min(1, v))).toString(16).padStart(2, '0'); return `#${h}${h}${h}`; };
-  const NOIR = { morning: [0.03, 0.6, 2.3], day: [0.02, 0.56, 2.1], evening: [0.02, 0.6, 2.2], night: [0.015, 0.75, 1.5] };
+  const NOIR = { morning: [0.12, 0.56, 1.9], day: [0.12, 0.54, 1.8], evening: [0.11, 0.55, 1.8], night: [0.12, 0.62, 1.15] };
   const noir = (x, time) => (typeof x === 'string' ? x.replace(/#[0-9a-f]{6}/g, (hex) => { const [low, high, bend] = NOIR[time]; return ash(low + high * bright(hex) ** bend); })
     : Array.isArray(x) ? x.map((v) => noir(v, time)) : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, noir(v, time)])));
   // что нарисовано своим цветом (солнце, луна, лепестки) — просто без цвета
@@ -190,8 +190,8 @@
   MONO.city = {
     morning: { sky: '#3c3c40,#77777c 62%,#a5a5aa', cloud: ['#a9a9ae', '#828287'], far: ['#707075', '#8a8a8f'], mid: ['#4b4b50', '#626267'], near: ['#28282b', '#37373b'], roof: ['#161618', '#0c0c0d'], edge: '#8d8d93', lamp: '#d9d9dd', lit: 0.18, bird: '#1c1c1f' },
     day: { sky: '#4a4a4f,#85858a 60%,#b1b1b6', cloud: ['#c9c9ce', '#9b9ba0'], far: ['#7c7c81', '#98989d'], mid: ['#515156', '#6b6b70'], near: ['#2a2a2e', '#3c3c40'], roof: ['#18181a', '#0d0d0e'], edge: '#a2a2a8', lamp: '#c6c6cb', lit: 0.1, bird: '#1c1c1f' },
-    evening: { sky: '#1b1b1e,#4a4a4e 55%,#8f8f94', cloud: ['#6e6e73', '#4b4b50'], far: ['#4e4e53', '#67676c'], mid: ['#303034', '#414145'], near: ['#19191b', '#252528'], roof: ['#101012', '#080809'], edge: '#7a7a80', lamp: '#f4f4f6', lit: 0.42, bird: '#0f0f10' },
-    night: { sky: '#050506,#18181b 58%,#38383c', cloud: ['#35353a', '#232327'], far: ['#28282c', '#343438'], mid: ['#1b1b1e', '#242428'], near: ['#0f0f11', '#17171a'], roof: ['#0b0b0c', '#050506'], edge: '#5e5e64', lamp: '#ffffff', lit: 0.5, bird: '#0b0b0c' },
+    evening: { sky: '#333337,#5b5b60 55%,#98989d', cloud: ['#77777c', '#58585d'], far: ['#5f5f64', '#76767b'], mid: ['#434348', '#545459'], near: ['#28282b', '#353539'], roof: ['#161618', '#0c0c0d'], edge: '#85858b', lamp: '#f4f4f6', lit: 0.42, bird: '#161618' },
+    night: { sky: '#252528,#3d3d42 58%,#66666c', cloud: ['#4c4c51', '#38383c'], far: ['#4a4a4f', '#5c5c61'], mid: ['#36363a', '#45454a'], near: ['#212124', '#2c2c30'], roof: ['#141416', '#0b0b0c'], edge: '#76767c', lamp: '#ffffff', lit: 0.5, bird: '#0b0b0c' },
   };
   // дома: [x, ширина, верх, крыша]. Крыша: 0 — плоская, 1 — уступами со шпилем, 2 — скошенная, 3 — антенна
   const FAR = [[-4, 26, 104, 0], [24, 18, 96, 0], [44, 24, 107, 0], [70, 16, 92, 3], [88, 28, 103, 0], [118, 17, 86, 0], [137, 22, 97, 2], [160, 18, 72, 3], [180, 22, 88, 0], [204, 20, 62, 0], [226, 24, 48, 1], [252, 22, 70, 0], [276, 20, 40, 3], [298, 26, 58, 2], [326, 22, 34, 0], [350, 24, 52, 1], [376, 28, 44, 0]];
@@ -253,7 +253,7 @@
   const bolt = (x, y, s, d) => `<svg class="sp-bolt" viewBox="0 0 20 34" style="${at(x, y, `width:${s}%;animation-delay:-${d}s;`)}"><path d="M12 1L2 19H9L6 33L18 13H11L15 1Z" fill="#ffe27a" stroke="#ffe27a" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
   const SPECIAL = {
     party: {
-      back: () => (mono ? '#0a0a0b, #26262a 50%, #6a6a71' : '#2388ea, #4fb2fb 50%, #a8e2ff'),
+      back: () => (mono ? '#1b1b1e, #434348 50%, #8f8f96' : '#2388ea, #4fb2fb 50%, #a8e2ff'),
       behind: () => `<i class="sp-rays" style="${at(300, 80)}"></i>${clouds([[1, 20, 60, 1, 0.35], [0, 150, 40, 0.8, 0.3], [2, 330, 46, 1.2, 0.5]], ['#ffffff', '#e4f5ff'])}
         ${layer('sp-flags', swag(200, 410, 5, 4, 8, 10, 10))}
         ${layer('', soft('M178 150C176 137 190 130 202 133C205 122 224 119 233 128C243 117 266 118 272 128C282 118 304 119 310 129C320 119 342 120 346 131C358 124 374 128 376 137C390 134 404 140 404 150Z', mono ? ['#f2f2f4', '#9a9aa0'] : ['#ffffff', '#d3edff']))}
@@ -290,7 +290,7 @@
     if (name === 'city') return '';
     const c = colorsOf(name, time), night = time === 'night';
     if (name === 'air') return `<span class="sc" aria-hidden="true">${begin()}${[0, 1].map((k) => [[214, 126, 0], [236, 134, 1], [262, 136, 0], [288, 133, 1], [306, 125, 0]].map(([x, y, i]) => `<i class="air-puff ${k ? 'b' : 'a'}" style="${at(x + k * 34, y, `--x:${(x - 260) / 2}px;background:${c.bed[i]};`)}"></i>`).join('')).join('')}
-      ${layer('', puffs([[176, 156, 13], [195, 150, 15], [220, 148, 14], [244, 150, 17], [271, 146, 14], [296, 149, 18], [325, 145, 14], [350, 149, 17], [377, 145, 15], [402, 147, 17]], c.bed))}${night ? '' : falling(4, [c.ball[0], c.ball[2], '#ffffff'], PETAL)}</span></span>`;
+      ${layer('', puffs([[176, 156, 13], [195, 150, 15], [220, 148, 14], [244, 150, 17], [271, 146, 14], [296, 149, 18], [325, 145, 14], [350, 149, 17], [377, 145, 15], [402, 147, 17]], c.bed))}${night ? '' : falling(4, mono ? ['#ffffff', '#c9c9ce'] : [c.ball[0], c.ball[2], '#ffffff'], PETAL)}</span></span>`;
     const grass = name === 'forest' ? '' : layer('sc-grass', blades(186, 400, 151, name === 'lake' ? 11 : 9, c.front, 5))
       + (name === 'lake' || mono ? '' : layer('', flowers([[240, 138, 1], [254, 142, 0.8], [292, 141, 0.9], [330, 139, 1], [344, 143, 0.8], [388, 136, 1]], c.petal, c.front)));
     const air = night ? flies() : name === 'forest' ? falling(5, [c.leaf, c.rim, c.dark], LEAF) : name === 'hills' ? falling(6, c.petal, PETAL) : time === 'evening' || mono ? '' : moth(178, 118, 0, '#fff') + moth(226, 112, 7, '#ffe08a');
@@ -308,7 +308,7 @@
     const hue = d ? (hi === r ? (g - b) / d + 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) % 6 : 0, a = sat * Math.min(light, 1 - light);
     return '#' + [0, 8, 4].map((n) => { const k = (n + hue * 2) % 12; return Math.round(255 * (light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); }).join('');
   };
-  const GRAYS = { light: ['#e6e6e9', '#c9c9ce', '#d6d6da', '#cfcfd4', '#dcdce0'], dark: ['#0c0c0d', '#333338', '#28282c', '#2f2f34', '#232327'] };
+  const GRAYS = { light: ['#e6e6e9', '#c9c9ce', '#d6d6da', '#cfcfd4', '#dcdce0'], dark: ['#1d1d20', '#4d4d53', '#3f3f44', '#48484e', '#38383d'] };
   const mood = (name, time, scheme) => {
     if (mono && name !== 'alert') return GRAYS[scheme];
     if (SPECIAL[name]) return SPECIAL[name].mood[scheme];

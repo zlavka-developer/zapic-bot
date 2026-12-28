@@ -1,8 +1,8 @@
-/* Кошка — талисман: белая, а в чёрном оформлении чёрная с серебряными глазами. Движение — в app.css (.cw). Используют виджет в приложении и аватарка. */
+/* Кошка — талисман: белая со стрелками, а в чёрном оформлении — графитовый кот с белыми глазами. Движение — в app.css (.cw). Используют виджет в приложении и аватарка. */
 (() => {
   'use strict';
-  const WHITE = { edge: '#bbc0d4', fur: '#fff', ink: '#06071d', ear: '#f2deee', lid: '#06071d', slit: '#3f8fe6', iris: ['#5596e6', '#78c6fb', '#b2ecfe'], liner: '' };
-  const BLACK = { edge: '#f3f3f6', fur: '#161618', ink: '#000', ear: '#3d3d43', lid: '#d6d6dc', slit: '#8e929b', iris: ['#a2a6ae', '#d9dce1', '#ffffff'], liner: ' stroke="#5d5d65" stroke-width="5"' };
+  const WHITE = { edge: '#bbc0d4', wide: 24, fur: () => '#fff', ink: '#06071d', ear: '#f2deee', lid: '#06071d', slit: '#3f8fe6', iris: ['#5596e6', '#78c6fb', '#b2ecfe'] };
+  const BLACK = { edge: '#000', wide: 42, fur: (id) => `url(#${id}-fur)`, ear: '#121214', lid: '#c4c4ca', iris: ['#c2c2c8', '#ffffff', '#ffffff'], tom: true };
   let K = WHITE;
   // тело целое и под головой: голова качается, и за ней всегда видна шерсть, а не пейзаж
   const BODY = 'M629 1035C621 1031 615 1019 602 984C585 936 581 927 573 924C561 917 552 928 524 985C503 1025 494 1035 479 1031C458 1025 434 961 434 911L440 800C440 690 447 635 489 572C573 446 683 400 771 453C803 472 824 498 850 552C871 595 876 603 881 613C892 632 902 646 908 650C912 653 911 662 906 678C899 700 897 740 899 779C907 885 877 990 831 1012C810 1023 801 1012 795 970C793 960 791 945 789 936C777 858 753 821 729 846C718 857 708 879 691 931C660 1021 647 1042 629 1035Z';
@@ -15,31 +15,39 @@
   const SPOT = ['M299 756C296 748 303 737 313 730C322 723 331 721 331 727C333 737 327 747 317 753C308 758 301 759 299 756Z', 'M643 756C647 748 639 737 630 730C620 723 611 721 611 728C610 737 616 747 626 753C635 758 641 759 643 756Z'];
 
   // контур рисуем под заливкой: так части сливаются в одну фигуру
-  const edge = (d) => `<path class="c-edge" d="${d}" fill="none" stroke="${K.edge}" stroke-width="24" stroke-linejoin="round"/>`;
-  const fill = (d) => `<path class="c-fur" d="${d}" fill="${K.fur}"/>`;
+  const edge = (d) => `<path class="c-edge" d="${d}" fill="none" stroke="${K.edge}" stroke-width="${K.wide}" stroke-linejoin="round"/>`;
+  // у кота шерсть с переходом, сверху по краю — блик; обводка чужой фигуры его не видит: блик обрезан по своей
+  const fill = (d, id = 'c', part = '') => `<path class="c-fur" d="${d}" fill="${K.fur(id)}"/>${K.tom && part ? `<g clip-path="url(#${id}-${part})"><path d="${d}" fill="none" stroke="url(#${id}-shine-${part})" stroke-width="${part === 'body' ? 62 : 40}"/>${part === 'body' ? '<ellipse cx="700" cy="470" rx="270" ry="170" fill="#fff" fill-opacity="0.07"/>' : ''}</g>` : ''}`;
   const tail = (inside) => `<g class="c-tail">${inside}</g>`;
-  const eye = (i, id = 'c') => `<g class="c-eye"><path d="${EYE[i]}" fill="${K.ink}"${K.liner}/><g clip-path="url(#${id}-iris${i})"><path d="${IRIS[i]}" fill="url(#${id}-blue)"/>
+  const lady = (i, id) => `<g class="c-eye"><path d="${EYE[i]}" fill="${K.ink}"/><g clip-path="url(#${id}-iris${i})"><path d="${IRIS[i]}" fill="url(#${id}-blue)"/>
       <g class="c-pupil"><path d="${SLIT[i]}" fill="none" stroke="${K.slit}" stroke-opacity="0.75" stroke-width="15"/><path d="${SLIT[i]}" fill="${K.ink}"/></g></g><path d="${IRIS[i]}" fill="none" stroke="${K.ink}" stroke-width="1.6"/><path d="${SPOT[i]}" fill="#fff"/></g>`;
-  const lids = () => `<path d="M264 748C296 792 382 806 432 776M676 748C644 792 558 806 508 776M284 772L262 786M318 791L304 810M656 772L678 786M622 791L636 810" fill="none" stroke="${K.lid}" stroke-width="13" stroke-linecap="round"/>`;
+  // у кота глаза без стрелок: белые, в толстой чёрной обводке, зрачок овальный с искоркой
+  const PUPIL = [[356, 765], [572, 765]];
+  const tom = (i, id) => { const [x, y] = PUPIL[i]; return `<g class="c-eye"><path d="${IRIS[i]}" fill="url(#${id}-blue)" stroke="#000" stroke-width="34" stroke-linejoin="round" paint-order="stroke"/><g clip-path="url(#${id}-iris${i})">
+      <g class="c-pupil"><ellipse cx="${x}" cy="${y}" rx="20" ry="37" fill="#000"/><circle cx="${x + 9}" cy="${y - 17}" r="8.5" fill="#fff"/></g></g></g>`; };
+  const eye = (i, id = 'c') => (K.tom ? tom : lady)(i, id);
+  const lids = () => `<path d="M264 748C296 792 382 806 432 776M676 748C644 792 558 806 508 776${K.tom ? '' : 'M284 772L262 786M318 791L304 810M656 772L678 786M622 791L636 810'}" fill="none" stroke="${K.lid}" stroke-width="13" stroke-linecap="round"/>`;
 
+  const shine = (id) => `<linearGradient id="${id}-fur" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#57575c"/><stop offset="0.42" stop-color="#37373b"/><stop offset="0.75" stop-color="#1f1f22"/><stop offset="1" stop-color="#19191b"/></linearGradient>
+      ${[['body', BODY, 400, 660], ['head', HEAD, 516, 690]].map(([part, d, a, b]) => `<clipPath id="${id}-${part}"><path d="${d}"/></clipPath><linearGradient id="${id}-shine-${part}" gradientUnits="userSpaceOnUse" x1="0" y1="${a}" x2="0" y2="${b}"><stop offset="0" stop-color="#a9a9af" stop-opacity="0.95"/><stop offset="1" stop-color="#8b8b91" stop-opacity="0"/></linearGradient>`).join('')}`;
   const defs = (id) => `<defs><linearGradient id="${id}-blue" gradientUnits="userSpaceOnUse" x1="0" y1="716" x2="0" y2="820"><stop offset="0" stop-color="${K.iris[0]}"/><stop offset="0.45" stop-color="${K.iris[1]}"/><stop offset="1" stop-color="${K.iris[2]}"/></linearGradient>
-      <clipPath id="${id}-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="${id}-iris1"><path d="${IRIS[1]}"/></clipPath></defs>`;
+      <clipPath id="${id}-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="${id}-iris1"><path d="${IRIS[1]}"/></clipPath>${K.tom ? shine(id) : ''}</defs>`;
 
   // глаза есть и открытые, и закрытые: какие видно, решает класс sleep / awake у карточки (app.css)
   // рамка с запасом под поднятый хвост: Safari обрезает анимацию, которая вышла за рамку
   const cat = () => `<svg class="cat" viewBox="0 0 900 740" aria-hidden="true">${defs('c')}<g transform="translate(-212 -312)">
-    <g class="c-body">${tail(edge(TAIL))}${edge(BODY)}${tail(fill(TAIL))}${fill(BODY)}</g>
-    <g class="c-head"><g class="c-nod">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${K.ear}"/><g class="c-open">${eye(0)}${eye(1)}</g><g class="c-lids">${lids()}</g></g></g>
+    <g class="c-body">${tail(edge(TAIL))}${edge(BODY)}${tail(fill(TAIL))}${fill(BODY, 'c', 'body')}</g>
+    <g class="c-head"><g class="c-nod">${edge(HEAD)}${fill(HEAD, 'c', 'head')}<path d="${EARS}" fill="${K.ear}"/><g class="c-open">${eye(0)}${eye(1)}</g><g class="c-lids">${lids()}</g></g></g>
   </g></svg>`;
 
   // одна мордочка — на карточке со ссылкой; свои id, чтобы не спорить с большой кошкой на том же экране
-  const face = () => `<svg class="cat-face" viewBox="222 492 496 416" aria-hidden="true">${defs('f')}${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${K.ear}"/>${eye(0, 'f')}${eye(1, 'f')}</svg>`;
+  const face = () => `<svg class="cat-face" viewBox="222 492 496 416" aria-hidden="true">${defs('f')}${edge(HEAD)}${fill(HEAD, 'f', 'head')}<path d="${EARS}" fill="${K.ear}"/>${eye(0, 'f')}${eye(1, 'f')}</svg>`;
 
   // выглядывает из-за карточки: край карточки — на высоте 850, лапки лежат на нём
-  const paw = (x) => `<path d="M${x - 46} 852C${x - 46} 800 ${x + 46} 800 ${x + 46} 852V876C${x + 46} 918 ${x - 46} 918 ${x - 46} 876Z" fill="${K.fur}" stroke="${K.edge}" stroke-width="12"/>
+  const paw = (x) => `<path d="M${x - 46} 852C${x - 46} 800 ${x + 46} 800 ${x + 46} 852V876C${x + 46} 918 ${x - 46} 918 ${x - 46} 876Z" fill="${K.tom ? '#4b4b50' : '#fff'}" stroke="${K.edge}" stroke-width="${K.wide / 2}"/>
       <path d="M${x - 15} 880V904M${x + 15} 880V904" stroke="${K.edge}" stroke-width="9" stroke-linecap="round"/>`;
   const peek = () => `<svg class="cat" viewBox="222 492 496 430" aria-hidden="true">${defs('p')}<clipPath id="p-edge"><path d="M100 380H840V850H100Z"/></clipPath>
-    <g clip-path="url(#p-edge)"><g class="pk-head">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${K.ear}"/>${eye(0, 'p')}${eye(1, 'p')}</g></g><g class="pk-paws">${paw(318)}${paw(612)}</g></svg>`;
+    <g clip-path="url(#p-edge)"><g class="pk-head">${edge(HEAD)}${fill(HEAD, 'p', 'head')}<path d="${EARS}" fill="${K.ear}"/>${eye(0, 'p')}${eye(1, 'p')}</g></g><g class="pk-paws">${paw(318)}${paw(612)}</g></svg>`;
 
   window.ZCat = { cat, face, peek, mono: (on) => { K = on ? BLACK : WHITE; } };
 })();

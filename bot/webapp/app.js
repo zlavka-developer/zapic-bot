@@ -848,9 +848,9 @@
   }
   // у клиента без записи кошка спит: запишется — проснётся
   const myNote = () => (S.my ? visitNote(S.my.upcoming, true)
-    || { sleep: true, top: S.my.history.length ? t('Предстоящих визитов нет') : t('Записей пока нет'), big: t('Кошка спит'), sub: t('Запишитесь, и она проснётся') } : null);
+    || { sleep: true, top: S.my.history.length ? t('Предстоящих визитов нет') : t('Записей пока нет'), big: (isMono() ? t('Кот спит') : t('Кошка спит')), sub: t('Запишитесь, и она проснётся') } : null);
   const bookNote = () => ({ scene: 'air', top: `<span class="cw-hello">${hello()}</span>`, big: t('Выберите услугу'), sub: t('Можно сразу несколько') });
-  const noClientsNote = () => ({ top: t('Клиентов пока нет'), big: t('Кошка ждёт первого'), sub: t('Отправьте ссылку, и он появится здесь') });
+  const noClientsNote = () => ({ top: t('Клиентов пока нет'), big: (isMono() ? t('Кот ждёт первого') : t('Кошка ждёт первого')), sub: t('Отправьте ссылку, и он появится здесь') });
   function hello() {
     const name = esc(S.boot.user.first_name), min = sceneMin(), part = window.ZScene.part(min);
     if (part === 'morning') return t('Доброе утро, {name}', { name });
@@ -2333,7 +2333,7 @@
     const how = `${t('Через несколько недель после визита бот сам зовёт клиента снова')}${S.boot.account.services.some((s) => s.repeat_days) ? '' : `. ${t('Включите это в услугах: «Позвать снова»')}`}`;
     return `<div class="group jarbox"><div class="jar-scene">${jar(e.visits)}${window.ZCat.cat()}</div>
         ${e.visits ? `<div class="jar-sum"><b class="num" data-sum="${e.sum}">${money(e.sum)}</b><p>${t('за последние 30 дней')}</p>${sub.state === 'free' ? '' : `<p class="jar-price">${t('Подписка на 30 дней: {price}', { price: esc(sub.price) })}</p>`}</div>`
-          : `<div class="jar-sum"><h3>${t('Банка пока пустая')}</h3><p>${t('Когда бот вернёт вам клиента, кошка положит сюда монетку.')}</p></div>`}</div>
+          : `<div class="jar-sum"><h3>${t('Банка пока пустая')}</h3><p>${(isMono() ? t('Когда бот вернёт вам клиента, кот положит сюда монетку.') : t('Когда бот вернёт вам клиента, кошка положит сюда монетку.'))}</p></div>`}</div>
       ${rows ? `<div class="group">${rows}</div>` : ''}
       ${e.visits ? `<div class="sec-title">${t('Кого вернул Zabook')}</div><div class="group">${e.last.map((x) => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.name)}</div>
           <div class="row-sub">${dm(x.day)} · ${x.source === 'wait' ? t('ждал свободное время') : t('бот позвал снова')}</div></div><span class="row-value">${money(x.price)}</span></div>`).join('')}</div>`
@@ -2515,7 +2515,7 @@
     return `<div class="group"><div class="row"><div class="row-main"><div class="row-title">${t('Карта с лапками')}</div></div>
           <label class="switch"><input type="checkbox" data-change="paws" id="pw-on" ${p.active ? 'checked' : ''}><span></span></label></div>
         ${p.active ? pick(t('Сколько визитов'), 'pw-goal', options(p.goals, p.goal, String), 'data-change="paws"') + pick(t('Скидка'), 'pw-percent', options(p.percents, p.percent, (x) => `${x} %`), 'data-change="paws"') : ''}</div>
-      <p class="fine">${t('За каждый визит кошка ставит клиенту лапку. Когда карта заполнится, следующая запись сама станет дешевле. Визиты считаются с того дня, когда вы включили карту.')}</p>
+      <p class="fine">${(isMono() ? t('За каждый визит кот ставит клиенту лапку. Когда карта заполнится, следующая запись сама станет дешевле. Визиты считаются с того дня, когда вы включили карту.') : t('За каждый визит кошка ставит клиенту лапку. Когда карта заполнится, следующая запись сама станет дешевле. Визиты считаются с того дня, когда вы включили карту.'))}</p>
       ${p.active ? `<div class="sec-title">${t('Так видит клиент')}</div><div class="group pawcard">${pawMarks({ goal: p.goal, count: Math.max(1, p.goal - 2) })}<p>${pawText({ goal: p.goal, count: Math.max(1, p.goal - 2), percent: p.percent })}</p></div>` : ''}`;
   }
   async function savePaws() {

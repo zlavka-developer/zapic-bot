@@ -465,6 +465,20 @@ async def test_theme_is_personal(env, web):
     assert (await anna.get("/bootstrap"))["look"] is None
 
 
+async def test_color_is_personal(env, web):
+    """Свой цвет у каждого свой, хранится отдельно от темы; пустой — вернуть обычный синий."""
+    token = env["settings"].bot_token
+    http = await web()
+    anna, ira = Api(http, token, 42), Api(http, token, 43)
+    assert (await anna.put("/settings", {"color": "#ff5c9a"}))["look"] == {"color": "#ff5c9a"}
+    assert (await anna.put("/settings", {"mode": "dark"}))["look"] == {"mode": "dark", "color": "#ff5c9a"}
+    assert (await ira.get("/bootstrap"))["look"] is None
+    for bad in ("red", "#fff", "#FF5C9A", "#ff5c9a;}", "#ff5c9a\n", 5, ["#ff5c9a"]):
+        await anna.put("/settings", {"color": bad}, status=400)
+    assert (await anna.get("/bootstrap"))["look"] == {"mode": "dark", "color": "#ff5c9a"}
+    assert (await anna.put("/settings", {"color": ""}))["look"] == {"mode": "dark", "color": ""}
+
+
 def test_mini_app_files_agree():
     """Тема одна, светлая и тёмная; у каждого пейзажа есть краски, а у каждого текста — перевод."""
     css, js, i18n = ((WEBAPP_DIR / f).read_text() for f in ("app.css", "app.js", "i18n.js"))

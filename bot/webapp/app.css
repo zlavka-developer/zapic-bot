@@ -468,6 +468,22 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 .th-name { display: block; margin-top: 9px; font-size: 15px; line-height: 20px; color: var(--hint); }
 .th.on .th-name { color: var(--text); font-weight: 600; }
 .th:active { opacity: 0.6; }
+.cols { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px 0; justify-items: center; padding: 18px 10px 16px; }
+.col { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--c); color: #fff; }
+.col .ic { width: 20px; height: 20px; stroke-width: 3; opacity: 0; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.45)); }
+.col.on { outline: 2.5px solid var(--c); outline-offset: 2.5px; }
+.col.on .ic { opacity: 1; }
+.col:active { opacity: 0.6; }
+.rainbow { width: 28px; height: 28px; flex: none; border-radius: 50%; background: conic-gradient(#ff3b30, #ffcc00, #34c759, #32ade6, #5856d6, #ff2d92, #ff3b30); }
+.chev.open .ic { transform: rotate(90deg); }
+/* палитра: оттенок по горизонтали, вверх светлее, вниз темнее (доли — PAL_WHITE и PAL_BLACK в app.js) */
+.pal {
+  position: relative; height: 168px; margin: 4px 16px 18px; border-radius: 16px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair;
+  background: linear-gradient(rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0) 50%, rgba(0, 0, 0, 0) 50%, rgba(0, 0, 0, 0.65)),
+    linear-gradient(to right, #f00, #ff0 16.67%, #0f0 33.33%, #0ff 50%, #00f 66.67%, #f0f 83.33%, #f00);
+}
+.pal i { position: absolute; width: 32px; height: 32px; margin: -16px 0 0 -16px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); pointer-events: none; transition: transform 0.15s; }
+.pal.drag i { transform: scale(1.35); }
 .set-check { color: var(--accent); flex: none; }
 .set-check .ic { width: 20px; height: 20px; stroke-width: 2.4; }
 .set-tz select { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; outline: 0; background: none; -webkit-appearance: none; appearance: none; color: var(--text); }
@@ -500,19 +516,29 @@ button.cw { transition: transform 0.2s; }
 .c-edge { stroke: var(--edge); }
 .cat g { transform-box: view-box; }
 .cw-cat::after { content: ""; position: absolute; left: 20%; right: 14%; bottom: -4px; height: 9px; border-radius: 50%; background: rgba(var(--shade), 0.24); z-index: -1; }
-.c-tail { transform-origin: 900px 700px; animation: cat-tail 3.4s ease-in-out infinite; }
+.c-tail { transform-origin: 906px 652px; animation: cat-tail 3.4s ease-in-out infinite; }
 .c-body { transform-origin: 650px 1040px; animation: cat-breath 4.2s ease-in-out infinite; }
 .c-head { transform-origin: 560px 760px; animation: cat-head 7s ease-in-out infinite; }
 .cat .c-eye { transform-box: fill-box; transform-origin: 50% 62%; animation: cat-blink 5.2s linear infinite; }
 .cat .c-pupil { transform-box: fill-box; transform-origin: 50% 0; animation: cat-look 9s ease-in-out infinite; }
 .sleep .c-tail { animation-duration: 7s; }
 .sleep .c-head { animation: cat-sleep 4.2s ease-in-out infinite; }
+/* спящую можно разбудить: нажали — подпрыгнула, подняла голову, открыла глаза; потом снова засыпает */
+.cw-cat.hop { transform-origin: 50% 100%; animation: cat-hop 0.55s ease-out; }
+.c-nod { transform-origin: 560px 760px; transition: transform 0.7s ease-in-out; }
+.c-open { transform-origin: 470px 775px; transition: transform 0.45s ease-in, opacity 0.12s 0.38s; }
+.c-lids { opacity: 0; transition: opacity 0.12s; }
+.sleep:not(.awake) .c-open { transform: scaleY(0.06); opacity: 0; }
+.sleep:not(.awake) .c-lids { opacity: 1; transition-delay: 0.38s; }
+.awake .c-nod { transform: translateY(-12px) rotate(2deg); transition: transform 0.3s ease-out; }
+.awake .c-open { transition: transform 0.28s ease-out, opacity 0.08s; }
 .soon .c-tail { animation-duration: 1.2s; }
 .soon .c-pupil { animation: cat-wide 2.4s ease-in-out infinite; }
 @keyframes cat-tail { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(8deg); } }
 @keyframes cat-breath { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.018); } }
 @keyframes cat-head { 0%, 30%, 100% { transform: rotate(0); } 45%, 75% { transform: rotate(3deg) translateY(-6px); } }
 @keyframes cat-sleep { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(12px); } }
+@keyframes cat-hop { 0%, 100% { transform: none; } 32% { transform: translateY(-9px) scale(0.985, 1.03); } 66% { transform: translateY(0) scale(1.025, 0.965); } }
 @keyframes cat-blink { 0%, 93%, 100% { transform: scaleY(1); } 96%, 97% { transform: scaleY(0.1); } }
 @keyframes cat-look { 0%, 26%, 74%, 100% { transform: translateX(0); } 32%, 48% { transform: translateX(-24px); } 54%, 68% { transform: translateX(20px); } }
 @keyframes cat-wide { 0%, 100% { transform: scaleX(1.35); } 50% { transform: scaleX(1.75); } }

@@ -401,6 +401,7 @@ MESSAGES: dict[str, str] = {
     "Кабинет доступен только мастеру": "The dashboard is only available to the specialist",
     "Такого языка нет": "No such language",
     "Такой темы нет": "There is no such theme",
+    "Такого цвета нет": "There is no such color",
     "Такого часового пояса нет в списке": "This time zone isn't on the list",
     "Выберите время": "Choose a time",
     "Напишите имя — 2–40 букв": "Enter a name — 2–40 letters",

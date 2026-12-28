@@ -168,22 +168,59 @@
   }
 
   // Оформление человек выбирает в настройках; копия лежит на телефоне, чтобы экран не мигал при запуске
-  const LOOK = { mode: '' };   // light или dark; пусто — ещё не выбирали, тогда как в Telegram
-  try { keepScheme(JSON.parse(localStorage.getItem('look') || '{}').mode); } catch (e) { /* хранилище закрыто */ }
+  // mode: light или dark, пусто — ещё не выбирали, тогда как в Telegram; color: свой цвет, пусто — обычный синий
+  const LOOK = { mode: '', color: '' };
+  try { keepLook(JSON.parse(localStorage.getItem('look') || '{}')); } catch (e) { /* хранилище закрыто */ }
 
-  function keepScheme(mode) { if (mode === 'light' || mode === 'dark') LOOK.mode = mode; }
+  function keepLook({ mode, color }) {
+    if (mode === 'light' || mode === 'dark') LOOK.mode = mode;
+    if (color === '' || /^#[0-9a-f]{6}$/.test(color)) LOOK.color = color;
+  }
   const systemScheme = () => (tg && tg.colorScheme) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   const currentScheme = () => LOOK.mode || systemScheme();
 
   function setLook(look) {
-    keepScheme(look.mode);
+    keepLook(look);
     try { localStorage.setItem('look', JSON.stringify(LOOK)); } catch (e) { /* хранилище закрыто */ }
     applyTheme();
+  }
+
+  // ── свой цвет: из одного выбранного получаем цвет кнопок, надписей на них, ссылок и вкладок ──
+
+  const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const hexOf = (rgb) => '#' + rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+  const mix = (rgb, to, k) => rgb.map((v) => v + (to - v) * k);   // to: 255 — к белому, 0 — к чёрному
+  const light = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a, b) => { const [x, y] = [light(a), light(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  // оттенок, насыщенность и светлота, всё от 0 до 1
+  function hslOf(rgb) {
+    const [r, g, b] = rgb.map((v) => v / 255), hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo, l = (hi + lo) / 2;
+    const h = !d ? 0 : hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [h / 6, d ? d / (1 - Math.abs(2 * l - 1)) : 0, l];
+  }
+  const fromHsl = (h, s, l) => [0, 8, 4].map((n) => { const k = (n + h * 12) % 12; return 255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))); });
+  // делаем цвет темнее (step < 0) или светлее, пока он не станет достаточно заметным на карточке
+  function visible(rgb, on, step, need) {
+    let [h, s, l] = hslOf(rgb), out = rgb;
+    while (contrast(out, on) < need && l > 0 && l < 1) { l = Math.max(0, Math.min(1, l + step)); out = fromHsl(h, s, l); }
+    return out;
+  }
+
+  function paintColor(hex) {
+    let el = $('#own-color');
+    if (!el) { el = document.createElement('style'); el.id = 'own-color'; document.head.appendChild(el); }
+    el.textContent = !hex ? '' : [['light', [255, 255, 255], -0.02, 4, 1.5], ['dark', [28, 28, 30], 0.02, 4.5, 2]].map(([scheme, card, step, forText, forButton]) => {
+      const button = visible(rgbOf(hex), card, step, forButton);
+      const label = contrast(button, [255, 255, 255]) >= 2.8 ? '#fff' : hexOf(mix(button, 0, 0.84));
+      return `[data-scheme="${scheme}"] { --accent: ${hexOf(visible(button, card, step, forText))}; --tint: ${hexOf(button)}; --on-accent: ${label}; }`;
+    }).join('\n');
   }
 
   function applyTheme() {
     const root = document.documentElement;
     root.dataset.scheme = currentScheme();
+    paintColor(LOOK.color);
     // слабый Android (Telegram пишет это в User-Agent) или «Понижение прозрачности» — без размытия
     if (/Telegram-Android[^)]*;\s*LOW\)/.test(navigator.userAgent) || matchMedia('(prefers-reduced-transparency: reduce)').matches) root.dataset.glass = 'off';
     if (!tg) return;
@@ -724,10 +761,25 @@
     const link = S.mode === 'master' && n.b;
     const tag = link ? 'button' : 'div';
     const Z = window.ZScene, name = Z.scene(S.boot.today), time = Z.part(sceneMin());
-    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${n.soon ? ' soon' : ''}" id="cw" data-scene="${name}" data-time="${time}" ${link ? `data-act="open-booking" data-id="${n.b.id}"` : ''}>
-        ${Z.html(name, time)}<span class="cw-cat">${window.ZCat.cat(n.sleep)}</span>${Z.front(name, time)}
+    const awake = n.sleep && Date.now() < awakeTill;
+    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${awake ? ' awake' : ''}${n.soon ? ' soon' : ''}" id="cw" data-scene="${name}" data-time="${time}" ${link ? `data-act="open-booking" data-id="${n.b.id}"` : n.sleep ? 'data-act="wake-cat"' : ''}>
+        ${Z.html(name, time)}<span class="cw-cat">${window.ZCat.cat()}</span>${Z.front(name, time)}
         <span class="cw-text" id="cw-text">${noteText(n)}</span></${tag}>`;
   }
+  // спящую кошку можно разбудить нажатием; без дела она через десять секунд засыпает снова
+  let awakeTill = 0, dozeTimer = null;
+  function wakeCat(card) {
+    const cat = $('.cw-cat', card);
+    haptic.tap();
+    awakeTill = Date.now() + 10000;
+    card.classList.add('awake');
+    cat.classList.remove('hop'); void cat.offsetWidth; cat.classList.add('hop');
+    tailSpeed(3);
+    clearTimeout(dozeTimer);
+    dozeTimer = setTimeout(() => { const now = $('#cw'); if (now) now.classList.remove('awake'); tailSpeed(1); }, 10000);
+  }
+  const tailSpeed = (k) => $$('#cw .c-tail').forEach((el) => el.getAnimations && el.getAnimations().forEach((a) => a.updatePlaybackRate(k)));
+
   // минуты идут сами, без перерисовки экрана: иначе кошка каждый раз замирала бы
   function tickCat() {
     const box = $('#cw-text');
@@ -1746,6 +1798,7 @@
         <span class="set-check">${l.code === LANG ? icon('check', 'ic-sm') : ''}</span></button>`).join('');
     const places = placesBlock();
     let html = `${places}<div class="sec-title ${places ? '' : 'first'}">${t('Тема')}</div>${themePicker()}
+      <div class="sec-title">${t('Цвет')}</div>${colorPicker()}
       <div class="sec-title">${t('Язык')}</div><div class="group">${langs}</div>`;
     if (S.mode === 'master' && (b.tz_options || []).length) {
       const cur = b.tz || {};
@@ -1769,12 +1822,62 @@
           <span class="th-name">${name}</span></button>`).join('')}</div>`;
   }
 
-  // меняем сразу, на сервер сохраняем следом — чтобы тема была той же и на другом телефоне
+  // Готовые цвета; первый — обычный синий. Рядом палитра: по ней ведут пальцем и сразу видят, что получится.
+  const COLORS = () => [['', t('Синий')], ['#1c9bdb', t('Голубой')], ['#00a598', t('Мятный')], ['#34a853', t('Зелёный')], ['#ffcc00', t('Жёлтый')], ['#ff9500', t('Оранжевый')],
+    ['#fb5a4c', t('Коралловый')], ['#fa4f92', t('Розовый')], ['#c94fd6', t('Сиреневый')], ['#7a5af8', t('Фиолетовый')], ['#a2795b', t('Коричневый')], ['#6b7280', t('Графитовый')]];
+  const BLUE = '#007aff';
+  let paletteOpen = null;   // null — человек не трогал: открыта, если цвет свой
+
+  function colorPicker() {
+    const own = !COLORS().some(([hex]) => hex === LOOK.color), open = paletteOpen ?? own;
+    const dots = COLORS().map(([hex, name]) => `<button class="col ${hex === LOOK.color ? 'on' : ''}" data-act="set-color" data-color="${hex}"
+        style="--c: ${hex || BLUE}" aria-label="${name}" aria-pressed="${hex === LOOK.color}">${icon('check')}</button>`).join('');
+    return `<div class="group colors"><div class="cols" role="group" aria-label="${t('Цвет')}">${dots}</div>
+      <button class="row" data-act="own-color" aria-expanded="${open}"><i class="rainbow"></i>
+        <div class="row-main"><div class="row-title">${t('Свой цвет')}</div></div>
+        <span class="chev ${open ? 'open' : ''}">${icon('chevron', 'ic-sm')}</span></button>
+      ${open ? `<div class="pal" id="pal" aria-label="${t('Проведите пальцем по палитре')}">${palettePoint()}</div>` : ''}</div>`;
+  }
+
+  // Палитра: по горизонтали оттенок, вверх светлее, вниз темнее. Те же доли белого и чёрного — в .pal в app.css.
+  const PAL_WHITE = 0.75, PAL_BLACK = 0.65;
+  function paletteColor(x, y) {
+    const pure = fromHsl(x, 1, 0.5);
+    return hexOf(y < 0.5 ? mix(pure, 255, PAL_WHITE * (1 - 2 * y)) : mix(pure, 0, PAL_BLACK * (2 * y - 1)));
+  }
+  function palettePoint() {
+    const hex = LOOK.color || BLUE, rgb = rgbOf(hex);
+    const y = Math.max(0, Math.min(1, 0.5 + (1 - Math.max(...rgb) / 255) / PAL_BLACK / 2 - Math.min(...rgb) / 255 / PAL_WHITE / 2));
+    return `<i style="left: ${(hslOf(rgb)[0] * 100).toFixed(1)}%; top: ${(y * 100).toFixed(1)}%; background: ${hex}"></i>`;
+  }
+
+  function enablePalette() {
+    let pal = null;
+    const move = (e) => {
+      const box = pal.getBoundingClientRect(), part = (v, from, size) => Math.max(0, Math.min(1, (v - from) / size));
+      const x = part(e.clientX, box.left, box.width), y = part(e.clientY, box.top, box.height);
+      const point = $('i', pal);
+      LOOK.color = paletteColor(Math.min(x, 0.999), y);
+      paintColor(LOOK.color);
+      point.style.cssText = `left: ${x * 100}%; top: ${y * 100}%; background: ${LOOK.color}`;
+      $$('.col.on').forEach((el) => el.classList.remove('on'));
+    };
+    document.addEventListener('pointerdown', (e) => {
+      pal = e.target.closest && e.target.closest('#pal');
+      if (!pal) return;
+      e.preventDefault(); pal.setPointerCapture(e.pointerId); pal.classList.add('drag'); move(e);
+    });
+    document.addEventListener('pointermove', (e) => { if (pal) move(e); });
+    const stop = () => { if (!pal) return; pal.classList.remove('drag'); pal = null; chooseLook({ color: LOOK.color }); };
+    document.addEventListener('pointerup', stop);
+    document.addEventListener('pointercancel', stop);
+  }
+
+  // меняем сразу, на сервер сохраняем следом — чтобы вид был тем же и на другом телефоне
   function chooseLook(look) {
     haptic.select();
     setLook(look);
-    const box = $('.themes');
-    if (box) box.outerHTML = themePicker();
+    for (const [q, html] of [['.themes', themePicker], ['.colors', colorPicker]]) { const box = $(q); if (box) box.outerHTML = html(); }
     api('/settings', { method: 'PUT', body: look }).catch((e) => handleError(e));
   }
 
@@ -2324,7 +2427,10 @@
     'open-link': (el) => openLink(el.dataset.url),
     'settings': () => openSettings(),
     'set-lang': (el) => setLanguage(el.dataset.lang, el),
+    'wake-cat': (el) => wakeCat(el),
     'set-mode': (el) => chooseLook({ mode: el.dataset.id }),
+    'set-color': (el) => chooseLook({ color: el.dataset.color }),
+    'own-color': () => { haptic.tap(); paletteOpen = !$('#pal'); $('.colors').outerHTML = colorPicker(); },
     // аккаунт мастера
     'place': (el) => openPlace(/^\d+$/.test(el.dataset.to) ? Number(el.dataset.to) : el.dataset.to),
     'cabinet': (el) => openCabinet(el.dataset.kind),
@@ -2489,6 +2595,7 @@
     applyTheme();
     setLang(LANG);
     enableTabDrag();
+    enablePalette();
     if (!tg || !tg.initData) return fatal(t('Откройте приложение из Telegram'));
     tg.ready();
     tg.expand();

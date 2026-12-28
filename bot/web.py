@@ -45,7 +45,8 @@ WEBAPP_DIR = Path(__file__).parent / "webapp"
 INIT_DATA_MAX_AGE = 24 * 3600
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ALL_STATUSES = ("pending", "confirmed", "declined", "cancelled")
-THEME_MODES = ("light", "dark")   # тема одна, выбирают только светлую или тёмную
+THEME_MODES = ("light", "dark")   # тема одна, выбирают светлую или тёмную и цвет
+COLOR_RE = re.compile(r"#[0-9a-f]{6}")
 
 
 class ApiError(Exception):
@@ -347,13 +348,18 @@ def tz_json(tz) -> dict:
 
 
 async def _look(ctx: Ctx) -> dict | None:
-    """Светлая или тёмная: что человек выбрал себе. None — ещё не выбирал, тогда как в Telegram."""
-    mode = await ctx.db.get_theme_mode(ctx.uid)
-    return {"mode": mode} if mode in THEME_MODES else None
+    """Светлая или тёмная и свой цвет: что человек выбрал себе. None — ещё не выбирал, тогда как в Telegram."""
+    mode, color = await ctx.db.get_look(ctx.uid)
+    look = {}
+    if mode in THEME_MODES:
+        look["mode"] = mode
+    if color is not None:
+        look["color"] = color
+    return look or None
 
 
 async def api_settings(request: web.Request) -> web.Response:
-    """Язык и тема (у каждого свои) и часовой пояс графика (только мастеру; в демо — своя копия)."""
+    """Язык, тема и цвет (у каждого свои) и часовой пояс графика (только мастеру; в демо — своя копия)."""
     ctx = _ctx(request)
     body = await _body(request)
     lang, tz_id = body.get("lang"), body.get("tz")
@@ -362,6 +368,11 @@ async def api_settings(request: web.Request) -> web.Response:
         if mode not in THEME_MODES:
             raise ApiError(400, _("Такой темы нет"))
         await ctx.db.set_theme_mode(ctx.uid, mode)
+    color = body.get("color")
+    if color is not None:
+        if not isinstance(color, str) or (color and not COLOR_RE.fullmatch(color)):   # пусто — вернуть синий
+            raise ApiError(400, _("Такого цвета нет"))
+        await ctx.db.set_theme_color(ctx.uid, color)
     if lang is not None:
         if lang not in LANGS:
             raise ApiError(400, _("Такого языка нет"))

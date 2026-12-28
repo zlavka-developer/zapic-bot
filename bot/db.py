@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS users (
     lang        TEXT,                        -- ru / uk / en: выбранный язык (NULL — по языку Telegram)
     tg_lang     TEXT,                        -- язык по настройке Telegram: им пишем, пока человек не выбрал сам
     no_return   INTEGER NOT NULL DEFAULT 0,  -- 1: попросил не напоминать «пора снова к мастеру»
-    theme_mode  TEXT                         -- мини-приложение: light / dark (NULL — как в Telegram)
+    theme_mode  TEXT,                        -- мини-приложение: light / dark (NULL — как в Telegram)
+    theme_color TEXT                         -- мини-приложение: свой цвет #rrggbb (NULL или пусто — синий)
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
@@ -317,6 +318,8 @@ class Database:
             await self.conn.execute("ALTER TABLE users ADD COLUMN no_return INTEGER NOT NULL DEFAULT 0")
         if "theme_mode" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN theme_mode TEXT")
+        if "theme_color" not in columns:
+            await self.conn.execute("ALTER TABLE users ADD COLUMN theme_color TEXT")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -381,17 +384,24 @@ class Database:
             (user_id, lang, utc_now_iso()),
         )
 
-    async def get_theme_mode(self, user_id: int) -> str | None:
-        """Светлая (light) или тёмная (dark) тема мини-приложения; None — человек ещё не выбирал."""
-        async with self.conn.execute("SELECT theme_mode FROM users WHERE user_id=?", (user_id,)) as cur:
+    async def get_look(self, user_id: int) -> tuple[str | None, str | None]:
+        """Тема мини-приложения (light / dark) и свой цвет (#rrggbb, пусто — обычный синий); None — ещё не выбирал."""
+        async with self.conn.execute("SELECT theme_mode, theme_color FROM users WHERE user_id=?", (user_id,)) as cur:
             row = await cur.fetchone()
-        return row[0] if row else None
+        return (row[0], row[1]) if row else (None, None)
 
     async def set_theme_mode(self, user_id: int, mode: str) -> None:
         await self.conn.execute(
             """INSERT INTO users(user_id, theme_mode, created_at) VALUES (?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET theme_mode=excluded.theme_mode""",
             (user_id, mode, utc_now_iso()),
+        )
+
+    async def set_theme_color(self, user_id: int, color: str) -> None:
+        await self.conn.execute(
+            """INSERT INTO users(user_id, theme_color, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET theme_color=excluded.theme_color""",
+            (user_id, color, utc_now_iso()),
         )
 
     async def get_tz(self, owner_id: int) -> str | None:

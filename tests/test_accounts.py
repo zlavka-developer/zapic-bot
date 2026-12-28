@@ -74,12 +74,35 @@ async def book_api(api, client_id: int, boot: dict, day: str, start=720, **kw) -
 # ── регистрация ──────────────────────────────────────────────────────────
 
 
+async def test_men_crafts_are_black(env, api):
+    """Барбер выбрал профессию — у него и у его клиентов чёрное оформление; цвет мастер меняет в настройках."""
+    look = lambda boot: boot["salon"]["look"]
+    master, client = await api(ANNA), await api(CLIENT)
+    await master.post("/signup", form("Максим", craft="barber"))
+    boot = await master.get("/bootstrap")
+    assert look(boot) == "mono" and boot["look"] is None
+    await client.put("/place", {"to": code_of(boot)})
+    assert look(await client.get("/bootstrap")) == "mono"
+    # клиент меняет цвет только себе, мастер — себе и клиентам
+    assert (await client.put("/settings", {"color": ""}))["look"] == {"color": ""}
+    assert look(await master.get("/bootstrap")) == "mono"
+    await master.put("/settings", {"color": "#ff9500"})
+    assert look(await client.get("/bootstrap")) == ""
+    assert (await master.put("/settings", {"color": "mono"}))["look"] == {"color": "mono"}
+    assert look(await client.get("/bootstrap")) == "mono"
+
+    vera = await api(VERA)
+    await vera.post("/signup", form("Вера", craft=["barber"]))
+    assert look(await vera.get("/bootstrap")) == ""
+
+
 async def test_signup_creates_own_cabinet(env, api):
     master = await api(ANNA)
     boot = await master.get("/bootstrap")
     assert boot["place"] == 0 and boot["accounts"] and boot["mine"] is None and boot["demo"]
     options = await master.get("/signup")
-    assert len(options["crafts"]) == 9 and options["crafts"][0]["services"][0]["duration"] == 60
+    assert options["crafts"][0]["services"][0]["duration"] == 60 and options["crafts"][-1]["id"] == "other"
+    assert {c["id"] for c in options["crafts"] if c["look"] == "mono"} == A.MONO_CRAFTS
     assert {"code": "EUR", "sign": "€"} in options["currencies"] and options["trial_days"] == 14
 
     link = (await master.post("/signup", form()))["link"]

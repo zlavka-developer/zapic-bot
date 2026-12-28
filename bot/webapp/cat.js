@@ -1,7 +1,9 @@
-/* Белая кошка — талисман. Движение — в app.css (.cw). Используют виджет в приложении и аватарка. */
+/* Кошка — талисман: белая, а в чёрном оформлении чёрная с серебряными глазами. Движение — в app.css (.cw). Используют виджет в приложении и аватарка. */
 (() => {
   'use strict';
-  const EDGE = '#bbc0d4', INK = '#06071d', PINK = '#f2deee';
+  const WHITE = { edge: '#bbc0d4', fur: '#fff', ink: '#06071d', ear: '#f2deee', lid: '#06071d', slit: '#3f8fe6', iris: ['#5596e6', '#78c6fb', '#b2ecfe'], liner: '' };
+  const BLACK = { edge: '#f3f3f6', fur: '#161618', ink: '#000', ear: '#3d3d43', lid: '#d6d6dc', slit: '#8e929b', iris: ['#a2a6ae', '#d9dce1', '#ffffff'], liner: ' stroke="#5d5d65" stroke-width="5"' };
+  let K = WHITE;
   // тело целое и под головой: голова качается, и за ней всегда видна шерсть, а не пейзаж
   const BODY = 'M629 1035C621 1031 615 1019 602 984C585 936 581 927 573 924C561 917 552 928 524 985C503 1025 494 1035 479 1031C458 1025 434 961 434 911L440 800C440 690 447 635 489 572C573 446 683 400 771 453C803 472 824 498 850 552C871 595 876 603 881 613C892 632 902 646 908 650C912 653 911 662 906 678C899 700 897 740 899 779C907 885 877 990 831 1012C810 1023 801 1012 795 970C793 960 791 945 789 936C777 858 753 821 729 846C718 857 708 879 691 931C660 1021 647 1042 629 1035Z';
   const TAIL = 'M919 740C895 748 870 750 846 742L848 664C865 657 885 650 902 646L908 649C924 660 942 646 950 617C956 593 953 575 935 527C906 450 908 415 941 382C969 354 1030 345 1041 368C1045 377 1043 381 1028 396C1001 424 999 442 1017 515C1036 591 1035 631 1015 670C998 704 973 723 919 740Z';
@@ -13,31 +15,31 @@
   const SPOT = ['M299 756C296 748 303 737 313 730C322 723 331 721 331 727C333 737 327 747 317 753C308 758 301 759 299 756Z', 'M643 756C647 748 639 737 630 730C620 723 611 721 611 728C610 737 616 747 626 753C635 758 641 759 643 756Z'];
 
   // контур рисуем под заливкой: так части сливаются в одну фигуру
-  const edge = (d) => `<path class="c-edge" d="${d}" fill="none" stroke="${EDGE}" stroke-width="24" stroke-linejoin="round"/>`;
-  const fill = (d) => `<path class="c-fur" d="${d}" fill="#fff"/>`;
+  const edge = (d) => `<path class="c-edge" d="${d}" fill="none" stroke="${K.edge}" stroke-width="24" stroke-linejoin="round"/>`;
+  const fill = (d) => `<path class="c-fur" d="${d}" fill="${K.fur}"/>`;
   const tail = (inside) => `<g class="c-tail">${inside}</g>`;
-  const eye = (i, id = 'c') => `<g class="c-eye"><path d="${EYE[i]}" fill="${INK}"/><g clip-path="url(#${id}-iris${i})"><path d="${IRIS[i]}" fill="url(#${id}-blue)"/>
-      <g class="c-pupil"><path d="${SLIT[i]}" fill="none" stroke="#3f8fe6" stroke-opacity="0.75" stroke-width="15"/><path d="${SLIT[i]}" fill="${INK}"/></g></g><path d="${IRIS[i]}" fill="none" stroke="${INK}" stroke-width="1.6"/><path d="${SPOT[i]}" fill="#fff"/></g>`;
-  const lids = `<path d="M264 748C296 792 382 806 432 776M676 748C644 792 558 806 508 776M284 772L262 786M318 791L304 810M656 772L678 786M622 791L636 810" fill="none" stroke="${INK}" stroke-width="13" stroke-linecap="round"/>`;
+  const eye = (i, id = 'c') => `<g class="c-eye"><path d="${EYE[i]}" fill="${K.ink}"${K.liner}/><g clip-path="url(#${id}-iris${i})"><path d="${IRIS[i]}" fill="url(#${id}-blue)"/>
+      <g class="c-pupil"><path d="${SLIT[i]}" fill="none" stroke="${K.slit}" stroke-opacity="0.75" stroke-width="15"/><path d="${SLIT[i]}" fill="${K.ink}"/></g></g><path d="${IRIS[i]}" fill="none" stroke="${K.ink}" stroke-width="1.6"/><path d="${SPOT[i]}" fill="#fff"/></g>`;
+  const lids = () => `<path d="M264 748C296 792 382 806 432 776M676 748C644 792 558 806 508 776M284 772L262 786M318 791L304 810M656 772L678 786M622 791L636 810" fill="none" stroke="${K.lid}" stroke-width="13" stroke-linecap="round"/>`;
 
-  const defs = (id) => `<defs><linearGradient id="${id}-blue" gradientUnits="userSpaceOnUse" x1="0" y1="716" x2="0" y2="820"><stop offset="0" stop-color="#5596e6"/><stop offset="0.45" stop-color="#78c6fb"/><stop offset="1" stop-color="#b2ecfe"/></linearGradient>
+  const defs = (id) => `<defs><linearGradient id="${id}-blue" gradientUnits="userSpaceOnUse" x1="0" y1="716" x2="0" y2="820"><stop offset="0" stop-color="${K.iris[0]}"/><stop offset="0.45" stop-color="${K.iris[1]}"/><stop offset="1" stop-color="${K.iris[2]}"/></linearGradient>
       <clipPath id="${id}-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="${id}-iris1"><path d="${IRIS[1]}"/></clipPath></defs>`;
 
   // глаза есть и открытые, и закрытые: какие видно, решает класс sleep / awake у карточки (app.css)
   // рамка с запасом под поднятый хвост: Safari обрезает анимацию, которая вышла за рамку
   const cat = () => `<svg class="cat" viewBox="0 0 900 740" aria-hidden="true">${defs('c')}<g transform="translate(-212 -312)">
     <g class="c-body">${tail(edge(TAIL))}${edge(BODY)}${tail(fill(TAIL))}${fill(BODY)}</g>
-    <g class="c-head"><g class="c-nod">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/><g class="c-open">${eye(0)}${eye(1)}</g><g class="c-lids">${lids}</g></g></g>
+    <g class="c-head"><g class="c-nod">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${K.ear}"/><g class="c-open">${eye(0)}${eye(1)}</g><g class="c-lids">${lids()}</g></g></g>
   </g></svg>`;
 
   // одна мордочка — на карточке со ссылкой; свои id, чтобы не спорить с большой кошкой на том же экране
-  const face = () => `<svg class="cat-face" viewBox="222 492 496 416" aria-hidden="true">${defs('f')}${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/>${eye(0, 'f')}${eye(1, 'f')}</svg>`;
+  const face = () => `<svg class="cat-face" viewBox="222 492 496 416" aria-hidden="true">${defs('f')}${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${K.ear}"/>${eye(0, 'f')}${eye(1, 'f')}</svg>`;
 
   // выглядывает из-за карточки: край карточки — на высоте 850, лапки лежат на нём
-  const paw = (x) => `<path d="M${x - 46} 852C${x - 46} 800 ${x + 46} 800 ${x + 46} 852V876C${x + 46} 918 ${x - 46} 918 ${x - 46} 876Z" fill="#fff" stroke="${EDGE}" stroke-width="12"/>
-      <path d="M${x - 15} 880V904M${x + 15} 880V904" stroke="${EDGE}" stroke-width="9" stroke-linecap="round"/>`;
+  const paw = (x) => `<path d="M${x - 46} 852C${x - 46} 800 ${x + 46} 800 ${x + 46} 852V876C${x + 46} 918 ${x - 46} 918 ${x - 46} 876Z" fill="${K.fur}" stroke="${K.edge}" stroke-width="12"/>
+      <path d="M${x - 15} 880V904M${x + 15} 880V904" stroke="${K.edge}" stroke-width="9" stroke-linecap="round"/>`;
   const peek = () => `<svg class="cat" viewBox="222 492 496 430" aria-hidden="true">${defs('p')}<clipPath id="p-edge"><path d="M100 380H840V850H100Z"/></clipPath>
-    <g clip-path="url(#p-edge)"><g class="pk-head">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/>${eye(0, 'p')}${eye(1, 'p')}</g></g><g class="pk-paws">${paw(318)}${paw(612)}</g></svg>`;
+    <g clip-path="url(#p-edge)"><g class="pk-head">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${K.ear}"/>${eye(0, 'p')}${eye(1, 'p')}</g></g><g class="pk-paws">${paw(318)}${paw(612)}</g></svg>`;
 
-  window.ZCat = { cat, face, peek };
+  window.ZCat = { cat, face, peek, mono: (on) => { K = on ? BLACK : WHITE; } };
 })();

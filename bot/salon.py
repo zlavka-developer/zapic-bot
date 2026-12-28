@@ -83,7 +83,7 @@ class Combo:
 
     @property
     def icon(self) -> str:
-        return self.services[0].icon if len(self.services) == 1 else "brush"
+        return self.services[0].icon if len(self.services) == 1 else "tag"
 
     @property
     def repeat_days(self) -> int:

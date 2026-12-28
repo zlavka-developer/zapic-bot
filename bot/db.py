@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS users (
     tg_lang     TEXT,                        -- язык по настройке Telegram: им пишем, пока человек не выбрал сам
     no_return   INTEGER NOT NULL DEFAULT 0,  -- 1: попросил не напоминать «пора снова к мастеру»
     theme_mode  TEXT,                        -- мини-приложение: light / dark (NULL — как в Telegram)
-    theme_color TEXT                         -- мини-приложение: свой цвет #rrggbb (NULL или пусто — синий)
+    theme_color TEXT                         -- мини-приложение: #rrggbb, mono — чёрный, пусто — синий (NULL — как у мастера)
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
@@ -194,6 +194,11 @@ CREATE TABLE IF NOT EXISTS paw_cards (
     percent  INTEGER NOT NULL,
     since    TEXT NOT NULL,                 -- визиты считаем с этого дня
     active   INTEGER NOT NULL DEFAULT 1
+);
+-- оформление, которое выбрал мастер: его видят и клиенты без своего цвета (пусто — обычное)
+CREATE TABLE IF NOT EXISTS salon_looks (
+    salon_id INTEGER PRIMARY KEY,
+    look     TEXT NOT NULL                  -- mono — чёрное
 );
 -- кого бот позвал «пора снова к мастеру»: запись после этого — его заслуга (bot/earned.py)
 CREATE TABLE IF NOT EXISTS return_calls (
@@ -466,7 +471,7 @@ class Database:
         )
 
     async def get_look(self, user_id: int) -> tuple[str | None, str | None]:
-        """Тема мини-приложения (light / dark) и свой цвет (#rrggbb, пусто — обычный синий); None — ещё не выбирал."""
+        """Тема мини-приложения (light / dark) и свой цвет (#rrggbb, mono, пусто — синий); None — ещё не выбирал."""
         async with self.conn.execute("SELECT theme_mode, theme_color FROM users WHERE user_id=?", (user_id,)) as cur:
             row = await cur.fetchone()
         return (row[0], row[1]) if row else (None, None)
@@ -483,6 +488,17 @@ class Database:
             """INSERT INTO users(user_id, theme_color, created_at) VALUES (?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET theme_color=excluded.theme_color""",
             (user_id, color, utc_now_iso()),
+        )
+
+    async def salon_look(self, salon_id: int) -> str:
+        async with self.conn.execute("SELECT look FROM salon_looks WHERE salon_id=?", (salon_id,)) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else ""
+
+    async def set_salon_look(self, salon_id: int, look: str) -> None:
+        await self.conn.execute(
+            "INSERT INTO salon_looks(salon_id, look) VALUES (?, ?) ON CONFLICT(salon_id) DO UPDATE SET look=excluded.look",
+            (salon_id, look),
         )
 
     async def get_tz(self, owner_id: int) -> str | None:

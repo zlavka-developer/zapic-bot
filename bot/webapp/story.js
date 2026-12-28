@@ -20,6 +20,13 @@
     night: { wall: ['#2b3a72', '#161f47'], dots: '#8fa3e6', frame: '#dfe6ff', side: '#0f1738', cloth: ['#4a5aa6', '#3b4a91', '#6272c0'], sky: ['#0f1a45', '#27407c', '#56739f'], sun: '#fff0c2', cloud: '#5d76ad',
       hills: ['#33538a', '#264374', '#1a325f'], tree: '#132650', floor: ['#202b5c', '#151d42'], yarn: ['#ffc46b', '#ffdca0'], pot: ['#dfe6ff', '#a9b8ea'], leaf: ['#4f8f8a', '#3c7576'],
       ink: '#ffffff', soft: 'rgba(222, 230, 255, 0.66)', card: 'rgba(255, 255, 255, 0.1)', line: 'rgba(255, 255, 255, 0.13)', chip: '#ffd982', chipInk: '#2a2350', pill: '#ffffff', pillInk: '#1b2552' },
+    // чёрное оформление: кирпич, окно в мелкую чёрную раму, за окном город
+    black: { loft: true, wall: ['#1d1d20', '#0b0b0c'], seam: '#000000', frame: '#050506', trim: '#3a3a3f', side: '#000000', sky: ['#2b2b2f', '#6a6a70', '#b9b9be'], sun: '#ffffff', cloud: '#8f8f95',
+      hills: ['#7d7d83', '#4a4a4f', '#202023'], lamp: '#f4f4f6', floor: ['#19191b', '#0a0a0b'], pot: ['#f2f2f4', '#a9a9ae'], leaf: ['#5a5a60', '#77777d'],
+      ink: '#ffffff', soft: 'rgba(235, 235, 240, 0.64)', card: 'rgba(255, 255, 255, 0.09)', line: 'rgba(255, 255, 255, 0.14)', chip: '#ffffff', chipInk: '#0b0b0c', pill: '#ffffff', pillInk: '#0b0b0c' },
+    white: { loft: true, wall: ['#ffffff', '#dedee2'], seam: '#c4c4ca', frame: '#0c0c0d', trim: '#0c0c0d', side: '#9a9aa0', sky: ['#c4c4c9', '#dedee2', '#f7f7f8'], sun: '#ffffff', cloud: '#ffffff',
+      hills: ['#a9a9af', '#77777d', '#3a3a3f'], lamp: '#f4f4f6', floor: ['#b9b9bf', '#9c9ca2'], pot: ['#1a1a1c', '#3a3a3f'], leaf: ['#5a5a60', '#3f3f44'],
+      ink: '#0b0b0c', soft: 'rgba(11, 11, 12, 0.6)', card: 'rgba(255, 255, 255, 0.82)', line: 'rgba(11, 11, 12, 0.12)', chip: '#0b0b0c', chipInk: '#ffffff', pill: '#0b0b0c', pillInk: '#ffffff' },
   };
 
   let ids = 0, defs = '';
@@ -44,6 +51,20 @@
       ${fill(`M100 762C260 716 380 744 520 758C700 776 800 716 980 744V${SILL}H100Z`, c.hills[1])}${fill(`M100 790C300 758 460 784 620 786C780 788 860 764 980 778V${SILL}H100Z`, c.hills[2])}`;
   }
 
+  // город за окном: три ряда домов, в тёмных окнах горит свет
+  function city(c) {
+    const rows = [[[118, 92, 690], [206, 74, 640], [276, 104, 706], [376, 70, 610], [440, 96, 668], [532, 60, 566], [588, 104, 648], [688, 84, 596], [768, 108, 660], [872, 92, 624]],
+      [[118, 70, 742], [184, 104, 706], [284, 82, 752], [362, 98, 690], [456, 78, 730], [530, 112, 672], [638, 86, 736], [720, 102, 700], [818, 78, 744], [892, 80, 690]],
+      [[118, 128, 778], [242, 96, 752], [334, 124, 784], [454, 90, 760], [540, 130, 778], [666, 100, 748], [762, 118, 780], [876, 92, 756]]];
+    let k = 7; const roll = () => { k = (k * 16807) % 2147483647; return k / 2147483647; };
+    return rows.map((row, i) => fill(row.map(([x, w, y]) => `M${x} ${y}H${x + w}V${SILL}H${x}Z`).join('') + (i ? '' : 'M404 610V566H408V610ZM548 566V540H576V566ZM560 540L562 492L564 540Z'), c.hills[i])
+      + fill(row.map(([x, w, y]) => { let d = ''; for (let b = y + 14; b < SILL - 8; b += 18) for (let a = x + 11; a < x + w - 12; a += 15) if (roll() < [0.16, 0.26, 0.4][i]) d += `M${a} ${b}h7v9h-7Z`; return d; }).join(''), c.lamp, ` opacity="${[0.35, 0.6, 0.9][i]}"`)).join('');
+  }
+  const loft = (c) => `<rect x="${L}" y="${TOP}" width="${R - L}" height="${SILL - TOP}" fill="${grad(c.sky)}"/>${dot(392, 536, 118, c.sun, ' opacity="0.12"')}${dot(392, 536, 84, c.sun, ' opacity="0.2"')}${dot(392, 536, 54, c.sun)}
+      ${cloud(196, 596, 0.6, c.cloud, 0.55)}${cloud(620, 486, 0.75, c.cloud, 0.6)}${cloud(420, 568, 0.5, c.cloud, 0.7)}${city(c)}`;
+  // кирпичи: только швы, и только там, где нет букв
+  const bricks = (c) => { let d = ''; for (let y = 360, i = 0; y < 840; y += 40, i += 1) { d += `M0 ${y}H${W}`; for (let x = i % 2 ? 0 : 54; x <= W; x += 108) d += `M${x} ${y}v40`; } return line(`${d}M0 840H${W}`, c.seam, 3.4, ' opacity="0.5"'); };
+
   // штора: собрана подхватом у рамы, складки — полосами светлее и темнее
   function curtain(c, flip) {
     const [main, dark, pale] = c.cloth;
@@ -52,21 +73,24 @@
       ${line('M182 398C180 520 150 612 108 680M288 398C280 516 226 612 130 682', dark, 5, ' opacity="0.5"')}${fill('M64 668Q104 706 146 674L150 700Q106 734 62 694Z', c.frame)}</g>`;
   }
 
+  // клубок на полу
+  const yarn = (c) => `${line('M206 1846C300 1880 420 1880 520 1850S720 1806 850 1838', c.yarn[1], 6)}${dot(160, 1808, 58, c.yarn[0])}${line('M110 1790C150 1766 190 1770 214 1792M104 1816C148 1790 194 1796 218 1822M124 1848C156 1822 190 1826 206 1842M136 1758C116 1800 122 1842 146 1862M186 1758C206 1796 204 1838 184 1860', c.yarn[1], 5)}`;
+
   function art(look) {
     ids = 0; defs = '';
     const c = LOOK[look];
-    const spots = []; for (let y = 60, k = 0; y < 1700; y += 92, k += 1) for (let x = k % 2 ? 0 : 60; x <= W; x += 120) if ((y > 340 && y < 880) || y > 1490 || y < 150 || x < 60 || x > 1020) spots.push(dot(x, y, 5, c.dots, ' opacity="0.42"'));
+    const spots = c.loft ? [bricks(c)] : []; for (let y = c.loft ? 1700 : 60, k = 0; y < 1700; y += 92, k += 1) for (let x = k % 2 ? 0 : 60; x <= W; x += 120) if ((y > 340 && y < 880) || y > 1490 || y < 150 || x < 60 || x > 1020) spots.push(dot(x, y, 5, c.dots, ' opacity="0.42"'));
     const cat = window.ZCat.cat().replace('class="c-lids"', 'class="c-lids" opacity="0"').replace('<svg ', '<svg x="548" y="470" width="444" height="365" ');
     const rings = [90, 160, 230, 300].flatMap((x) => [x, W - x]).map((x) => `<circle cx="${x}" cy="394" r="11" fill="none" stroke="${c.frame}" stroke-width="5"/>`).join('');
     const body = `<rect width="${W}" height="${H}" fill="${grad(c.wall)}"/>${spots.join('')}
-      ${fill(HOLE, c.side, ' opacity="0.55" transform="translate(0 10)"')}<g clip-path="url(#hole)">${view(c, look)}${line(`M540 ${TOP}V${SILL}M${L} 632H${R}`, c.frame, 15)}</g>${line(HOLE, c.frame, 26)}
-      ${curtain(c)}${curtain(c, true)}${line('M46 384H1034', c.frame, 13)}${dot(40, 384, 15, c.frame)}${dot(1040, 384, 15, c.frame)}${rings}
-      <rect x="62" y="${SILL + 16}" width="956" height="34" rx="10" fill="${c.side}" opacity="0.6"/><rect x="50" y="${SILL - 6}" width="980" height="38" rx="17" fill="${c.frame}"/>
+      ${fill(HOLE, c.side, ' opacity="0.55" transform="translate(0 10)"')}<g clip-path="url(#hole)">${c.loft ? loft(c) : view(c, look)}${c.loft ? line(`M329 ${TOP}V${SILL}M540 ${TOP}V${SILL}M751 ${TOP}V${SILL}M${L} 548H${R}M${L} 680H${R}`, c.frame, 11) : line(`M540 ${TOP}V${SILL}M${L} 632H${R}`, c.frame, 15)}</g>${c.loft ? line(HOLE, c.trim, 34) : ''}${line(HOLE, c.frame, 26)}
+      ${c.loft ? '' : `${curtain(c)}${curtain(c, true)}${line('M46 384H1034', c.frame, 13)}${dot(40, 384, 15, c.frame)}${dot(1040, 384, 15, c.frame)}${rings}`}
+      <rect x="62" y="${SILL + 16}" width="956" height="34" rx="10" fill="${c.side}" opacity="0.6"/><rect x="50" y="${SILL - 6}" width="980" height="38" rx="${c.loft ? 6 : 17}" fill="${c.trim || c.frame}"/>
       <g transform="translate(300 ${SILL - 4})">${line('M0 -70C-6 -110 -34 -132 -66 -138M0 -70C4 -120 26 -146 58 -156M0 -66C0 -110 -4 -150 -10 -180', c.leaf[1], 6)}${[[-66, -138, -28], [58, -156, 24], [-10, -182, -4], [-40, -108, -50], [36, -112, 48]].map(([x, y, a]) => fill('M0 0C-17 -13 -19 -39 0 -56C19 -39 17 -13 0 0Z', c.leaf[0], ` transform="translate(${x} ${y + 18}) rotate(${a})"`)).join('')}
         ${fill('M-46 -74H46L36 0H-36Z', grad(c.pot))}<rect x="-52" y="-86" width="104" height="22" rx="8" fill="${c.pot[0]}"/></g>
-      <ellipse cx="766" cy="${SILL + 2}" rx="178" ry="10" fill="${c.side}" opacity="0.5"/>${cat}
-      <rect y="1748" width="${W}" height="172" fill="${grad(c.floor)}"/><rect y="1724" width="${W}" height="30" fill="${c.frame}"/><rect y="1752" width="${W}" height="7" fill="${c.side}" opacity="0.6"/>
-      ${line('M206 1846C300 1880 420 1880 520 1850S720 1806 850 1838', c.yarn[1], 6)}${dot(160, 1808, 58, c.yarn[0])}${line('M110 1790C150 1766 190 1770 214 1792M104 1816C148 1790 194 1796 218 1822M124 1848C156 1822 190 1826 206 1842M136 1758C116 1800 122 1842 146 1862M186 1758C206 1796 204 1838 184 1860', c.yarn[1], 5)}`;
+      <ellipse cx="766" cy="${SILL + 2}" rx="178" ry="10" fill="${c.loft ? '#000000' : c.side}" opacity="0.5"/>${cat}
+      <rect y="1748" width="${W}" height="172" fill="${grad(c.floor)}"/><rect y="1724" width="${W}" height="30" fill="${c.trim || c.frame}"/><rect y="1752" width="${W}" height="7" fill="${c.side}" opacity="0.6"/>
+      ${c.loft ? '' : yarn(c)}`;
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><defs><clipPath id="hole"><path d="${HOLE}"/></clipPath>${defs}</defs>${body}</svg>`;
   }
 
@@ -97,17 +121,20 @@
     // список: чем меньше дней, тем просторнее строки
     const from = 886, room = 596, n = data.rows.length, step = Math.min(n < 5 ? 128 : 104, room / n), top = from + (room - step * n) / 2, X = 70, wide = W - X * 2;
     box(X, top - 10, wide, step * n + 20, 46, c.card);
+    // число — за самым длинным днём недели: в английском «Wed» шире, чем «Ср»
+    font(42, 800);
+    const widest = (key) => Math.max(...data.rows.map((r) => g.measureText(r[key]).width)), numAt = Math.max(170, 44 + widest('wd') + 16 + widest('num')), slotsAt = numAt + 38;
     data.rows.forEach((row, i) => {
       const y = top + step * i + step / 2, free = row.slots.length > 0;
       if (i) { g.fillStyle = c.line; g.fillRect(X + 40, top + step * i - 1, wide - 80, 2); }
-      font(42, 800); put(row.wd, X + 44, y + 1, free ? c.ink : c.soft); put(row.num, X + 170, y + 1, free ? c.ink : c.soft, 'right');
-      let x = X + 208; const end = X + wide - 32, h = Math.min(66, step - 20);
+      font(42, 800); put(row.wd, X + 44, y + 1, free ? c.ink : c.soft); put(row.num, X + numAt, y + 1, free ? c.ink : c.soft, 'right');
+      let x = X + slotsAt; const end = X + wide - 32, h = Math.min(66, step - 20);
       if (!free) { font(36, 500); put(data.busy, x + 4, y + 1, c.soft); return; }
       font(36, 700);
       const widths = row.slots.map((s) => g.measureText(s).width + 44), all = widths.reduce((a, b) => a + b + 12, -12);
       for (let k = 0; k < row.slots.length; k += 1) {
         const left = row.slots.length - k, tail = x + widths[k] + (left > 1 ? 86 : 0);
-        if (x + widths[k] > end || (all > end - X - 208 && left > 1 && tail > end)) { put(`+${left}`, x + 6, y + 1, c.ink); break; }
+        if (x + widths[k] > end || (all > end - X - slotsAt && left > 1 && tail > end)) { put(`+${left}`, x + 6, y + 1, c.ink); break; }
         box(x, y - h / 2, widths[k], h, Math.min(24, h / 2), c.chip); put(row.slots[k], x + widths[k] / 2, y + 1, c.chipInk, 'center');
         x += widths[k] + 12;
       }
@@ -120,5 +147,6 @@
     return canvas;
   }
 
-  window.ZStory = { draw, LOOKS: Object.keys(LOOK) };
+  const looks = (loft) => Object.keys(LOOK).filter((x) => !!LOOK[x].loft === loft);
+  window.ZStory = { draw, LOOKS: { color: looks(false), mono: looks(true) } };
 })();

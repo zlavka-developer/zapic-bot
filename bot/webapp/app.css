@@ -53,6 +53,14 @@
   --pass: #1766d8, #3f8ff5;
 }
 
+/* чёрное оформление: для барберов, тату, автосервисов и всех, кто выбрал его в настройках. Цвет остаётся только у отказа и ошибок */
+[data-tone="mono"][data-scheme="light"], [data-tone="mono"] [data-scheme="light"] {
+  --bg: #efeff1; --accent: #000; --on-accent: #fff; --green: #1c1c1e; --green-text: #000; --amber: #8e8e93; --amber-text: #5c5c61; --pass: #0d0d0f, #46464c;
+}
+[data-tone="mono"][data-scheme="dark"], [data-tone="mono"] [data-scheme="dark"] {
+  --card: #17171a; --card-2: #252528; --accent: #fff; --on-accent: #000; --green: #fff; --green-text: #fff; --amber: #a1a1a6; --amber-text: #b4b4ba; --pass: #232327, #5a5a61;
+}
+
 :root {
   --radius: 22px;
   --gutter: 16px;
@@ -606,6 +614,7 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 .cols { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px 0; justify-items: center; padding: 18px 10px 16px; }
 .col { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--c); color: #fff; }
 .col .ic { width: 20px; height: 20px; stroke-width: 3; opacity: 0; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.45)); }
+.col.mono { background: linear-gradient(135deg, #111113 50%, #f4f4f6 50.5%); box-shadow: inset 0 0 0 1px var(--hint-2); --c: var(--text); }
 .col.on { outline: 2.5px solid var(--c); outline-offset: 2.5px; }
 .col.on .ic { opacity: 1; }
 .col:active { opacity: 0.6; }
@@ -642,6 +651,7 @@ button.cw { transition: transform 0.2s; }
 .cw-hello { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cw-big { margin: 3px 0 5px; font-size: 23px; line-height: 28px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .cw-big.left { display: block; font-size: 29px; line-height: 35px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: visible; }
+.cw-big.left.long { font-size: 25px; letter-spacing: -0.3px; }
 .cw-sub { font-size: 14px; line-height: 18px; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .sleep .cw-big { font-size: 19px; line-height: 25px; letter-spacing: -0.2px; }
 .soon .cw-big { color: var(--hot); }
@@ -802,6 +812,20 @@ button.cw { transition: transform 0.2s; }
 .sc-fall { overflow: visible; animation: sc-fall 14s linear infinite; }
 .sc-moth { width: 11px; animation: sc-moth 17s ease-in-out infinite; }
 .sc-moth svg { display: block; overflow: visible; fill: currentColor; stroke: rgba(var(--shade), 0.35); stroke-width: 1; animation: sc-wing 0.26s ease-in-out infinite alternate; }
+/* чёрное оформление: дымка тёмная, буквы белые в любое время суток, огоньки без цвета */
+[data-tone="mono"] .cw:not([data-kind="alert"]) { --ink: #fff; --halo: 12, 12, 13; --shade: 0, 0, 0; --hot: #fff; --badge: #111113; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 10px 26px rgba(0, 0, 0, 0.3); }
+[data-tone="mono"] .sc-sun { --halo: 255, 255, 255; }
+[data-tone="mono"] :is(.sc-star, .sc-fly, .sc-beam, .jar) { filter: grayscale(1); }
+[data-tone="mono"] .sc-sun::before { opacity: 0.45; }
+[data-tone="mono"] .sc-sun::after { opacity: 0.35; }
+[data-tone="mono"] .pass { color: #fff; }
+[data-tone="mono"] .avatar { background: linear-gradient(#6b6b71, #3d3d42); }
+[data-tone="mono"] .earned-coin { color: var(--text); }
+[data-tone="mono"] .jar-scene { background: linear-gradient(155deg, #5a5a60, #2a2a2e 58%, #161618); }
+[data-tone="mono"] .jar-scene::after { background: rgba(255, 255, 255, 0.12); }
+[data-tone="mono"][data-scheme="dark"] .switch input:checked + span::after { background: #000; }
+[data-tone="mono"] .tab:not(.active) { color: var(--hint); }
+
 /* особые карточки: лучи и флажки, круги тревоги и молнии */
 .sp-rays { width: 150%; aspect-ratio: 1; margin: -75% 0 0 -75%; border-radius: 50%; background: repeating-conic-gradient(rgba(255, 255, 255, 0.2) 0 11deg, rgba(255, 255, 255, 0) 11deg 22.5deg);
   -webkit-mask-image: radial-gradient(closest-side, #000 12%, transparent 72%); mask-image: radial-gradient(closest-side, #000 12%, transparent 72%); animation: sp-turn 46s linear infinite; }
@@ -909,8 +933,10 @@ button.cw { transition: transform 0.2s; }
 .wiz-cta { bottom: max(16px, var(--safe-bottom)); }
 .wiz-cta .btn { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16); }
 .wiz-cta .btn.soft { background: var(--card); }
-.svc.one { align-items: center; }
-.svc.one .svc-check { margin-top: 0; }
+.crafts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+.crafts button { height: 40px; padding: 0 16px; border-radius: 20px; background: var(--card); font-size: 16px; font-weight: 500; transition: background 0.2s, color 0.2s; }
+.crafts button.on { background: var(--tint); color: var(--on-accent); }
+.crafts button:active { opacity: 0.6; }
 .svc-row { padding-right: 6px; gap: 6px; }
 .svc-row .row-main:active { opacity: 0.5; }
 .price { display: flex; align-items: center; gap: 4px; flex: none; height: 38px; padding: 0 10px; border-radius: 12px; background: var(--fill); color: var(--hint); }

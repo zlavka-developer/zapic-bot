@@ -127,7 +127,7 @@ def about() -> str:
         + f"\n\n{E.refresh} <b>" + _("Две роли:") + "</b> "
         + _("клиент и мастер — у каждой своё меню и свои функции. Переключиться можно командой /role.")
         + f"\n\n{E.users} <b>" + _("Для кого:") + "</b> "
-        + _("мастера маникюра, барберы, бровисты, массажисты, косметологи и все, кто сейчас записывает "
+        + _("мастера маникюра, барберы, массажисты, тату-мастера, автосервисы, тренеры и все, кто сейчас записывает "
             "клиентов вручную.")
         + "\n\n<b>" + _("Возможности:") + "</b>\n"
         + f"{E.calendar} " + _("Клиент сам выбирает одну или несколько услуг, день и свободное время, "
@@ -197,7 +197,7 @@ def step_head(n: int, title: str) -> str:
 
 
 def step_service(combo: Combo | None = None) -> str:
-    text = f"{E.brush} " + step_head(1, _("Услуги")) + "\n\n" + _("Отметьте одну или несколько услуг:")
+    text = f"{E.tag} " + step_head(1, _("Услуги")) + "\n\n" + _("Отметьте одну или несколько услуг:")
     if combo:
         text += (
             f"\n\n{E.check} <b>" + _("Выбрано:") + "</b> "
@@ -277,7 +277,7 @@ def booking_details(s_title: str, price: int, duration: int, day: str, start_min
                     discount: int = 0) -> str:
     """price — уже со скидкой discount (проценты, карта с лапками)."""
     lines = [
-        f"{E.brush} {esc(tr_title(s_title))}",
+        f"{E.tag} {esc(tr_title(s_title))}",
         f"{E.wallet} {fmt_price(price, currency)} · {E.stopwatch} {fmt_duration(duration)}",
         *(["🐾 " + _("Скидка {percent}% по карте с лапками", percent=discount)] if discount else []),
         f"{E.calendar} {fmt_date(day, today)}",
@@ -340,7 +340,7 @@ def my_bookings(bookings: list[Booking], today: date) -> str:
     for b in bookings:
         parts.append(
             f"<b>{fmt_date(b.day, today)}, {hm(b.start_min)}</b>\n"
-            f"{E.brush} {esc(tr_title(b.service_title))} · {fmt_price(b.price, b.currency)}\n"
+            f"{E.tag} {esc(tr_title(b.service_title))} · {fmt_price(b.price, b.currency)}\n"
             f"{status_line(b)}"
         )
     return "\n\n".join(parts)
@@ -363,7 +363,7 @@ def cancelled_ok() -> str:
 def hot_offer(w: Wait, title: str, today: date) -> str:
     return (
         "🔥 <b>" + _("Освободилось время!") + "</b>\n\n"
-        + f"{E.calendar} {fmt_date(w.day, today)}\n{E.brush} {esc(tr_title(title))}\n\n"
+        + f"{E.calendar} {fmt_date(w.day, today)}\n{E.tag} {esc(tr_title(title))}\n\n"
         + _("Об этом узнали все, кто ждал этот день. Кто первый нажмёт на время, тот и записан.")
     )
 
@@ -421,7 +421,7 @@ def reminder(b: Booking, salon: Salon, today: date) -> str:
     return (
         f"{E.remind} <b>" + _("Напоминание о записи") + "</b>\n\n"
         + _("Ждём вас <b>{date} в {time}</b>", date=fmt_date(b.day, today), time=hm(b.start_min)) + "\n"
-        + f"{E.brush} {esc(tr_title(b.service_title))}\n"
+        + f"{E.tag} {esc(tr_title(b.service_title))}\n"
         + address_line(salon) + "\n"
         + _("Пожалуйста, подтвердите визит:")
     )
@@ -440,7 +440,7 @@ def reminder_soon(b: Booking, salon: Salon, today: date) -> str:
     text = (
         f"{E.remind_hour} <b>" + _("Скоро ваш визит") + "</b>\n\n"
         + _("Ждём вас <b>{date} в {time}</b>", date=fmt_date(b.day, today), time=hm(b.start_min)) + "\n"
-        + f"{E.brush} {esc(tr_title(b.service_title))}\n"
+        + f"{E.tag} {esc(tr_title(b.service_title))}\n"
         + address_line(salon)
     )
     if salon.directions:
@@ -559,7 +559,7 @@ def return_ask(b: Booking, today: date) -> str:
     return (
         f"{E.calendar} <b>" + _("Пора снова к мастеру?") + "</b>\n\n"
         + _("С прошлого визита прошло {weeks}:", weeks=plural(weeks, "неделя", "недели", "недель")) + "\n"
-        + f"{E.brush} {esc(tr_title(b.service_title))}\n"
+        + f"{E.tag} {esc(tr_title(b.service_title))}\n"
         + f"{E.clock} {fmt_date(b.day, today)}\n\n"
         + _("Запишитесь в пару касаний: услуги уже выбраны, осталось выбрать удобное время.")
     )

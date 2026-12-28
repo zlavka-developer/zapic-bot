@@ -33,7 +33,7 @@ def salon_of(base: Settings, account: Account, services: list[dict]) -> Salon:
         phone=account.phone, telegram=account.telegram, instagram=account.instagram,
         schedule={},   # часы работы аккаунта целиком лежат в базе (work_hours)
         services=tuple(
-            Service(str(s["id"]), s["title"], s["price"], s["duration"], "brush", s["description"],
+            Service(str(s["id"]), s["title"], s["price"], s["duration"], "tag", s["description"],
                     repeat_days=s["repeat_days"], currency=account.currency)
             for s in services
         ),

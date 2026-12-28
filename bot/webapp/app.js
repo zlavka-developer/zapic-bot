@@ -176,16 +176,20 @@
   }
 
   // Оформление человек выбирает в настройках; копия лежит на телефоне, чтобы экран не мигал при запуске
-  // mode: light или dark, пусто — ещё не выбирали, тогда как в Telegram; color: свой цвет, пусто — обычный синий
-  const LOOK = { mode: '', color: '' };
+  // mode: light или dark, пусто — ещё не выбирали, тогда как в Telegram; color: свой цвет, 'mono' — чёрный, пусто — синий,
+  // null — не выбирали, тогда как у мастера (salon): у барбера, например, чёрный
+  const LOOK = { mode: '', color: null, salon: '' };
   try { keepLook(JSON.parse(localStorage.getItem('look') || '{}')); } catch (e) { /* хранилище закрыто */ }
 
-  function keepLook({ mode, color }) {
-    if (mode === 'light' || mode === 'dark') LOOK.mode = mode;
-    if (color === '' || /^#[0-9a-f]{6}$/.test(color)) LOOK.color = color;
+  function keepLook({ mode, color, salon }) {
+    if (mode === '' || mode === 'light' || mode === 'dark') LOOK.mode = mode;
+    if (color === null || color === '' || /^(#[0-9a-f]{6}|mono)$/.test(color)) LOOK.color = color;
+    if (salon === '' || salon === 'mono') LOOK.salon = salon;
   }
+  const colorNow = () => LOOK.color ?? LOOK.salon;
+  const isMono = () => colorNow() === 'mono';
   const systemScheme = () => (tg && tg.colorScheme) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  const currentScheme = () => LOOK.mode || systemScheme();
+  const currentScheme = () => LOOK.mode || (isMono() ? 'dark' : systemScheme());
 
   function setLook(look) {
     keepLook(look);
@@ -218,7 +222,8 @@
   function paintColor(hex) {
     let el = $('#own-color');
     if (!el) { el = document.createElement('style'); el.id = 'own-color'; document.head.appendChild(el); }
-    el.textContent = !hex ? '' : [['light', [255, 255, 255], -0.02, 4, 1.5], ['dark', [28, 28, 30], 0.02, 4.5, 2]].map(([scheme, card, step, forText, forButton]) => {
+    el.textContent = !hex || hex === 'mono' ? '' :   // для чёрного краски лежат в app.css
+      [['light', [255, 255, 255], -0.02, 4, 1.5], ['dark', [28, 28, 30], 0.02, 4.5, 2]].map(([scheme, card, step, forText, forButton]) => {
       const button = visible(rgbOf(hex), card, step, forButton);
       const label = contrast(button, [255, 255, 255]) >= 2.8 ? '#fff' : hexOf(mix(button, 0, 0.84));
       // карточка со ссылкой: от этого цвета к соседнему (жёлтый — к оранжевому, а не к кислотному). Белые буквы
@@ -233,7 +238,10 @@
   function applyTheme() {
     const root = document.documentElement;
     root.dataset.scheme = currentScheme();
-    paintColor(LOOK.color);
+    root.dataset.tone = isMono() ? 'mono' : '';
+    window.ZScene.mono(isMono());
+    window.ZCat.mono(isMono());
+    paintColor(colorNow());
     // слабый Android (Telegram пишет это в User-Agent) или «Понижение прозрачности» — без размытия
     if (/Telegram-Android[^)]*;\s*LOW\)/.test(navigator.userAgent) || matchMedia('(prefers-reduced-transparency: reduce)').matches) root.dataset.glass = 'off';
     headerNow = '';
@@ -359,7 +367,7 @@
     S.boot = await api('/bootstrap');
     S.bootAt = Date.now();
     setLang(S.boot.lang || LANG);
-    if (S.boot.look) setLook(S.boot.look);
+    setLook({ mode: '', color: null, salon: S.boot.salon.look || '', ...S.boot.look });
     if (!S.day) S.day = S.boot.today;
   }
   async function loadDays() {
@@ -509,6 +517,7 @@
     const view = $('#view');
     const enter = enterFrom(!!$('.sk', view));
     if (enter) view.dataset.enter = enter; else delete view.dataset.enter;
+    S.monoShown = isMono();
     view.innerHTML = W ? viewWizard() : S.mode ? VIEWS[S.tab]() : S.boot.lobby ? viewLobby() : viewPicker();
     if (keepScroll) window.scrollTo(0, y);
     afterRender();
@@ -873,7 +882,7 @@
     api(`/bookings/${id}/seen`, { method: 'POST' }).catch(() => {});
   }
 
-  const noteText = (n) => `<span class="cw-top">${n.top}</span><b class="cw-big${n.count ? ' left' : ''}">${n.big}</b><span class="cw-sub">${n.sub}</span>`;
+  const noteText = (n) => `<span class="cw-top">${n.top}</span><b class="cw-big${n.count ? ` left${n.big.length > 10 ? ' long' : ''}` : ''}">${n.big}</b><span class="cw-sub">${n.sub}</span>`;
   function catCard(n) {
     if (!n) return '';
     const link = S.mode === 'master' && n.b;
@@ -1230,7 +1239,7 @@
   // сохраняется сама, через секунду после последней буквы или когда окно закрыли
 
   const noteBox = (key, note) => `<label class="group note"><span class="note-top">${icon('note', 'ic-sm')}${t('Заметка')}<i id="note-state">${t('видите только вы')}</i></span>
-      <textarea id="note" data-key="${esc(key)}" rows="1" maxlength="500" placeholder="${t('Аллергия, форма, номер цвета')}">${esc(note)}</textarea></label>`;
+      <textarea id="note" data-key="${esc(key)}" rows="1" maxlength="500" placeholder="${isMono() ? t('Что важно помнить о клиенте') : t('Аллергия, форма, номер цвета')}">${esc(note)}</textarea></label>`;
   const growNote = (el) => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; };
   function enableNote(sheet) {
     const el = $('#note', sheet.el);
@@ -2085,14 +2094,14 @@
 
   // Готовые цвета; первый — обычный синий. Рядом палитра: по ней ведут пальцем и сразу видят, что получится.
   const COLORS = () => [['', t('Синий')], ['#1c9bdb', t('Голубой')], ['#00a598', t('Мятный')], ['#34a853', t('Зелёный')], ['#ffcc00', t('Жёлтый')], ['#ff9500', t('Оранжевый')],
-    ['#fb5a4c', t('Коралловый')], ['#fa4f92', t('Розовый')], ['#c94fd6', t('Сиреневый')], ['#7a5af8', t('Фиолетовый')], ['#a2795b', t('Коричневый')], ['#6b7280', t('Графитовый')]];
+    ['#fb5a4c', t('Коралловый')], ['#fa4f92', t('Розовый')], ['#c94fd6', t('Сиреневый')], ['#7a5af8', t('Фиолетовый')], ['#a2795b', t('Коричневый')], ['mono', t('Чёрный')]];
   const BLUE = '#007aff';
   let paletteOpen = null;   // null — человек не трогал: открыта, если цвет свой
 
   function colorPicker() {
-    const own = !COLORS().some(([hex]) => hex === LOOK.color), open = paletteOpen ?? own;
-    const dots = COLORS().map(([hex, name]) => `<button class="col ${hex === LOOK.color ? 'on' : ''}" data-act="set-color" data-color="${hex}"
-        style="--c: ${hex || BLUE}" aria-label="${name}" aria-pressed="${hex === LOOK.color}">${icon('check')}</button>`).join('');
+    const now = colorNow(), own = !COLORS().some(([hex]) => hex === now), open = paletteOpen ?? own;
+    const dots = COLORS().map(([hex, name]) => `<button class="col ${hex === now ? 'on' : ''} ${hex === 'mono' ? 'mono' : ''}" data-act="set-color" data-color="${hex}"
+        ${hex === 'mono' ? '' : `style="--c: ${hex || BLUE}"`} aria-label="${name}" aria-pressed="${hex === now}">${icon('check')}</button>`).join('');
     return `<div class="group colors"><div class="cols" role="group" aria-label="${t('Цвет')}">${dots}</div>
       <button class="row" data-act="own-color" aria-expanded="${open}"><i class="rainbow"></i>
         <div class="row-main"><div class="row-title">${t('Свой цвет')}</div></div>
@@ -2107,7 +2116,7 @@
     return hexOf(y < 0.5 ? mix(pure, 255, PAL_WHITE * (1 - 2 * y)) : mix(pure, 0, PAL_BLACK * (2 * y - 1)));
   }
   function palettePoint() {
-    const hex = LOOK.color || BLUE, rgb = rgbOf(hex);
+    const hex = isMono() || !colorNow() ? BLUE : colorNow(), rgb = rgbOf(hex);
     const y = Math.max(0, Math.min(1, 0.5 + (1 - Math.max(...rgb) / 255) / PAL_BLACK / 2 - Math.min(...rgb) / 255 / PAL_WHITE / 2));
     return `<i style="left: ${(hslOf(rgb)[0] * 100).toFixed(1)}%; top: ${(y * 100).toFixed(1)}%; background: ${hex}"></i>`;
   }
@@ -2119,7 +2128,7 @@
       const x = part(e.clientX, box.left, box.width), y = part(e.clientY, box.top, box.height);
       const point = $('i', pal);
       LOOK.color = paletteColor(Math.min(x, 0.999), y);
-      paintColor(LOOK.color);
+      applyTheme();
       point.style.cssText = `left: ${x * 100}%; top: ${y * 100}%; background: ${LOOK.color}`;
       $$('.col.on').forEach((el) => el.classList.remove('on'));
     };
@@ -2137,7 +2146,10 @@
   // меняем сразу, на сервер сохраняем следом — чтобы вид был тем же и на другом телефоне
   function chooseLook(look) {
     haptic.select();
+    const was = S.monoShown;
+    if (look.color != null && S.boot.account) S.boot.salon.look = LOOK.salon = look.color === 'mono' ? 'mono' : '';   // чёрный у мастера — чёрный и у его клиентов
     setLook(look);
+    if (was !== isMono()) render();   // кошка и пейзаж нарисованы своими красками, их рисуем заново
     for (const [q, html] of [['.themes', themePicker], ['.colors', colorPicker]]) { const box = $(q); if (box) box.outerHTML = html(); }
     api('/settings', { method: 'PUT', body: look }).catch((e) => handleError(e));
   }
@@ -2535,15 +2547,15 @@
     if (!S.days.length || S.daysStale) await loadDays().catch(handleError);
     const rows = storyRows(), free = rows.filter((r) => r.slots.length);
     if (!free.length) return toast(rows.length ? t('На этой неделе всё занято. Показывать нечего!') : t('Сначала откройте рабочие дни в «Графике».'));
-    const LOOK_NAMES = { morning: t('Утро'), day: t('День##время суток'), evening: t('Вечер'), night: t('Ночь') };
-    const story = { look: window.ZScene.part(nowMin()), file: null };
+    const LOOK_NAMES = { morning: t('Утро'), day: t('День##время суток'), evening: t('Вечер'), night: t('Ночь'), black: t('Чёрная'), white: t('Белая') };
+    const story = { look: isMono() ? 'black' : window.ZScene.part(nowMin()), file: null };
     const data = {
       title: t('Свободные окошки'), name: S.boot.salon.name, dates: rows.length > 1 ? `${dmLong(rows[0].day)} – ${dmLong(rows[rows.length - 1].day)}` : dmLong(rows[0].day),
       rows, busy: t('всё занято'), link: S.boot.account.link.replace('https://', ''), sign: t('Онлайн-запись в Telegram · Zabook'),
     };
     const sheet = openSheet({
       title: t('Картинка для сторис'),
-      body: `<canvas class="story" width="1080" height="1920"></canvas><div class="seg">${window.ZStory.LOOKS.map((x) => `<button data-look="${x}">${LOOK_NAMES[x]}</button>`).join('')}</div>
+      body: `<canvas class="story" width="1080" height="1920"></canvas><div class="seg">${window.ZStory.LOOKS[isMono() ? 'mono' : 'color'].map((x) => `<button data-look="${x}">${LOOK_NAMES[x]}</button>`).join('')}</div>
         <p class="fine">${t('В Instagram добавьте на картинку наклейку «Ссылка». Ваша ссылка скопируется сама, останется вставить.')}</p>`,
     });
     const canvas = $('.story', sheet.el);
@@ -2713,7 +2725,7 @@
       body: `<div class="group">
           ${field(t('Имя'), 'pf-master', p.master, 'maxlength="40"')}
           ${field(t('Название##салона'), 'pf-name', p.name === p.master ? '' : p.name, `maxlength="50" placeholder="${t('Если есть салон')}"`)}
-          ${field(t('О себе'), 'pf-tagline', p.tagline, `maxlength="80" placeholder="${t('Маникюр в центре')}"`)}
+          ${field(t('О себе'), 'pf-tagline', p.tagline, `maxlength="80" placeholder="${isMono() ? t('Барбершоп в центре') : t('Маникюр в центре')}"`)}
           ${pick(t('Валюта'), 'pf-currency', options(a.currencies.map((c) => c.code), p.currency, (c) => currencyLabel(a.currencies, c)))}
         </div>
         <div class="sec-title">${t('Контакты')}</div>
@@ -2786,7 +2798,7 @@
   function wizBack() {
     if (W.link) return wizFinish();
     haptic.select();
-    if (W.step) W.step -= 1; else W = null;
+    if (W.step) W.step -= 1; else { W = null; setLook({ salon: S.boot.salon.look || '' }); }
     wizShow();
   }
 
@@ -2810,8 +2822,7 @@
         ${field(t('Название##салона'), 'w-name', f.name, `data-w="name" maxlength="50" placeholder="${t('Если есть салон')}"`)}
       </div>
       <div class="sec-title">${t('Чем вы занимаетесь?')}</div>
-      <div class="group" id="w-crafts">${W.form.crafts.map((c) => `<button class="row svc one ${c.id === f.craft ? 'sel' : ''}" data-act="wiz-craft" data-id="${c.id}">
-        ${checkMark()}<div class="row-main"><div class="row-title">${esc(c.title)}</div></div></button>`).join('')}</div>`;
+      <div class="crafts" id="w-crafts">${W.form.crafts.map((c) => `<button class="${c.id === f.craft ? 'on' : ''}" data-act="wiz-craft" data-id="${c.id}" aria-pressed="${c.id === f.craft}">${esc(c.title)}</button>`).join('')}</div>`;
   }
 
   const wizSign = () => (W.form.currencies.find((c) => c.code === W.f.currency) || {}).sign || '';
@@ -2942,7 +2953,8 @@
     'wiz-craft': (el) => {
       W.f.craft = el.dataset.id;
       haptic.select();
-      $$('.row', $('#w-crafts')).forEach((x) => x.classList.toggle('sel', x === el));
+      $$('button', $('#w-crafts')).forEach((x) => { x.classList.toggle('on', x === el); x.setAttribute('aria-pressed', x === el); });
+      setLook({ salon: W.form.crafts.find((c) => c.id === W.f.craft).look });   // выбрали барбера — экран сразу чёрный
     },
     'wiz-svc': (el) => wizService(el.dataset.i == null ? null : Number(el.dataset.i)),
     'wiz-svc-del': (el) => { W.f.services.splice(Number(el.dataset.i), 1); haptic.select(); render(); },

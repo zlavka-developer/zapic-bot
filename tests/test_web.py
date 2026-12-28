@@ -560,6 +560,11 @@ def test_mini_app_files_agree():
     story, page = (WEBAPP_DIR / "story.js").read_text(), (WEBAPP_DIR / "index.html").read_text()
     assert re.findall(r"(?m)^    (\w+): \{ wall:", story) == ["morning", "day", "evening", "night"]
     assert 0 < page.index("/static/story.js") < page.index("/static/app.js")
+    # чёрное оформление: свой город вместо холмов и две картинки для сторис
+    city = re.search(r"(?ms)^  MONO\.city = \{\n(.*?)^  \};", scene)[1]
+    assert re.findall(r"(?m)^    (\w+): \{ sky:", city) == ["morning", "day", "evening", "night"] and "PLACE.city = (c, time) =>" in scene
+    assert re.findall(r"(?m)^    (\w+): \{ loft: true, wall:", story) == ["black", "white"]
+    assert all(f'[data-tone="mono"][data-scheme="{mode}"]' in css for mode in ("light", "dark"))
     keys = {k.replace("\\'", "'") for k in re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", js)}
     uk, en = i18n[:i18n.index("  en: {")], i18n[i18n.index("  en: {"):]
     for catalog in (uk, en):

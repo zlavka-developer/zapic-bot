@@ -49,7 +49,7 @@ INIT_DATA_MAX_AGE = 24 * 3600
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ALL_STATUSES = ("pending", "confirmed", "declined", "cancelled")
 THEME_MODES = ("light", "dark")   # тема одна, выбирают светлую или тёмную и цвет
-COLOR_RE = re.compile(r"#[0-9a-f]{6}")
+COLOR_RE = re.compile(r"#[0-9a-f]{6}|mono")
 NOTE_LIMIT = 500
 
 
@@ -323,6 +323,7 @@ async def api_bootstrap(request: web.Request) -> web.Response:
             "currency": currency_sign(salon.currency), "open": salon.is_open,
             "lat": salon.latitude, "lon": salon.longitude, "schedule": schedule.lines(),
             "schedule_rows": schedule.rows(),
+            "look": await ctx.db.salon_look(salon.id) if salon.id else "",
         },
         "services": [
             {"id": x.id, "title": _(x.title), "price": x.price, "duration": x.duration,
@@ -404,6 +405,8 @@ async def api_settings(request: web.Request) -> web.Response:
         if not isinstance(color, str) or (color and not COLOR_RE.fullmatch(color)):   # пусто — вернуть синий
             raise ApiError(400, _("Такого цвета нет"))
         await ctx.db.set_theme_color(ctx.uid, color)
+        if ctx.can_master and ctx.salon.id:   # чёрное оформление мастера видят и его клиенты
+            await ctx.db.set_salon_look(ctx.salon.id, "mono" if color == "mono" else "")
     if lang is not None:
         if lang not in LANGS:
             raise ApiError(400, _("Такого языка нет"))

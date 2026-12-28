@@ -104,6 +104,11 @@
     copy: '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    bell: '<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
+    note: '<path d="M5 3.5h14A1.5 1.5 0 0 1 20.5 5v9.5l-6 6H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5z"/><path d="M20.5 14.5h-4.5a1.5 1.5 0 0 0-1.5 1.5v4.5M7.5 8h9M7.5 12h5"/>',
+    photo: '<rect x="3" y="4" width="18" height="16" rx="3.5"/><circle cx="8.5" cy="9.5" r="1.7"/><path d="m21 15.5-4.5-4.5L6 20"/>',
+    window: '<path d="M5 21V10a7 7 0 0 1 14 0v11"/><path d="M12 3v18M5 12.5h14M3 21h18"/>',
+    paw: '<path d="M12 12.2c-2.8 0-5 2.7-5 5 0 1.7 1.2 2.6 2.6 2.6.9-.2 1.6-.5 2.4-.5s1.5.3 2.4.5c1.4 0 2.6-.9 2.6-2.6 0-2.3-2.2-5-5-5z" fill="currentColor"/><path d="M5 9.3v1.8M9.3 5v2.2M14.7 5v2.2M19 9.3v1.8" stroke-width="3.4"/>',
     lock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     chevron: '<path d="m9 18 6-6-6-6"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
@@ -294,13 +299,14 @@
 
   async function api(path, { method = 'GET', body } = {}) {
     let res;
-    const headers = { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': (tg && tg.initData) || '' };
+    const file = body instanceof Blob;   // картинку отправляем как есть
+    const headers = { 'Content-Type': file ? 'image/jpeg' : 'application/json', 'X-Telegram-Init-Data': (tg && tg.initData) || '' };
     if (S.boot && S.boot.place != null && !ANY_PLACE.includes(path)) headers['X-Place'] = String(S.boot.place);
     try {
       res = await fetch('/api' + path, {
         method,
         headers,
-        body: body ? JSON.stringify(body) : undefined,
+        body: file ? body : body ? JSON.stringify(body) : undefined,
       });
     } catch (e) {
       throw new ApiError(t('Нет связи с сервером. Проверьте интернет.'), 0);
@@ -397,6 +403,7 @@
   }
   async function loadMy() {
     S.my = await api('/client/bookings');
+    S.boot.paws = S.my.paws;
   }
 
   const LOADERS = {
@@ -728,6 +735,7 @@
         <button class="week-open" data-act="open-week" aria-label="${t('Клиенты по дням')}">${icon('chart')}</button></div>`;
   }
 
+  function paintDay() { const el = $('#day'); if (el && S.days.length) el.innerHTML = viewDay(); }
   function viewDay() {
     const d = pickedDay();
     if (!d) return '';
@@ -768,7 +776,8 @@
       rows.push(timelineRow(it, d));
     }
     if (!nowShown) rows.push(`<div class="now"><span>${hm(now)}</span><i></i></div>`);
-    return head + `<div class="group timeline">${rows.join('')}</div>`;
+    const waiting = d.waiting && d.waiting.length ? `<p class="fine waiting">${icon('bell', 'ic-xs')}${t('Ждут, если освободится время: {names}', { names: esc(d.waiting.join(', ')) })}</p>` : '';
+    return head + `<div class="group timeline">${rows.join('')}</div>${waiting}`;
   }
 
   // строка дня, как в Календаре: время, цветная метка, кто и что
@@ -779,7 +788,7 @@
     if (it.kind === 'bk') {
       const b = it.b;
       const state = b.sample ? `<span class="chip">${t('Пример')}</span>` : b.status === 'confirmed' && b.answer !== 'coming' && !isOver(b) ? '' : statusChip(b);
-      return line('button', `data-act="open-booking" data-id="${b.id}"`, b.start, b.end, b.status, esc(b.name),
+      return line('button', `data-act="open-booking" data-id="${b.id}"`, b.start, b.end, b.status, esc(b.name) + (b.note ? icon('note', 'ic-xs ev-note') : ''),
         `<span class="ev-sub">${esc(b.title)}</span>${state}`, `<span class="ev-side">${money(b.price, b.currency)}</span>`);
     }
     if (it.kind === 'free') {
@@ -1147,16 +1156,19 @@
     if (missed) notes.push(t('На заявку не ответили до начала визита. Подтвердить её уже нельзя.'));
     if (b.status === 'cancelled' && b.cancelled_by === 'client' && future) notes.push(t('Клиент отменил визит. Это время снова свободно для записи.'));
     if (b.answer === 'coming') notes.push(t('На напоминание клиент ответил «Приду».'));
+    if (b.from_wait) notes.push(t('Клиент ждал этот день и записался, как только освободилось время.'));
     if (b.manual) notes.push(t('Вы добавили эту запись сами. Бот клиенту ничего не присылает.'));
     else if (b.telegram && !b.sample && !missed && b.status === 'pending') notes.push(t('О вашем решении клиент узнает сразу, в Telegram.'));
 
     const body = `
       ${profile(b)}
-      ${b.sample ? '' : contactButtons(b)}
+      ${b.sample ? '' : contactButtons(b) + noteBox(b.client, b.note)}
       <div class="group">
+        ${b.photo ? `<button class="row" data-act="view-photo" data-url="${b.photo}"><div class="row-title">${t('Хочет так же')}</div><span class="row-value"><img class="thumb" src="${b.photo}" alt=""></span></button>` : ''}
         ${infoRow(t('День'), dayLong(b.day))}
         ${infoRow(t('Время'), range(b.start, b.end))}
         ${infoRow(t('Стоимость'), money(b.price, b.currency))}
+        ${b.discount ? infoRow(t('Скидка по карте с лапками'), `${b.discount} %`) : ''}
         ${infoRow(t('Статус'), statusChip(b))}
         ${infoRow(t('Услуги'), esc(b.title), true)}
       </div>
@@ -1170,7 +1182,7 @@
     } else if (b.can_manage && b.status === 'confirmed' && future) {
       foot = `<button class="btn danger" data-act="cancel" data-id="${b.id}">${t('Отменить запись')}</button>`;
     }
-    openSheet({ title: t('Запись #{id}', { id: b.id }), body, foot });
+    enableNote(openSheet({ title: t('Запись #{id}', { id: b.id }), body, foot }));
   }
 
   // строка «подпись — значение»; длинное значение (адрес, услуги) идёт под подписью
@@ -1214,6 +1226,37 @@
     return b;
   }
 
+  // ── заметка о клиенте: видит только мастер ────────────────────────────
+  // сохраняется сама, через секунду после последней буквы или когда окно закрыли
+
+  const noteBox = (key, note) => `<label class="group note"><span class="note-top">${icon('note', 'ic-sm')}${t('Заметка')}<i id="note-state">${t('видите только вы')}</i></span>
+      <textarea id="note" data-key="${esc(key)}" rows="1" maxlength="500" placeholder="${t('Аллергия, форма, номер цвета')}">${esc(note)}</textarea></label>`;
+  const growNote = (el) => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; };
+  function enableNote(sheet) {
+    const el = $('#note', sheet.el);
+    if (!el) return;
+    const key = el.dataset.key;
+    let saved = el.value.trim(), timer;
+    const save = async () => {
+      clearTimeout(timer);
+      const note = el.value.trim();
+      if (note === saved) return;
+      const was = saved;
+      saved = note;
+      try {
+        await api('/clients/note', { method: 'PUT', body: { client: key, note } });
+        for (const c of S.clients || []) if (c.key === key) c.note = note;
+        for (const b of S.bookings.values()) if (b.client === key) b.note = note;
+        $('#note-state', sheet.el).textContent = t('сохранено');
+        if (S.tab === 'home') paintDay();
+      } catch (e) { saved = was; handleError(e); }
+    };
+    growNote(el);
+    el.addEventListener('input', () => { growNote(el); clearTimeout(timer); timer = setTimeout(save, 1000); });
+    el.addEventListener('blur', save);
+    sheet.onClose = save;
+  }
+
   // ── карточка клиента ──────────────────────────────────────────────────
 
   function openClient(key) {
@@ -1225,17 +1268,18 @@
         ${statusChip(b)}</button>`).join('');
     const body = `
       ${profile(c)}
-      ${c.sample ? '' : contactButtons(c)}
+      ${c.sample ? '' : contactButtons(c) + noteBox(c.key, c.note)}
       <div class="group">
         ${c.next ? infoRow(t('Ближайший визит'), whenShort(c.next.day, c.next.start)) : ''}
         ${c.last ? infoRow(t('Последний визит'), dm(c.last)) : ''}
         ${infoRow(t('Визитов'), c.visits)}
         ${infoRow(t('На сумму'), money(c.spent))}
+        ${c.paws ? infoRow(t('Карта с лапками'), `${pawMarks(c.paws, 'mini')}${c.paws.ready || c.paws.booked ? `<span class="row-note">${pawText(c.paws)}</span>` : ''}`) : ''}
       </div>
       <div class="sec-title">${t('История')}</div>
       <div class="group">${history}</div>`;
     const foot = c.sample ? '' : `<button class="btn primary" data-act="rebook" data-key="${esc(c.key)}">${t('Записать снова')}</button>`;
-    openSheet({ title: t('Клиент'), body, foot });
+    enableNote(openSheet({ title: t('Клиент'), body, foot }));
   }
 
   // ── редактор дня ──────────────────────────────────────────────────────
@@ -1528,6 +1572,7 @@
     slots: null,           // { days: [{ day, starts, off }], duration, price, title }
     day: null,
     start: null,
+    photo: null,           // «Хочу так же»: номер фото, которое увидит мастер
   };
 
   const clCanGoBack = () => S.mode === 'client' && S.tab === 'book' && C.step === 'time';
@@ -1568,6 +1613,8 @@
           ${demo ? `<p class="hero-sub">${t('Демо: запишитесь, потом нажмите «Я мастер» и посмотрите на свою заявку глазами мастера.')}</p>` : ''}
         </header>
         ${catCard(bookNote())}
+        ${S.boot.paws && S.boot.paws.ready ? pawCard(S.boot.paws) : ''}
+        ${wishRow() || photoStrip()}
         <div class="group" id="cl-svc">${S.boot.services.map(clServiceCard).join('')}</div>
       </section>
       <div class="cta-bar ${tot.n ? 'show' : ''}" id="cl-cta">${clCta()}</div>`;
@@ -1646,10 +1693,11 @@
     }
     if (seq !== clSeq) return;
     C.slots = data;
-    const open = data.days.filter((d) => d.starts.length);
-    if (!open.some((d) => d.day === C.day)) C.day = open.length ? open[0].day : null;
+    const open = data.days.filter(clPickable);
+    if (!open.some((d) => d.day === C.day)) C.day = open.length ? (open.find((d) => d.starts.length) || open[0]).day : null;
   }
 
+  const clPickable = (d) => d.starts.length > 0 || d.can_wait || !!d.wait;   // занятый день тоже можно открыть: там лист ожидания
   function viewBookTime() {
     const tot = clTotals();
     const sl = C.slots;
@@ -1657,12 +1705,12 @@
         <h1 class="hero-title">${t('Выберите время')}</h1><p class="hero-sub">${t('Сначала день, потом время.')}</p></header>
       <div class="group"><button class="row" data-act="cl-back">
         <div class="row-main"><div class="row-title wrap">${esc(tot.title)}</div><div class="row-sub">${dur(tot.duration)} · ${money(tot.price)}</div></div>
-        <span class="row-value accent">${t('Изменить')}</span></button></div>`;
+        <span class="row-value accent">${t('Изменить')}</span></button></div>${wishRow()}`;
     if (!sl) {
       return `<section class="page">${head}<div class="strip">${skeletonStrip()}</div>
         <div class="times" style="margin-top:28px">${Array.from({ length: 8 }, () => '<div class="sk" style="height:44px"></div>').join('')}</div></section>`;
     }
-    const open = sl.days.filter((d) => d.starts.length);
+    const open = sl.days.filter(clPickable);
     if (!open.length) {
       return `<section class="page">${head}${emptyState('cat', t('Свободного времени нет'),
         t('На ближайшие две недели всё занято. Выберите меньше услуг или напишите мастеру.'),
@@ -1678,15 +1726,16 @@
   function clDayChip(d) {
     const n = d.starts.length;
     const dots = n ? Array.from({ length: n >= 8 ? 3 : n >= 4 ? 2 : 1 }, () => '<i></i>').join('') : '';
-    const cls = [d.day === C.day ? 'sel' : '', n ? '' : 'disabled', d.off ? 'weekend' : ''].join(' ');
+    const cls = [d.day === C.day ? 'sel' : '', n ? '' : clPickable(d) ? 'full' : 'disabled', d.off ? 'weekend' : ''].join(' ');
     return `<button class="dchip ${cls}" data-act="cl-day" data-day="${d.day}">
         <span class="dchip-wd">${WD()[weekday(d.day)]}</span>
         <span class="dchip-num num">${dayNum(d.day)}</span>
-        <span class="dchip-dots">${dots}</span>
+        <span class="dchip-dots">${dots}</span>${d.wait ? `<span class="dchip-bell">${icon('bell')}</span>` : ''}
       </button>`;
   }
 
   function clDayTimes(d) {
+    if (!d.starts.length) return `<div class="dayhead"><div><h2>${dayLong(d.day)}</h2></div></div>${waitBox(d)}`;
     const groups = [[t('Утро'), 0, 720], [t('День##время суток'), 720, 1020], [t('Вечер'), 1020, 1440]];
     const blocks = groups.map(([label, a, b]) => {
       const list = d.starts.filter((m) => m >= a && m < b);
@@ -1704,19 +1753,19 @@
     haptic.tap();
     C.start = start;
     const tot = clTotals();
-    const p = S.boot.profile || {};
+    const card = S.boot.paws, cut = card && card.ready ? card.percent : 0;
+    const wish = C.photo && photoOf(C.photo);
     const body = `
       <div class="when"><b>${dmLong(C.day)}, ${hm(start)}</b><span>${relDay(C.day) || WD_FULL()[weekday(C.day)]}, ${dur(tot.duration)}</span></div>
       <div class="group">
         ${infoRow(t('Услуги'), esc(tot.title), true)}
         ${S.boot.salon.address ? infoRow(t('Адрес'), esc(S.boot.salon.address), true) : ''}
-        ${infoRow(t('Стоимость'), money(tot.price))}
+        ${wish ? infoRow(t('Хочу так же'), `<img class="thumb" src="${wish.url}" alt="">`) : ''}
+        ${cut ? infoRow(t('Скидка по карте с лапками'), `${cut} %`) : ''}
+        ${infoRow(t('Стоимость'), cut ? `<s>${money(tot.price)}</s> <b>${money(Math.round(tot.price * (100 - cut) / 100))}</b>` : money(tot.price))}
       </div>
       <div class="sec-title">${t('Ваши контакты')}</div>
-      <div class="group fields">
-        <input class="field" id="cl-name" placeholder="${t('Имя')}" autocomplete="given-name" maxlength="40" value="${esc(p.name || S.boot.user.first_name || '')}">
-        <input class="field" id="cl-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" placeholder="${t('Телефон')}" value="${esc(p.phone || '')}">
-      </div>
+      ${contactFields()}
       <p class="fine">${t('Когда мастер подтвердит запись, бот пришлёт сообщение. За сутки до визита он напомнит о нём.')}</p>`;
     const sheet = openSheet({
       title: t('Подтверждение'),
@@ -1740,7 +1789,7 @@
     try {
       const data = await api('/client/bookings', {
         method: 'POST',
-        body: { services: [...C.services], day: C.day, start: C.start, name: $('#cl-name').value, phone: $('#cl-phone').value },
+        body: { services: [...C.services], day: C.day, start: C.start, photo: C.photo || undefined, name: $('#cl-name').value, phone: $('#cl-phone').value },
       });
       const b = data.booking;
       haptic.ok();
@@ -1750,6 +1799,7 @@
       C.step = 'services';
       C.slots = null;
       C.day = null;
+      C.photo = null;
       render({ keepScroll: false });
       showBooked(b);
       loadMy().then(renderTabbar).catch(() => {});
@@ -1779,6 +1829,131 @@
     });
   }
 
+  // ── карта с лапками: за визит — лапка, полная карта — скидка ─────────
+  // новая лапка один раз «ставится» на глазах: сколько лапок человек уже видел, помнит телефон
+
+  const pawMarks = (p, cls = '', from = p.count) => `<span class="paws ${cls}" aria-label="${t('{n} из {total}', { n: p.count, total: p.goal })}">${Array.from({ length: p.goal }, (_, i) =>
+    `<svg class="${i < p.count ? 'on' : ''}${i >= from && i < p.count ? ' new' : ''}" style="--i:${i - from}" viewBox="0 0 24 24" aria-hidden="true">${PAW}</svg>`).join('')}</span>`;
+  function pawText(p) {
+    if (p.booked) return t('Скидка {percent} % уже в записи на {day}', { percent: p.percent, day: dm(p.booked) });
+    if (p.ready) return t('Скидка {percent} % на следующую запись', { percent: p.percent });
+    return t('Ещё {n}, и скидка {percent} %', { n: plural(p.goal - p.count, t('визит|визита|визитов')), percent: p.percent });
+  }
+  function pawCard(p) {
+    if (!p) return '';
+    const key = `paws:${S.boot.place}`;
+    let seen = p.count;
+    try {
+      const last = localStorage.getItem(key);
+      seen = last == null ? 0 : Math.min(Number(last), p.count);
+      setTimeout(() => localStorage.setItem(key, p.count), 1200);   // экран перерисуется сразу после загрузки — лапка должна успеть
+    } catch (e) { /* хранилище закрыто */ }
+    return `<div class="group pawcard ${p.ready || p.booked ? 'full' : ''}">${pawMarks(p, '', seen)}<p>${pawText(p)}</p></div>`;
+  }
+
+  // ── лист ожидания ─────────────────────────────────────────────────────
+
+  const canCall = () => { const p = S.boot.profile; return !!(p && p.name && p.phone); };
+  const contactFields = () => {
+    const p = S.boot.profile || {};
+    return `<div class="group fields">
+        <input class="field" id="cl-name" placeholder="${t('Имя')}" autocomplete="given-name" maxlength="40" value="${esc(p.name || S.boot.user.first_name || '')}">
+        <input class="field" id="cl-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" placeholder="${t('Телефон')}" value="${esc(p.phone || '')}">
+      </div>`;
+  };
+  function askContacts(title, note, button, act) {
+    haptic.tap();
+    const sheet = openSheet({ title, body: `${contactFields()}<p class="fine">${note}</p>`, foot: `<button class="btn primary" id="cl-send" data-act="${act}">${button}</button>` });
+    sheet.el.addEventListener('input', clValidate);
+    clValidate();
+  }
+
+  function waitBox(d) {
+    return `<div class="group waitbox">${window.ZCat.face()}<div>${d.wait
+      ? `<b>${t('Вы в листе ожидания')}</b><p>${t('Если кто-то отменит визит, бот сразу напишет вам. Кто первый нажмёт, того и время.')}</p>`
+      : `<b>${t('В этот день всё занято')}</b><p>${t('Бот напишет вам, если кто-то отменит визит.')}</p>`}</div>
+      ${d.wait ? `<button class="btn soft" data-act="cl-unwait" data-id="${d.wait}">${t('Больше не ждать')}</button>`
+        : `<button class="btn primary" data-act="cl-wait">${icon('bell', 'ic-sm')}${t('Сообщить, если освободится')}</button>`}</div>`;
+  }
+
+  async function clWait(btn) {
+    if (!canCall() && !$('#cl-name')) return askContacts(t('Лист ожидания'), t('Имя и телефон нужны, чтобы записать вас, когда время освободится.'), t('Сообщить, если освободится'), 'cl-wait');
+    const p = $('#cl-name') ? { name: $('#cl-name').value, phone: $('#cl-phone').value } : S.boot.profile;
+    btn.classList.add('loading');
+    try {
+      await api('/client/waits', { method: 'POST', body: { services: [...C.services], day: C.day, name: p.name, phone: p.phone } });
+      S.boot.profile = p;
+      haptic.ok();
+      while (stack.length) closeSheet();
+      toast(t('Готово. Если время освободится, бот напишет вам.'));
+      loadMy().catch(() => {});
+    } catch (e) { handleError(e); }
+    btn.classList.remove('loading');
+    refreshTab('book');
+  }
+
+  async function clUnwait(btn) {
+    btn.classList.add('loading');
+    try {
+      await api(`/client/waits/${btn.dataset.id}`, { method: 'DELETE' });
+      haptic.ok();
+      toast(t('Больше не ждём этот день'));
+    } catch (e) { handleError(e); }
+    btn.classList.remove('loading');
+    refreshTab(S.tab);
+  }
+
+  const waitRows = (list) => (list && list.length ? `<div class="group waits">${list.map((w) => `<div class="row">${icon('bell', 'accent')}
+        <div class="row-main"><div class="row-title">${t('Ждёте время: {day}', { day: lc(dayShort(w.day)) })}</div><div class="row-sub">${esc(w.title)}</div></div>
+        <button class="wait-x" data-act="cl-unwait" data-id="${w.id}" aria-label="${t('Больше не ждать')}">${icon('x', 'ic-sm')}</button></div>`).join('')}</div>` : '');
+
+  // ── фото работ ────────────────────────────────────────────────────────
+
+  const photoOf = (id) => S.boot.photos.find((x) => x.id === id);
+  const serviceOf = (id) => S.boot.services.find((x) => x.id === id);
+  // лента: на экране записи и в «Контактах»
+  const photoStrip = () => (S.boot.photos.length ? `<div class="shots" aria-label="${t('Фото работ')}">${S.boot.photos.map((x) => `<button class="shot" data-act="open-photo" data-id="${x.id}"><img src="${x.url}" loading="lazy" alt=""></button>`).join('')}</div>` : '');
+
+  function openPhotos(id) {
+    haptic.tap();
+    const list = S.boot.photos, first = Math.max(0, list.findIndex((x) => x.id === id));
+    const open = S.boot.salon.open;
+    const sheet = openSheet({
+      title: '', body: `<div class="viewer">${list.map((x) => `<figure><img src="${x.url}" alt=""></figure>`).join('')}</div>`,
+      foot: open ? `<button class="btn primary" id="want" data-act="want-photo">${t('Хочу так же')}</button>` : '',
+    });
+    const box = $('.viewer', sheet.el);
+    const show = (i) => {
+      const x = list[i], s = x && serviceOf(x.service);
+      if (!x) return;
+      $('.sheet-title', sheet.el).textContent = s ? s.title : t('{n} из {total}', { n: i + 1, total: list.length });
+      if ($('#want')) $('#want').dataset.id = x.id;
+    };
+    box.scrollLeft = first * box.clientWidth;
+    show(first);
+    box.addEventListener('scroll', () => show(Math.round(box.scrollLeft / box.clientWidth)), { passive: true });
+  }
+  function viewPhoto(url) {
+    haptic.tap();
+    openSheet({ title: t('Хочет так же'), body: `<div class="viewer"><figure><img src="${esc(url)}" alt=""></figure></div>` });
+  }
+  // «Хочу так же»: услуга с фото уже выбрана — остаётся день и время
+  function wantPhoto(id) {
+    const x = photoOf(id), s = x && serviceOf(x.service);
+    if (!x) return;
+    haptic.ok();
+    closeSheet();
+    if (s) return clStartWith([s.id], x.id);
+    C.photo = x.id;
+    if (S.tab !== 'book') switchTab('book'); else render();
+    toast(t('Выберите услугу, мастер увидит фото'));
+  }
+  const wishRow = () => {
+    const x = C.photo && photoOf(C.photo);
+    return x ? `<div class="group wish"><div class="row"><img class="thumb" src="${x.url}" alt=""><div class="row-main"><div class="row-title">${t('Хочу так же')}</div></div>
+        <button class="wait-x" data-act="drop-wish" aria-label="${t('Убрать фото')}">${icon('x', 'ic-sm')}</button></div></div>` : '';
+  };
+
   // ── «Мои записи» ──────────────────────────────────────────────────────
 
   const CLIENT_STATUS = () => ({
@@ -1805,7 +1980,7 @@
         <button class="row" data-act="cl-repeat" data-id="${b.id}">
           <div class="row-main"><div class="row-title">${dayShort(b.day)}, ${hm(b.start)}</div><div class="row-sub">${esc(b.title)}</div></div>
           ${clientStatus(b)}</button>`).join('')}</div><p class="fine">${t('Нажмите на запись, чтобы записаться на то же самое.')}</p>` : '';
-    return `<section class="page">${head}${catCard(myNote())}${upcoming}${history}</section>`;
+    return `<section class="page">${head}${catCard(myNote())}${pawCard(m.paws)}${upcoming}${waitRows(m.waits)}${history}</section>`;
   }
 
   function myCard(b) {
@@ -1847,7 +2022,8 @@
     }
   }
 
-  function clStartWith(ids) {
+  function clStartWith(ids, photo = null) {
+    C.photo = photo;
     C.services = new Set(ids.filter((id) => S.boot.services.some((s) => s.id === id)));
     C.slots = null;
     C.day = null;
@@ -1877,6 +2053,7 @@
         </header>
         ${salonContacts()}
         ${details ? `<div class="group">${details}</div>` : ''}
+        ${S.boot.photos.length ? `<div class="sec-title">${t('Фото работ')}</div>${photoStrip()}` : ''}
         ${reviewsBlock()}
         <div class="sec-title">${t('График работы')}</div>
         <div class="peekbox">${peek()}<div class="group">${salonRows(s).map((r) => `<div class="row"><div class="row-main"><div class="row-title">${esc(r.days)}</div>${r.note ? `<div class="row-note">${esc(r.note)}</div>` : ''}</div>
@@ -2188,7 +2365,8 @@
       <div class="fold-body"><div>${linkSteps()}</div></div></div>`;
   // записи уже есть — одной строкой
   const linkRow = (link) => `<div class="group linkbox mini"><div class="pass">${passTop(link, `<button class="pass-round pass-copy" data-act="copy-link" aria-label="${t('Скопировать')}">${icon('copy', 'ic-sm')}</button>
-        <button class="pass-round pass-send" data-act="share-link" aria-label="${t('Отправить')}">${icon('share', 'ic-sm')}</button>`)}</div></div>`;
+        <button class="pass-round pass-send" data-act="share-link" aria-label="${t('Отправить')}">${icon('share', 'ic-sm')}</button>`)}
+      <button class="pass-story" data-act="story">${icon('window', 'ic-sm')}<span>${t('Свободные окошки для сторис')}</span>${icon('chevron', 'ic-sm')}</button></div></div>`;
 
   // кнопка на пару секунд отвечает галочкой
   let copiedTimer;
@@ -2263,6 +2441,9 @@
       ${linkCard(a.link)}<p class="fine">${t('Отправляйте её клиентам и поставьте в шапку профиля. По ней человек сразу записывается к вам.')}</p>
       <div class="group own menu">
         ${row('cabinet', 'data-kind="services"', 'scissors', t('Услуги и цены'), a.services.length)}
+        ${row('cabinet', 'data-kind="photos"', 'photo', t('Фото работ'), S.boot.photos.length || '')}
+        ${row('cabinet', 'data-kind="paws"', 'paw', t('Карта с лапками'), a.paws.active ? `−${a.paws.percent} %` : t('Выключена'))}
+        ${sub.state === 'over' ? '' : row('story', '', 'window', t('Картинка для сторис'))}
         ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'))}
         ${row('cabinet', 'data-kind="subscription"', 'wallet', t('Подписка'), until, sub.state === 'over' ? 'red' : '')}
         ${look}
@@ -2302,7 +2483,160 @@
       ${note ? `<p class="fine">${note}</p>` : ''}${button ? promoNote(sub.later_price) : ''}`;
   }
 
+  // карта с лапками: показываем так, как её увидит клиент; всё сохраняется сразу
+  function pawsBody() {
+    const p = S.boot.account.paws;
+    return `<div class="group"><div class="row"><div class="row-main"><div class="row-title">${t('Карта с лапками')}</div></div>
+          <label class="switch"><input type="checkbox" data-change="paws" id="pw-on" ${p.active ? 'checked' : ''}><span></span></label></div>
+        ${p.active ? pick(t('Сколько визитов'), 'pw-goal', options(p.goals, p.goal, String), 'data-change="paws"') + pick(t('Скидка'), 'pw-percent', options(p.percents, p.percent, (x) => `${x} %`), 'data-change="paws"') : ''}</div>
+      <p class="fine">${t('За каждый визит кошка ставит клиенту лапку. Когда карта заполнится, следующая запись сама станет дешевле. Визиты считаются с того дня, когда вы включили карту.')}</p>
+      ${p.active ? `<div class="sec-title">${t('Так видит клиент')}</div><div class="group pawcard">${pawMarks({ goal: p.goal, count: Math.max(1, p.goal - 2) })}<p>${pawText({ goal: p.goal, count: Math.max(1, p.goal - 2), percent: p.percent })}</p></div>` : ''}`;
+  }
+  async function savePaws() {
+    const p = S.boot.account.paws, now = { active: $('#pw-on').checked, goal: Number(($('#pw-goal') || {}).value) || p.goal, percent: Number(($('#pw-percent') || {}).value) || p.percent };
+    haptic.select();
+    S.boot.account.paws = { ...p, ...now };
+    setTimeout(refreshCabinet, 220);   // дать выключателю доехать
+    try {
+      await api('/account/paws', { method: 'PUT', body: now });
+      S.clients = null;
+      if (S.tab === 'cabinet') render();
+    } catch (e) { S.boot.account.paws = p; refreshCabinet(); handleError(e); }
+  }
+
+  // фото работ: уменьшаем прямо в телефоне. Заодно из снимка пропадает место съёмки
+  let sending = 0;
+  function photosBody() {
+    const list = S.boot.photos, room = S.boot.account.max_photos - list.length;
+    return `<div class="shotgrid">${room > 0 ? `<label class="shot add">${icon('plus')}<span>${t('Добавить')}</span><input type="file" accept="image/*" multiple data-change="add-photos"></label>` : ''}
+        ${'<div class="shot sk"></div>'.repeat(sending)}${list.map((x) => `<button class="shot" data-act="edit-photo" data-id="${x.id}"><img src="${x.url}" loading="lazy" alt=""></button>`).join('')}</div>
+      <p class="fine">${list.length ? t('Нажмите на фото, чтобы выбрать услугу или удалить его.') : t('Клиент листает ваши работы и нажимает «Хочу так же». Вы увидите в заявке, что ему понравилось.')}</p>`;
+  }
+  function shrink(file, side, limit) {
+    return new Promise((ok, fail) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      const end = (fn, x) => { URL.revokeObjectURL(url); fn(x); };
+      img.onerror = () => end(fail, new ApiError(t('Не получилось открыть картинку. Попробуйте другую.'), 0));
+      img.onload = () => {
+        const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.naturalWidth * k); canvas.height = Math.round(img.naturalHeight * k);
+        const g = canvas.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+        g.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const pack = (q) => canvas.toBlob((blob) => (blob && blob.size > limit && q > 0.4 ? pack(q - 0.14) : blob ? end(ok, blob) : end(fail, new ApiError(t('Не получилось открыть картинку. Попробуйте другую.'), 0))), 'image/jpeg', q);
+        pack(0.84);
+      };
+      img.src = url;
+    });
+  }
+  async function addPhotos(input) {
+    const files = [...input.files].slice(0, S.boot.account.max_photos - S.boot.photos.length);
+    if (!files.length || sending) return;
+    haptic.tap();
+    sending = files.length;
+    refreshCabinet();
+    let added = 0;
+    for (const file of files) {
+      try {
+        S.boot.photos = (await api('/account/photos', { method: 'POST', body: await shrink(file, 1080, 640 * 1024) })).photos;
+        added += 1;
+      } catch (e) { handleError(e); }
+      sending -= 1;
+      refreshCabinet();
+    }
+    if (added === files.length) { haptic.ok(); toast(t('Готово. Нажмите на фото и выберите услугу.')); }
+    if (S.tab === 'cabinet') render();
+  }
+  function editPhoto(id) {
+    haptic.tap();
+    const x = photoOf(id), list = S.boot.account.services;
+    if (!x) return;
+    const save = async (method, body, text) => {
+      try {
+        S.boot.photos = (await api(`/account/photos/${id}`, { method, body })).photos;
+        haptic.ok();
+        if (method === 'DELETE') closeSheet(sheet);
+        refreshCabinet();
+        if (S.tab === 'cabinet') render();
+        toast(text);
+      } catch (e) { handleError(e); }
+    };
+    const sheet = openSheet({
+      title: t('Фото'),
+      body: `<div class="viewer"><figure><img src="${x.url}" alt=""></figure></div>
+        <div class="group own">${pick(t('Услуга'), 'ph-svc', `<option value="">${t('Не выбрана')}</option>${options(list.map((s) => String(s.id)), x.service, (v) => list.find((s) => String(s.id) === v).title)}`)}</div>
+        <p class="fine">${t('Клиент нажмёт «Хочу так же», и эта услуга выберется сама.')}</p>
+        <div class="group own"><button class="row" id="ph-del"><div class="row-title red">${t('Удалить фото')}</div></button></div>`,
+    });
+    $('#ph-svc', sheet.el).addEventListener('change', (e) => save('PUT', { service: e.target.value || null }, t('Сохранено')));
+    $('#ph-del', sheet.el).addEventListener('click', async () => { if (await confirmDialog(t('Удалить это фото?'))) save('DELETE', null, t('Фото удалено')); });
+  }
+
+  // ── картинка «Свободные окошки» для сторис ────────────────────────────
+
+  const STORY_DAYS = 7;
+  // семь рабочих дней: где есть время — окошки, где нет — «всё занято». Короче самой быстрой услуги не показываем
+  function storyRows() {
+    const least = Math.min(...S.boot.services.map((s) => s.duration));
+    return S.days.filter((d) => d.day >= S.boot.today && d.hours && (d.free.length || (d.bookings.length && d.day > S.boot.today))).slice(0, STORY_DAYS).map((d) => ({
+      day: d.day, wd: WD()[weekday(d.day)], num: String(dayNum(d.day)),
+      slots: d.free.filter(([s, e]) => e - s >= least).map(([s, e]) => (e - s >= 2 * least && e - s >= 90 ? range(s, e) : hm(s))),
+    }));
+  }
+  const canShare = (file) => { try { return !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { return false; } };
+  async function openStory() {
+    haptic.tap();
+    if (!S.days.length || S.daysStale) await loadDays().catch(handleError);
+    const rows = storyRows(), free = rows.filter((r) => r.slots.length);
+    if (!free.length) return toast(rows.length ? t('На этой неделе всё занято. Показывать нечего!') : t('Сначала откройте рабочие дни в «Графике».'));
+    const LOOK_NAMES = { morning: t('Утро'), day: t('День##время суток'), evening: t('Вечер'), night: t('Ночь') };
+    const story = { look: window.ZScene.part(nowMin()), file: null };
+    const data = {
+      title: t('Свободные окошки'), name: S.boot.salon.name, dates: rows.length > 1 ? `${dmLong(rows[0].day)} – ${dmLong(rows[rows.length - 1].day)}` : dmLong(rows[0].day),
+      rows, busy: t('всё занято'), link: S.boot.account.link.replace('https://', ''), sign: t('Онлайн-запись в Telegram · Zabook'),
+    };
+    const sheet = openSheet({
+      title: t('Картинка для сторис'),
+      body: `<canvas class="story" width="1080" height="1920"></canvas><div class="seg">${window.ZStory.LOOKS.map((x) => `<button data-look="${x}">${LOOK_NAMES[x]}</button>`).join('')}</div>
+        <p class="fine">${t('В Instagram добавьте на картинку наклейку «Ссылка». Ваша ссылка скопируется сама, останется вставить.')}</p>`,
+    });
+    const canvas = $('.story', sheet.el);
+    const paint = async (look) => {
+      story.look = look;
+      $$('[data-look]', sheet.el).forEach((b) => b.classList.toggle('on', b.dataset.look === look));
+      try {
+        await window.ZStory.draw(canvas, look, data);
+        const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.9));
+        if (story.look !== look) return;
+        story.file = new File([blob], 'zabook.jpg', { type: 'image/jpeg' });
+        const share = canShare(story.file), tgStory = has('7.8');
+        const chat = `<button class="btn ${share ? 'soft' : 'primary'}" data-story="chat">${t('Прислать в чат')}</button>`, own = tgStory ? `<button class="btn soft" data-story="telegram">${t('История Telegram')}</button>` : '';
+        sheet.set('foot', `${share ? `<button class="btn primary" data-story="share">${icon('share', 'ic-sm')}${t('Поделиться')}</button>` : ''}<div class="btn-row story-acts">${share ? chat + own : own + chat}</div>`);
+      } catch (e) { handleError(e); }
+    };
+    sheet.el.addEventListener('click', (e) => {
+      const look = e.target.closest('[data-look]'), act = e.target.closest('[data-story]');
+      if (look) { haptic.select(); paint(look.dataset.look); }
+      if (act) sendStory(act, story.file);
+    });
+    paint(story.look);
+  }
+  async function sendStory(btn, file) {
+    const how = btn.dataset.story;
+    copyText(S.boot.account.link).catch(() => {});   // сразу по нажатию: позже телефон не разрешит
+    btn.classList.add('loading');
+    try {
+      if (how === 'share') await navigator.share({ files: [file] });
+      else if (how === 'chat') { await api('/account/story?to=chat', { method: 'POST', body: file }); toast(t('Картинка ждёт вас в чате с ботом')); }
+      else tg.shareToStory((await api('/account/story', { method: 'POST', body: file })).url, { text: S.boot.account.link });
+      haptic.ok();
+    } catch (e) { if (e.name !== 'AbortError') handleError(e instanceof ApiError ? e : new ApiError(t('Не получилось. Нажмите «Прислать в чат».'), 0)); }
+    btn.classList.remove('loading');
+  }
+
   const CABINET = {
+    photos: [() => t('Фото работ'), photosBody],
+    paws: [() => t('Карта с лапками'), pawsBody],
     services: [() => t('Услуги и цены'), servicesBody],
     subscription: [() => t('Подписка'), () => subscriptionBlock(S.boot.account.subscription)],
   };
@@ -2649,6 +2983,8 @@
     'cabinet': (el) => openCabinet(el.dataset.kind),
     'all-requests': () => { S.allRequests = true; haptic.tap(); render(); },
     'profile-edit': () => openProfile(),
+    'story': () => openStory(),
+    'edit-photo': (el) => editPhoto(Number(el.dataset.id)),
     'svc-edit': (el) => editAccountService(Number(el.dataset.id)),
     'subscribe': (el) => subscribe(el),
     'share-link': () => shareLink(),
@@ -2681,6 +3017,12 @@
       $$('.dchip', $('#strip')).forEach((c) => c.classList.toggle('sel', c.dataset.day === C.day));
       $('#cl-day').innerHTML = clDayTimes(C.slots.days.find((x) => x.day === C.day));
     },
+    'cl-wait': (el) => clWait(el),
+    'cl-unwait': (el) => clUnwait(el),
+    'open-photo': (el) => openPhotos(Number(el.dataset.id)),
+    'view-photo': (el) => viewPhoto(el.dataset.url),
+    'want-photo': (el) => wantPhoto(Number(el.dataset.id)),
+    'drop-wish': () => { haptic.select(); C.photo = null; render(); },
     'cl-time': (el) => openClientConfirm(Number(el.dataset.start)),
     'cl-send': (el) => clSend(el),
     'cl-cancel': (el) => clCancel(Number(el.dataset.id), el),
@@ -2758,6 +3100,8 @@
   };
 
   const CHANGES = {
+    'paws': () => savePaws(),
+    'add-photos': (el) => addPhotos(el),
     'brk-wd': () => breakFillStarts(),
     'brk-s': (el) => breakFillEnds(breakDay(), Number(el.value), Number(el.value) + 60),
     'brk-e': () => breakUpdateFoot(),

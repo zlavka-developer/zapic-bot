@@ -556,6 +556,10 @@ def test_mini_app_files_agree():
     air = re.search(r"(?ms)^  Object\.assign\(C, \{ air: \{\n(.*?)^  \} \}\);", scene)[1]
     assert re.findall(r"(?m)^    (\w+): \{ sky:.* ball: .* basket: .* tint: ", air) == ["morning", "day", "evening", "night"]
     assert "scene: 'air'" in js and all(f"@keyframes {k} " in css for k in ("craft-fly", "cat-leap", "rider-head", "rider-paws"))
+    # картинка для сторис: свой вид для каждого времени суток, файл подключён раньше приложения
+    story, page = (WEBAPP_DIR / "story.js").read_text(), (WEBAPP_DIR / "index.html").read_text()
+    assert re.findall(r"(?m)^    (\w+): \{ wall:", story) == ["morning", "day", "evening", "night"]
+    assert 0 < page.index("/static/story.js") < page.index("/static/app.js")
     keys = {k.replace("\\'", "'") for k in re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", js)}
     uk, en = i18n[:i18n.index("  en: {")], i18n[i18n.index("  en: {"):]
     for catalog in (uk, en):

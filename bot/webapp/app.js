@@ -2015,7 +2015,7 @@
     if (sub.state === 'over') return html;
     // пока записей нет — подробно, что делать со ссылкой; потом одной строкой, но всегда на виду
     const started = S.days.some((d) => d.bookings.length) || S.boot.stats.pending;
-    return html + (started ? linkRow(a.link) : `<div class="sec-title">${t('Ссылка для клиентов')}</div>${linkCard(a.link, true)}`);
+    return html + (started ? linkRow(a.link) : `<div class="sec-title">${t('Ссылка для клиентов')}</div>${linkCard(a.link, foldedSteps())}`);
   }
 
   function shareLink() {
@@ -2025,10 +2025,22 @@
   }
 
   const bare = (link) => esc(link.replace('https://', ''));
-  // ссылка крупно: нажали — скопировалась; how — ещё и три шага, что с ней делать
-  const linkCard = (link, how) => `<div class="group pad linkbox">
-      ${how ? steps([t('Скопируйте ссылку и отправьте клиенту: в Instagram, WhatsApp или Telegram'), t('Клиент сам выберет услугу и время'), t('Заявка придёт сюда и в бот. Нажмите «Подтвердить»')])
-        : `<p class="link-say">${t('Отправляйте её клиентам и поставьте в шапку профиля. По ней человек сразу записывается к вам.')}</p>`}
+  // три шага, что делать со ссылкой; кто уже запомнил — сворачивает стрелкой, и так остаётся
+  const linkSteps = () => steps([t('Скопируйте ссылку и отправьте клиенту: в Instagram, WhatsApp или Telegram'), t('Клиент сам выберет услугу и время'), t('Заявка придёт сюда и в бот. Нажмите «Подтвердить»')]);
+  let howOpen = true;
+  try { howOpen = localStorage.getItem('how') !== 'closed'; } catch (e) { /* хранилище закрыто */ }
+  const foldedSteps = () => `<button class="fold" data-act="toggle-how" aria-expanded="${howOpen}">${t('Как пользоваться ссылкой')}<span class="chev">${icon('chevron', 'ic-sm')}</span></button>
+      <div class="fold-body"><div>${linkSteps()}</div></div>`;
+  function toggleHow(el) {
+    haptic.tap();
+    howOpen = !howOpen;
+    el.setAttribute('aria-expanded', howOpen);   // без перерисовки экрана: карточка складывается плавно
+    try { localStorage.setItem('how', howOpen ? 'open' : 'closed'); } catch (e) { /* хранилище закрыто */ }
+  }
+
+  // ссылка крупно: нажали — скопировалась; над ней — зачем она
+  const linkCard = (link, about) => `<div class="group pad linkbox">
+      ${about}
       <button class="link-url" data-act="copy-link">${icon('link', 'ic-sm')}<span>${bare(link).replace(/start=(.+)$/, 'start=<span>$1</span>')}</span></button>
       <div class="btn-row"><button class="btn sm primary" data-act="copy-link">${icon('copy', 'ic-sm')}${t('Скопировать')}</button>
       <button class="btn sm soft" data-act="share-link">${icon('share', 'ic-sm')}${t('Отправить')}</button></div></div>`;
@@ -2053,7 +2065,7 @@
     const sub = a.subscription;
     const until = { free: t('Бесплатно'), over: t('Закончилась') }[sub.state] || t('до {date}', { date: dm(sub.until) });
     return `<section class="page"><header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Кабинет')}</h1></header>
-      <div class="sec-title first">${t('Ссылка для клиентов')}</div>${linkCard(a.link)}
+      <div class="sec-title first">${t('Ссылка для клиентов')}</div>${linkCard(a.link, `<p class="link-say">${t('Отправляйте её клиентам и поставьте в шапку профиля. По ней человек сразу записывается к вам.')}</p>`)}
       <div class="group own menu">
         ${row('cabinet', 'data-kind="services"', 'scissors', t('Услуги и цены'), a.services.length)}
         ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'))}
@@ -2359,7 +2371,7 @@
   function viewWizardDone() {
     return `<section class="page wiz"><div class="done big"><div class="done-ic">${glyph('check')}</div>
         <h3>${t('Кабинет готов')}</h3><p>${t('Осталось отправить клиентам вашу ссылку.')}</p></div>
-        ${linkCard(W.link, true)}
+        ${linkCard(W.link, linkSteps())}
       </section>
       <div class="cta-bar show wiz-cta"><button class="btn soft" data-act="wiz-finish">${t('Открыть кабинет')}</button></div>`;
   }
@@ -2428,6 +2440,7 @@
     'settings': () => openSettings(),
     'set-lang': (el) => setLanguage(el.dataset.lang, el),
     'wake-cat': (el) => wakeCat(el),
+    'toggle-how': (el) => toggleHow(el),
     'set-mode': (el) => chooseLook({ mode: el.dataset.id }),
     'set-color': (el) => chooseLook({ color: el.dataset.color }),
     'own-color': () => { haptic.tap(); paletteOpen = !$('#pal'); $('.colors').outerHTML = colorPicker(); },

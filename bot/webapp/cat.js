@@ -21,9 +21,10 @@
   const lids = `<path d="M264 748C296 792 382 806 432 776M676 748C644 792 558 806 508 776M284 772L262 786M318 791L304 810M656 772L678 786M622 791L636 810" fill="none" stroke="${INK}" stroke-width="13" stroke-linecap="round"/>`;
 
   // глаза есть и открытые, и закрытые: какие видно, решает класс sleep / awake у карточки (app.css)
-  const cat = () => `<svg class="cat" viewBox="0 0 834 716" aria-hidden="true"><defs>
+  // рамка с запасом под поднятый хвост: Safari обрезает анимацию, которая вышла за рамку
+  const cat = () => `<svg class="cat" viewBox="0 0 900 740" aria-hidden="true"><defs>
       <linearGradient id="c-blue" gradientUnits="userSpaceOnUse" x1="0" y1="716" x2="0" y2="820"><stop offset="0" stop-color="#5596e6"/><stop offset="0.45" stop-color="#78c6fb"/><stop offset="1" stop-color="#b2ecfe"/></linearGradient>
-      <clipPath id="c-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="c-iris1"><path d="${IRIS[1]}"/></clipPath></defs><g transform="translate(-228 -336)">
+      <clipPath id="c-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="c-iris1"><path d="${IRIS[1]}"/></clipPath></defs><g transform="translate(-212 -312)">
     <g class="c-body">${tail(edge(TAIL))}${edge(BODY)}${tail(fill(TAIL))}${fill(BODY)}</g>
     <g class="c-head"><g class="c-nod">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/><g class="c-open">${eye(0, 354)}${eye(1, 586)}</g><g class="c-lids">${lids}</g></g></g>
   </g></svg>`;

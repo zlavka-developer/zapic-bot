@@ -510,12 +510,12 @@ button.cw { transition: transform 0.2s; }
 .sleep .cw-big { font-size: 19px; line-height: 25px; letter-spacing: -0.2px; }
 .soon .cw-big { color: var(--hot); }
 /* кошка крупная, хвост выглядывает за край карточки */
-.cw-cat { position: absolute; right: 2px; bottom: 14px; width: 159px; pointer-events: none; }
+.cw-cat { position: absolute; right: -7.5px; bottom: 14px; width: 171.6px; pointer-events: none; }
 .cw-cat svg { display: block; width: 100%; overflow: visible; }
 .c-fur { fill: var(--fur); }
 .c-edge { stroke: var(--edge); }
 .cat g { transform-box: view-box; }
-.cw-cat::after { content: ""; position: absolute; left: 20%; right: 14%; bottom: -4px; height: 9px; border-radius: 50%; background: rgba(var(--shade), 0.24); z-index: -1; }
+.cw-cat::after { content: ""; position: absolute; left: 20.3%; right: 18.5%; bottom: -4px; height: 9px; border-radius: 50%; background: rgba(var(--shade), 0.24); z-index: -1; }
 .c-tail { transform-origin: 906px 652px; animation: cat-tail 3.4s ease-in-out infinite; }
 .c-body { transform-origin: 650px 1040px; animation: cat-breath 4.2s ease-in-out infinite; }
 .c-head { transform-origin: 560px 760px; animation: cat-head 7s ease-in-out infinite; }
@@ -635,6 +635,17 @@ button.cw { transition: transform 0.2s; }
 .link-url:active { opacity: 0.6; }
 .linkrow { margin-top: 16px; }
 .linkrow .btn { width: auto; flex: none; height: 36px; padding: 0 14px; font-size: 15px; }
+/* шаги под стрелкой: свернул — остались ссылка и кнопки */
+.fold { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: calc(100% + 32px); min-height: 44px; margin: -8px -16px 0; padding: 0 16px; font-size: 16px; line-height: 22px; font-weight: 600; }
+.fold:active { opacity: 0.5; }
+.fold .chev { margin: 0; color: var(--accent); }
+.fold .chev .ic { transform: rotate(90deg); transition: transform 0.3s var(--ease); }
+.fold[aria-expanded="true"] .chev .ic { transform: rotate(-90deg); }
+.fold-body { display: grid; grid-template-rows: 0fr; margin-bottom: 4px; transition: grid-template-rows 0.3s var(--ease); }
+.fold-body > div { min-height: 0; overflow: hidden; visibility: hidden; transition: visibility 0.3s; }
+.fold[aria-expanded="true"] + .fold-body { grid-template-rows: 1fr; margin-bottom: 0; }
+.fold[aria-expanded="true"] + .fold-body > div { visibility: visible; }
+.fold-body .steps { padding-top: 6px; }
 .steps { margin: 0 0 16px; padding: 0; list-style: none; counter-reset: s; }
 .steps li { position: relative; min-height: 28px; padding: 3px 0 3px 40px; font-size: 16px; line-height: 22px; counter-increment: s; }
 .steps li + li { margin-top: 10px; }
@@ -698,7 +709,7 @@ button.cw { transition: transform 0.2s; }
   .sum b { font-size: 19px; }
   .cw { height: 126px; }
   .cw-text { left: 15px; right: 138px; }
-  .cw-cat { width: 143px; right: 0; bottom: 13px; }
+  .cw-cat { width: 154.3px; right: -8.6px; bottom: 13px; }
   .cw-big { font-size: 20px; line-height: 24px; }
   .cw-big.left { font-size: 25px; line-height: 30px; }
   .sleep .cw-big { font-size: 17px; line-height: 22px; }

@@ -45,10 +45,7 @@ WEBAPP_DIR = Path(__file__).parent / "webapp"
 INIT_DATA_MAX_AGE = 24 * 3600
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ALL_STATUSES = ("pending", "confirmed", "declined", "cancelled")
-# темы мини-приложения: цвета — в app.css, названия — в app.js
-THEMES = ("blue", "graphite", "sage", "sea", "rose", "cherry", "coffee", "lavender",
-          "glass-amethyst", "glass-ocean", "glass-sunset", "glass-aurora")
-THEME_MODES = ("auto", "light", "dark")
+THEME_MODES = ("light", "dark")   # тема одна, выбирают только светлую или тёмную
 
 
 class ApiError(Exception):
@@ -350,11 +347,9 @@ def tz_json(tz) -> dict:
 
 
 async def _look(ctx: Ctx) -> dict | None:
-    """Тема, которую человек выбрал себе. None — ещё не выбирал."""
-    theme, mode = await ctx.db.get_look(ctx.uid)
-    if theme is None and mode is None:
-        return None
-    return {"theme": theme if theme in THEMES else THEMES[0], "mode": mode if mode in THEME_MODES else THEME_MODES[0]}
+    """Светлая или тёмная: что человек выбрал себе. None — ещё не выбирал, тогда как в Telegram."""
+    mode = await ctx.db.get_theme_mode(ctx.uid)
+    return {"mode": mode} if mode in THEME_MODES else None
 
 
 async def api_settings(request: web.Request) -> web.Response:
@@ -362,11 +357,11 @@ async def api_settings(request: web.Request) -> web.Response:
     ctx = _ctx(request)
     body = await _body(request)
     lang, tz_id = body.get("lang"), body.get("tz")
-    theme, mode = body.get("theme"), body.get("mode")
-    if theme is not None or mode is not None:
-        if (theme is not None and theme not in THEMES) or (mode is not None and mode not in THEME_MODES):
+    mode = body.get("mode")
+    if mode is not None:
+        if mode not in THEME_MODES:
             raise ApiError(400, _("Такой темы нет"))
-        await ctx.db.set_look(ctx.uid, theme, mode)
+        await ctx.db.set_theme_mode(ctx.uid, mode)
     if lang is not None:
         if lang not in LANGS:
             raise ApiError(400, _("Такого языка нет"))

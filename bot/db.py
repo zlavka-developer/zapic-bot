@@ -25,8 +25,7 @@ CREATE TABLE IF NOT EXISTS users (
     lang        TEXT,                        -- ru / uk / en: выбранный язык (NULL — по языку Telegram)
     tg_lang     TEXT,                        -- язык по настройке Telegram: им пишем, пока человек не выбрал сам
     no_return   INTEGER NOT NULL DEFAULT 0,  -- 1: попросил не напоминать «пора снова к мастеру»
-    theme       TEXT,                        -- цветовая тема мини-приложения (NULL — обычная)
-    theme_mode  TEXT                         -- auto / light / dark
+    theme_mode  TEXT                         -- мини-приложение: light / dark (NULL — как в Telegram)
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
@@ -316,9 +315,8 @@ class Database:
             await self.conn.execute("ALTER TABLE users ADD COLUMN tg_lang TEXT")
         if "no_return" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN no_return INTEGER NOT NULL DEFAULT 0")
-        for column in ("theme", "theme_mode"):
-            if column not in columns:
-                await self.conn.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
+        if "theme_mode" not in columns:
+            await self.conn.execute("ALTER TABLE users ADD COLUMN theme_mode TEXT")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -383,19 +381,17 @@ class Database:
             (user_id, lang, utc_now_iso()),
         )
 
-    async def get_look(self, user_id: int) -> tuple[str | None, str | None]:
-        """(тема, режим) мини-приложения; None — человек ещё не выбирал."""
-        async with self.conn.execute("SELECT theme, theme_mode FROM users WHERE user_id=?", (user_id,)) as cur:
+    async def get_theme_mode(self, user_id: int) -> str | None:
+        """Светлая (light) или тёмная (dark) тема мини-приложения; None — человек ещё не выбирал."""
+        async with self.conn.execute("SELECT theme_mode FROM users WHERE user_id=?", (user_id,)) as cur:
             row = await cur.fetchone()
-        return (row[0], row[1]) if row else (None, None)
+        return row[0] if row else None
 
-    async def set_look(self, user_id: int, theme: str | None = None, mode: str | None = None) -> None:
-        """Меняет только то, что передали."""
+    async def set_theme_mode(self, user_id: int, mode: str) -> None:
         await self.conn.execute(
-            """INSERT INTO users(user_id, theme, theme_mode, created_at) VALUES (?, ?, ?, ?)
-               ON CONFLICT(user_id) DO UPDATE SET theme=COALESCE(excluded.theme, theme),
-                                                  theme_mode=COALESCE(excluded.theme_mode, theme_mode)""",
-            (user_id, theme, mode, utc_now_iso()),
+            """INSERT INTO users(user_id, theme_mode, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET theme_mode=excluded.theme_mode""",
+            (user_id, mode, utc_now_iso()),
         )
 
     async def get_tz(self, owner_id: int) -> str | None:

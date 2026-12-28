@@ -14,7 +14,7 @@ from aiohttp.test_utils import TestClient
 
 from bot.salon import SALON
 from bot.ui import today
-from bot.web import THEMES, WEBAPP_DIR
+from bot.web import WEBAPP_DIR
 from tests.conftest import MASTER_ID
 from tests.test_flow import book, start_as_client
 
@@ -450,26 +450,25 @@ async def test_unanswered_request_in_chat(env, client, master):
 
 
 async def test_theme_is_personal(env, web):
-    """Тему каждый выбирает себе; неизвестную не принимаем, а выбранная одна часть не стирает другую."""
-    token = env["settings"].bot_token
+    """Светлую или тёмную каждый выбирает себе; пока не выбрал — как в Telegram, другого не принимаем."""
+    token, db = env["settings"].bot_token, env["db"]
     http = await web()
     anna, ira = Api(http, token, 42), Api(http, token, 43)
     assert (await anna.get("/bootstrap"))["look"] is None
-    await anna.put("/settings", {"theme": "rose"})
-    data = await anna.put("/settings", {"mode": "dark"})
-    assert data["look"] == {"theme": "rose", "mode": "dark"}
-    assert (await anna.get("/bootstrap"))["look"] == {"theme": "rose", "mode": "dark"}
+    assert (await anna.put("/settings", {"mode": "dark"}))["look"] == {"mode": "dark"}
+    assert (await anna.put("/settings", {"mode": "light"}))["look"] == {"mode": "light"}
+    assert (await anna.get("/bootstrap"))["look"] == {"mode": "light"}
     assert (await ira.get("/bootstrap"))["look"] is None
-    await anna.put("/settings", {"theme": "neon"}, status=400)
+    await anna.put("/settings", {"mode": "auto"}, status=400)
     await anna.put("/settings", {"mode": ["dark"]}, status=400)
+    await db.set_theme_mode(42, "auto")   # так записывала прошлая версия
+    assert (await anna.get("/bootstrap"))["look"] is None
 
 
 def test_mini_app_files_agree():
-    """Темы сервера есть в стилях и в списке выбора, а у каждого текста есть перевод."""
+    """Тема одна, светлая и тёмная; у каждого пейзажа есть краски, а у каждого текста — перевод."""
     css, js, i18n = ((WEBAPP_DIR / f).read_text() for f in ("app.css", "app.js", "i18n.js"))
-    for theme in THEMES:
-        assert f"['{theme}', () =>" in js
-        assert theme == "blue" or css.count(f'[data-theme="{theme}"]') == 2, theme
+    assert "data-theme" not in css + js and all(f'[data-scheme="{mode}"]' in css for mode in ("light", "dark"))
     assert css.count(".cw {") >= 1 and "window.ZCat" in (WEBAPP_DIR / "cat.js").read_text() and "/static/cat.js" in (WEBAPP_DIR / "index.html").read_text()
     # пейзажи виджета: у каждого места есть рисунок и краски на утро, день, вечер и ночь
     scene = (WEBAPP_DIR / "scene.js").read_text()

@@ -168,25 +168,21 @@
   }
 
   // Оформление человек выбирает в настройках; копия лежит на телефоне, чтобы экран не мигал при запуске
-  const THEMES = [['blue', () => t('Синий')], ['graphite', () => t('Графит')], ['sage', () => t('Шалфей')], ['sea', () => t('Море')],
-    ['rose', () => t('Роза')], ['cherry', () => t('Вишня')], ['coffee', () => t('Кофе')], ['lavender', () => t('Лаванда')]];
-  // «стекло»: цветное свечение, прозрачные карточки и переливы
-  const GLASS_THEMES = [['glass-amethyst', () => t('Аметист')], ['glass-ocean', () => t('Океан')], ['glass-sunset', () => t('Закат')], ['glass-aurora', () => t('Аврора')]];
-  const LOOK = { theme: 'blue', mode: 'auto' };
-  try { Object.assign(LOOK, JSON.parse(localStorage.getItem('look') || '{}')); } catch (e) { /* хранилище закрыто */ }
+  const LOOK = { mode: '' };   // light или dark; пусто — ещё не выбирали, тогда как в Telegram
+  try { keepScheme(JSON.parse(localStorage.getItem('look') || '{}').mode); } catch (e) { /* хранилище закрыто */ }
 
+  function keepScheme(mode) { if (mode === 'light' || mode === 'dark') LOOK.mode = mode; }
   const systemScheme = () => (tg && tg.colorScheme) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  const currentScheme = () => (LOOK.mode === 'auto' ? systemScheme() : LOOK.mode);
+  const currentScheme = () => LOOK.mode || systemScheme();
 
   function setLook(look) {
-    Object.assign(LOOK, look);
+    keepScheme(look.mode);
     try { localStorage.setItem('look', JSON.stringify(LOOK)); } catch (e) { /* хранилище закрыто */ }
     applyTheme();
   }
 
   function applyTheme() {
     const root = document.documentElement;
-    root.dataset.theme = LOOK.theme;
     root.dataset.scheme = currentScheme();
     // слабый Android (Telegram пишет это в User-Agent) или «Понижение прозрачности» — без размытия
     if (/Telegram-Android[^)]*;\s*LOW\)/.test(navigator.userAgent) || matchMedia('(prefers-reduced-transparency: reduce)').matches) root.dataset.glass = 'off';
@@ -1765,15 +1761,12 @@
     return html;
   }
 
-  // темы: маленький экран в каждом цвете, под ними — светлая, тёмная или как в телефоне
+  // тема одна, выбор простой: светлая или тёмная
   function themePicker() {
-    const modes = [['auto', t('Авто')], ['light', t('Светлая')], ['dark', t('Тёмная')]];
-    const grid = (title, list) => `<div class="th-kind">${title}</div><div class="th-grid">${list.map(([id, name]) => `
-        <button class="th ${id === LOOK.theme ? 'on' : ''}" data-act="set-theme" data-id="${id}" aria-pressed="${id === LOOK.theme}">
-          <span class="th-pic" data-theme="${id}" data-scheme="${currentScheme()}"><b></b><i></i><i></i><em></em></span>
-          <span class="th-name">${name()}</span></button>`).join('')}</div>`;
-    return `<div class="group themes">${grid(t('Строгие'), THEMES)}${grid(t('Стекло'), GLASS_THEMES)}
-        <div class="seg" role="group">${modes.map(([id, name]) => `<button class="${id === LOOK.mode ? 'on' : ''}" data-act="set-mode" data-id="${id}" aria-pressed="${id === LOOK.mode}">${name}</button>`).join('')}</div></div>`;
+    return `<div class="group themes" role="group">${[['light', t('Светлая')], ['dark', t('Тёмная')]].map(([id, name]) => `
+        <button class="th ${id === currentScheme() ? 'on' : ''}" data-act="set-mode" data-id="${id}" aria-pressed="${id === currentScheme()}">
+          <span class="th-pic" data-scheme="${id}"><b></b><i></i><i></i><em></em></span>
+          <span class="th-name">${name}</span></button>`).join('')}</div>`;
   }
 
   // меняем сразу, на сервер сохраняем следом — чтобы тема была той же и на другом телефоне
@@ -2331,7 +2324,6 @@
     'open-link': (el) => openLink(el.dataset.url),
     'settings': () => openSettings(),
     'set-lang': (el) => setLanguage(el.dataset.lang, el),
-    'set-theme': (el) => chooseLook({ theme: el.dataset.id }),
     'set-mode': (el) => chooseLook({ mode: el.dataset.id }),
     // аккаунт мастера
     'place': (el) => openPlace(/^\d+$/.test(el.dataset.to) ? Number(el.dataset.to) : el.dataset.to),

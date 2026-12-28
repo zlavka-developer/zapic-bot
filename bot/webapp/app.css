@@ -582,22 +582,20 @@ button.cw:active { transform: scale(0.985); }
 button.cw { transition: transform 0.2s; }
 [data-scheme="dark"] .cw { background: radial-gradient(circle at 79% 60%, #87919c 0, #5d6670 28%, #3a414a 62%, #2d333a 100%); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
 .cw-bg { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
-.cw-bg svg { position: absolute; fill: #12161b; opacity: 0.17; transform: rotate(var(--r)); animation: cw-float 7s ease-in-out infinite; }
+.cw-bg svg { position: absolute; fill: currentColor; color: #12161b; opacity: 0.18; transform: rotate(var(--r)); animation: cw-float 7s ease-in-out infinite; }
 .cw-text { position: absolute; left: 18px; right: 158px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; }
 .cw-top { font-size: 14px; line-height: 18px; font-weight: 500; color: rgba(255, 255, 255, 0.86); }
 .cw-big { margin: 3px 0 5px; font-size: 23px; line-height: 28px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .cw-big.left { font-size: 29px; line-height: 35px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cw-sub { font-size: 14px; line-height: 18px; color: rgba(255, 255, 255, 0.86); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .soon .cw-big { color: #a9f7e8; }
-.cw-cat { position: absolute; right: 4px; bottom: 0; width: 152px; pointer-events: none; }
+.cw-cat { position: absolute; right: 6px; bottom: 0; width: 146px; pointer-events: none; }
 .cw-cat svg { display: block; width: 100%; overflow: visible; }
-.c-halo { display: none; }
-[data-scheme="dark"] .c-halo { display: inline; }
 .cat g { transform-box: view-box; }
-.c-tail { transform-origin: 170px 228px; animation: cat-tail 3.2s ease-in-out infinite; }
-.c-head { transform-origin: 120px 200px; animation: cat-head 6.5s ease-in-out infinite; }
+.c-tail { transform-origin: 164px 226px; animation: cat-tail 3.2s ease-in-out infinite; }
+.c-head { transform-origin: 120px 172px; animation: cat-head 6.5s ease-in-out infinite; }
 .cat .c-eye { transform-box: fill-box; transform-origin: 50% 55%; animation: cat-blink 5.2s linear infinite; }
-.c-ear { transform-origin: 56px 114px; animation: cat-ear 7.5s ease-in-out infinite; }
+.c-ear { transform-origin: 74px 84px; animation: cat-ear 7.5s ease-in-out infinite; }
 .c-ear.r { animation-delay: -3.1s; }
 .sleep .c-tail { animation-duration: 7s; }
 .sleep .c-head { animation-name: cat-sleep; animation-duration: 4.5s; }
@@ -775,7 +773,7 @@ button.cw { transition: transform 0.2s; }
   .sum b { font-size: 19px; }
   .cw { height: 126px; }
   .cw-text { left: 15px; right: 136px; }
-  .cw-cat { width: 136px; right: 0; }
+  .cw-cat { width: 132px; right: 1px; }
   .cw-big { font-size: 20px; line-height: 24px; }
   .cw-big.left { font-size: 25px; line-height: 30px; }
   .cw-top, .cw-sub { font-size: 13px; line-height: 17px; }

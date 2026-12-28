@@ -538,6 +538,7 @@
       return refreshTab(tab);
     }
     if (tab === 'home') jumpAgain();
+    if (tab === 'book') takeOff(250);
     S.tab = tab;
     haptic.select();
     renderTabbar();
@@ -637,6 +638,7 @@
     S.boot.role = mode;
     S.mode = mode;
     S.tab = MODES[mode].first;
+    if (mode === 'client') takeOff(500);
     document.documentElement.dataset.mode = mode;
     while (stack.length) closeSheet();
     renderTabbar();
@@ -829,7 +831,7 @@
   // у клиента без записи кошка спит: запишется — проснётся
   const myNote = () => (S.my ? visitNote(S.my.upcoming, true)
     || { sleep: true, top: S.my.history.length ? t('Предстоящих визитов нет') : t('Записей пока нет'), big: t('Кошка спит'), sub: t('Запишитесь, и она проснётся') } : null);
-  const bookNote = () => ({ top: `<span class="cw-hello">${hello()}</span>`, big: t('Выберите услугу'), sub: t('Можно сразу несколько') });
+  const bookNote = () => ({ scene: 'air', top: `<span class="cw-hello">${hello()}</span>`, big: t('Выберите услугу'), sub: t('Можно сразу несколько') });
   const noClientsNote = () => ({ top: t('Клиентов пока нет'), big: t('Кошка ждёт первого'), sub: t('Отправьте ссылку, и он появится здесь') });
   function hello() {
     const name = esc(S.boot.user.first_name), min = sceneMin(), part = window.ZScene.part(min);
@@ -867,12 +869,35 @@
     if (!n) return '';
     const link = S.mode === 'master' && n.b;
     const tag = link ? 'button' : 'div';
-    const Z = window.ZScene, name = n.kind || Z.scene(S.boot.today), time = Z.part(sceneMin());
+    const Z = window.ZScene, name = n.kind || n.scene || Z.scene(S.boot.today), time = Z.part(sceneMin());
     const awake = n.sleep && Date.now() < awakeTill;
-    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${awake ? ' awake' : ''}${n.soon ? ' soon' : ''}${n.kind ? ` ${n.kind}` : ''}" ${n.once ? '' : 'id="cw"'} data-kind="${n.kind || ''}" data-scene="${name}" data-time="${time}" ${link ? `data-act="${n.kind === 'alert' ? 'open-cancelled' : 'open-booking'}" data-id="${n.b.id}"` : n.sleep ? 'data-act="wake-cat"' : ''}>
-        ${Z.html(name, time)}<span class="cw-cat${hops(n)}">${window.ZCat.cat()}</span>${Z.front(name, time)}
+    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${awake ? ' awake' : ''}${n.soon ? ' soon' : ''}${n.kind ? ` ${n.kind}` : ''}${n.scene === 'air' ? ` air${flying()}` : ''}" ${n.once ? '' : 'id="cw"'} data-kind="${n.kind || ''}" data-scene="${name}" data-time="${time}" ${link ? `data-act="${n.kind === 'alert' ? 'open-cancelled' : 'open-booking'}" data-id="${n.b.id}"` : n.sleep ? 'data-act="wake-cat"' : n.scene === 'air' ? 'data-act="fly"' : ''}>
+        ${Z.html(name, time)}${n.scene === 'air' ? `<span class="craft"><span class="craft-in">${Z.balloon(time)}<span class="craft-cat">${window.ZCat.peek()}</span></span></span>` : ''}<span class="cw-cat${hops(n)}">${window.ZCat.cat()}</span>${Z.front(name, time)}
         <span class="cw-text" ${n.once ? '' : 'id="cw-text"'}>${noteText(n)}</span></${tag}>`;
   }
+  // Экран записи у клиента: кошка спускается на воздушном шаре, садится на облако и выпрыгивает из корзинки.
+  // Летит, когда открыли вкладку или нажали на карточку; перерисовка экрана полёт не сбивает, а продолжает
+  const FLIGHT = 5000;
+  let flight = 0;
+  const inFlight = () => Date.now() - flight < FLIGHT;
+  const takeOff = (wait = 0) => { flight = Date.now() + wait; };
+  const flying = () => (inFlight() ? ` fly" style="--late:${flight - Date.now()}ms` : '');
+  function flyAgain(card) {
+    if (inFlight()) return;
+    haptic.tap();
+    takeOff();
+    card.style.setProperty('--late', '0ms');
+    $('.cw-cat', card).classList.remove('hop');
+    replay(card, 'fly');
+  }
+  // подпрыгнуть от радости; пока летит — не мешаем
+  function hopCat() {
+    const card = $('#cw');
+    if (!card || inFlight()) return;
+    card.classList.remove('fly');
+    replay($('.cw-cat', card), 'hop');
+  }
+
   const replay = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
   // кошка выглядывает из-за карточки; нажали — прячется и снова показывается
   const peek = () => `<button class="peek" data-act="peek" tabindex="-1" aria-hidden="true">${window.ZCat.peek()}</button>`;
@@ -1578,7 +1603,7 @@
         return toast(t('Столько услуг не поместится в один визит'), 'error');
       }
       C.services.add(s.id);
-      replay($('.cw-cat'), 'hop');
+      hopCat();
     }
     C.slots = null;
     el.classList.toggle('sel', C.services.has(s.id));
@@ -2610,6 +2635,7 @@
     'settings': () => openSettings(),
     'set-lang': (el) => setLanguage(el.dataset.lang, el),
     'wake-cat': (el) => wakeCat(el),
+    'fly': (el) => flyAgain(el),
     'peek': (el) => { haptic.tap(); replay(el, 'duck'); },
     'toggle-how': (el) => toggleHow(el),
     'open-week': () => openWeek(),

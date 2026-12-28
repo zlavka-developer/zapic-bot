@@ -552,6 +552,10 @@ def test_mini_app_files_agree():
         block = re.search(rf"(?ms)^    {place}: \{{\n(.*?)^    \}},", paints)[1]
         assert re.findall(r"(?m)^      (\w+): \{ sky:", block) == ["morning", "day", "evening", "night"], place
         assert re.search(rf"(?m)^    {place}: \(c, time\) =>", drawings), place
+    # небо с воздушным шаром на экране записи: тоже четыре времени суток
+    air = re.search(r"(?ms)^  Object\.assign\(C, \{ air: \{\n(.*?)^  \} \}\);", scene)[1]
+    assert re.findall(r"(?m)^    (\w+): \{ sky:.* ball: .* basket: .* tint: ", air) == ["morning", "day", "evening", "night"]
+    assert "scene: 'air'" in js and all(f"@keyframes {k} " in css for k in ("craft-fly", "cat-leap", "rider-head", "rider-paws"))
     keys = {k.replace("\\'", "'") for k in re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", js)}
     uk, en = i18n[:i18n.index("  en: {")], i18n[i18n.index("  en: {"):]
     for catalog in (uk, en):

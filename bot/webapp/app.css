@@ -648,6 +648,52 @@ button.cw { transition: transform 0.2s; }
 @keyframes pk-look { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(16px); } }
 @keyframes pk-duck { 0%, 100% { transform: translateY(0); } 18%, 62% { transform: translateY(380px); } 84% { transform: translateY(-14px); } }
 
+/* кошка на воздушном шаре. Обычное состояние — конец полёта: кошка на облаке, пустой шар висит над карточкой.
+   Класс fly проигрывает полёт с начала; --late отрицательный, если экран перерисовали посреди полёта */
+.cw.air { --up: -136px; --from: -55px; isolation: isolate; }
+.air .craft { position: absolute; z-index: 2; right: 73px; bottom: 9px; width: 120px; height: 200px; pointer-events: none; transform-origin: 50% 100%; transform: translate(-22px, var(--up)) scale(0.4); }
+.craft-in { display: block; position: relative; width: 100%; height: 100%; transform-origin: 50% 30%; animation: craft-sway 5.4s ease-in-out infinite; }
+.craft-ball { display: block; width: 100%; height: 100%; overflow: visible; }
+.craft-cat { position: absolute; left: 34px; top: 124.5px; width: 52px; height: 45px; visibility: hidden; }
+.craft-cat svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.air .cw-cat { z-index: 3; transform-origin: 50% 100%; }
+.air .cw-cat ~ .sc { z-index: 4; }
+.air .cw-text { z-index: 5; }
+.air-puff { width: 8%; aspect-ratio: 1; margin: -4% 0 0 -4%; border-radius: 50%; opacity: 0; }
+.sc-clouds.near { animation-duration: 75s; }
+@media (max-width: 359px) { .cw.air { --up: -127px; --from: -45px; } .air .craft { right: 54px; } }
+.fly .craft { animation: craft-fly 5s var(--late, 0ms) both; }
+.fly .craft-cat { visibility: visible; }
+.fly .craft-cat .pk-head { animation: rider-head 5s var(--late, 0ms) both; }
+.fly .craft-cat .pk-paws { animation: rider-paws 5s var(--late, 0ms) both; }
+.fly .cw-cat { animation: cat-leap 5s var(--late, 0ms) both; }
+.fly .air-puff.a { animation: air-puff 0.9s calc(var(--late, 0ms) + 2.32s) ease-out backwards; }
+.fly .air-puff.b { animation: air-puff 0.8s calc(var(--late, 0ms) + 4.24s) ease-out backwards; }
+@keyframes craft-sway { 0%, 100% { transform: translateX(-3px) rotate(-2.4deg); } 50% { transform: translateX(3px) rotate(2.4deg); } }
+@keyframes craft-fly {
+  0% { transform: translate(26px, -340px) scale(0.9); animation-timing-function: cubic-bezier(0.3, 0.5, 0.45, 1); }
+  47% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(0, 5px) scale(1.02, 0.975); }
+  54%, 63% { transform: translate(0, 0) scale(1); }
+  67% { transform: translate(0, 5px) scale(1.03, 0.965); animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1); }
+  100% { transform: translate(-22px, var(--up)) scale(0.4); }
+}
+@keyframes rider-head { 0%, 20%, 44% { transform: translateY(0); } 32% { transform: translateY(46px); } 50% { transform: translateY(52px); } 55%, 60% { transform: translateY(-12px); } 65%, 100% { transform: translateY(400px); } }
+@keyframes rider-paws { 0%, 61% { transform: none; opacity: 1; } 64%, 100% { transform: translateY(30px); opacity: 0; } }
+@keyframes cat-leap {
+  0%, 64.9% { transform: translate(var(--from), 4px) scale(0.3); opacity: 0; z-index: 1; }
+  65% { transform: translate(var(--from), 4px) scale(0.3); opacity: 1; z-index: 1; animation-timing-function: cubic-bezier(0.2, 0.7, 0.5, 1); }
+  66.6% { z-index: 1; }
+  66.7% { z-index: 3; }
+  76% { transform: translate(-34px, -88px) scale(0.56, 0.6) rotate(-6deg); animation-timing-function: cubic-bezier(0.5, 0, 0.85, 0.5); }
+  86% { transform: translate(0, 0) scale(1); }
+  89% { transform: scale(1.06, 0.9); }
+  93.5% { transform: translateY(-5px) scale(0.98, 1.035); }
+  97% { transform: scale(1.012, 0.985); }
+  100% { transform: none; opacity: 1; z-index: 3; }
+}
+@keyframes air-puff { 0% { opacity: 0; transform: scale(0.3); } 18% { opacity: 0.95; } 100% { opacity: 0; transform: translate(var(--x), -7px) scale(1.7); } }
+
 /* слои пейзажа: рамка 400×150 на всю карточку, все места внутри — в процентах от неё */
 .sc { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
 .sc-in { position: absolute; left: 50%; bottom: 0; width: max(100%, 368px); aspect-ratio: 8 / 3; transform: translateX(-50%); }
@@ -848,5 +894,6 @@ button.cw { transition: transform 0.2s; }
   .cw-top, .cw-sub { font-size: 13px; line-height: 17px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .fly .craft-cat { visibility: hidden; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

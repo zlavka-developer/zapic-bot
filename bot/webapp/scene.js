@@ -165,6 +165,34 @@
     },
   };
 
+  // Небо с облаками — на экране записи у клиента: сюда на воздушном шаре спускается кошка (движение — .craft в app.css).
+  // В очереди пейзажей по дням его нет
+  Object.assign(C, { air: {
+    morning: { sky: '#f9ccd3,#fde2d6 58%,#fff2d8', cloud: ['#fffdf9', '#fbe6e2'], bed: ['#ffffff', '#f7dcdc'], bed2: ['#fdeeea', '#f0cfd4'], ball: ['#ff9fb8', '#fff6ea', '#c3adf5', '#fff6ea'], basket: ['#d39a6b', '#ad7349', '#e9b887', '#7f5138'], bird: '#8a8ca0', tint: ['#ffd9b8', '#f7b9c6', '#c9b6f5'] },
+    day: { sky: '#74c3f3,#a9ddf8 56%,#e0f5fc', cloud: ['#ffffff', '#e6f5fd'], bed: ['#ffffff', '#cfe9f8'], bed2: ['#eef9ff', '#b9ddf3'], ball: ['#ff94bd', '#fffaf0', '#a99cff', '#fffaf0'], basket: ['#d0945f', '#a86b40', '#ebb780', '#7a4b31'], bird: '#4a87ad', tint: ['#8fd8ea', '#a8c8ff', '#bdb4ff'] },
+    evening: { sky: '#e58fb0,#f9b6a8 50%,#ffdfae', cloud: ['#ffe2d2', '#f5b0b4'], bed: ['#fff0e2', '#eea9b6'], bed2: ['#fbd0c8', '#d68fae'], ball: ['#f0719d', '#ffe9d4', '#9d7fd6', '#ffe9d4'], basket: ['#b67657', '#8a4f4d', '#d99c74', '#5f3444'], bird: '#8a5a83', tint: ['#ffb58f', '#ee94a6', '#b48ad6'] },
+    night: { sky: '#151f4e,#2a427b 58%,#4f70a8', cloud: ['#6580b6', '#48639b'], bed: ['#a9bfe6', '#6381b8'], bed2: ['#7d98cb', '#4a659f'], ball: ['#b487c4', '#d5dcf5', '#7d80d0', '#d5dcf5'], basket: ['#7d6a80', '#564a6b', '#a08aa0', '#332b4c'], bird: '#1b2f55', tint: ['#4f78b8', '#6f78c8', '#8d79c4'] },
+  } });
+  // гряда облаков: круги разного размера одной фигурой, снизу сплошная
+  const puffs = (list, c) => soft(list.map(([x, y, r]) => `M${x - r} ${y}a${r} ${r} 0 1 1 ${2 * r} 0V156H${x - r}Z`).join(''), c);
+  PLACE.air = (c, time) => `${light(time, { morning: [206, 45], day: [210, 22], evening: [204, 70], night: [212, 20] })}
+      ${clouds([[2, 20, 26, 1.1, 0.7], [1, 118, 60, 0.7, 0.75], [0, 206, 14, 0.8, 0.85], [2, 330, 40, 1.2, 0.8]], c.cloud)}
+      ${clouds([[0, 60, 92, 0.6, 0.55], [1, 190, 96, 0.9, 0.7], [0, 316, 84, 0.8, 0.7]], c.cloud).replace('sc-clouds', 'sc-clouds near')}
+      ${layer('', puffs([[-6, 150, 15], [18, 147, 16], [46, 150, 15], [73, 146, 18], [104, 146, 18], [134, 140, 22], [168, 135, 24], [205, 128, 26], [241, 133, 22], [273, 124, 27], [312, 131, 24], [347, 121, 28], [389, 127, 28]], c.bed2))}`;
+
+  // шар: четыре пары полос, тень справа и блик слева; корзинка пустая — кошку сажает в неё app.js
+  const BALLOON = ['M60 2C27 2 5 26 5 57C5 86 36 100 47 122H73C84 100 115 86 115 57C115 26 93 2 60 2Z', 'M60 2C36 2 22 26 22 57C22 86 43 102 50.5 122H69.5C77 102 98 86 98 57C98 26 84 2 60 2Z', 'M60 2C46 2 38 26 38 57C38 86 50 104 54 122H66C70 104 82 86 82 57C82 26 74 2 60 2Z', 'M60 2C55 2 52 26 52 57C52 86 57 104 58 122H62C63 104 68 86 68 57C68 26 65 2 60 2Z'];
+  function balloon(time) {
+    const c = C.air[time], [wood, low, rim, dark] = c.basket;
+    return `<svg class="craft-ball" viewBox="0 0 120 200" aria-hidden="true">${line('M48 126L35 163M72 126L85 163M55 127L51 163M65 127L69 163', time === 'night' ? '#a9a3cf' : dark, 1.3, ' opacity="0.8"')}
+      ${BALLOON.map((d, i) => fill(d, c.ball[i])).join('')}
+      ${fill('M60 2C93 2 115 26 115 57C115 86 84 100 73 122H64C78 96 100 84 100 54C100 28 84 8 60 2Z', '#3b2a78', ' opacity="0.1"')}${fill('M17 58C15 38 26 20 42 13C31 25 25 40 26 60C27 72 18 70 17 58Z', '#ffffff', ' opacity="0.42"')}
+      ${fill('M46 121H74L76.5 128.5Q73 131.5 69.8 128.6Q66.6 131.8 63.2 128.8Q60 131.8 56.8 128.8Q53.4 131.8 50.2 128.6Q47 131.5 43.5 128.5Z', c.ball[2])}${line('M46.5 121.6H73.5', '#ffffff', 1.6, ' opacity="0.8"')}
+      ${oval(60, 163.5, 27, 4, dark)}${soft('M33 164H87L83.6 191Q83 197 77 197H43Q37 197 36.4 191Z', [wood, low])}
+      ${line('M34.4 173Q60 177.5 85.6 173M35.4 181Q60 185.6 84.6 181M36.4 189Q60 193.4 83.6 189', rim, 1.7, ' opacity="0.75"')}${line('M43 167L45.4 195M51.6 168L52.8 196M60 168.4V196.4M68.4 168L67.2 196M77 167L74.6 195', dark, 1.1, ' opacity="0.3"')}
+      ${line('M33.4 164.4Q60 168.6 86.6 164.4', rim, 5)}${line('M33.4 163.4Q60 167.4 86.6 163.4', '#ffffff', 1.1, ' opacity="0.45"')}</svg>`;
+  }
+
   // Особые карточки вместо пейзажа: party — новый клиент (голубой праздник: лучи, гирлянда, конфетти, облачко под лапами),
   // alert — клиент отменил (красная тревога: круги, тучи, молнии). mood — цвет вокруг карточки.
   const CHIP = 'M0 2.4L8 1L9 6.4L1 7.8Z', SPARK = 'M5 0C5.6 3.2 6.8 4.4 10 5C6.8 5.6 5.6 6.8 5 10C4.4 6.8 3.2 5.6 0 5C3.2 4.4 4.4 3.2 5 0Z';
@@ -217,6 +245,8 @@
   function front(name, time) {
     if (SPECIAL[name]) return `<span class="sc" aria-hidden="true">${begin()}${SPECIAL[name].front()}</span></span>`;
     const c = C[name][time], night = time === 'night';
+    if (name === 'air') return `<span class="sc" aria-hidden="true">${begin()}${[0, 1].map((k) => [[214, 126, 0], [236, 134, 1], [262, 136, 0], [288, 133, 1], [306, 125, 0]].map(([x, y, i]) => `<i class="air-puff ${k ? 'b' : 'a'}" style="${at(x + k * 34, y, `--x:${(x - 260) / 2}px;background:${c.bed[i]};`)}"></i>`).join('')).join('')}
+      ${layer('', puffs([[176, 156, 13], [195, 150, 15], [220, 148, 14], [244, 150, 17], [271, 146, 14], [296, 149, 18], [325, 145, 14], [350, 149, 17], [377, 145, 15], [402, 147, 17]], c.bed))}${night ? '' : falling(4, [c.ball[0], c.ball[2], '#ffffff'], PETAL)}</span></span>`;
     const grass = name === 'forest' ? '' : layer('sc-grass', blades(186, 400, 151, name === 'lake' ? 11 : 9, c.front, 5))
       + (name === 'lake' ? '' : layer('', flowers([[240, 138, 1], [254, 142, 0.8], [292, 141, 0.9], [330, 139, 1], [344, 143, 0.8], [388, 136, 1]], c.petal, c.front)));
     const air = night ? flies() : name === 'forest' ? falling(5, [c.leaf, c.rim, c.dark], LEAF) : name === 'hills' ? falling(6, c.petal, PETAL) : time === 'evening' ? '' : moth(178, 118, 0, '#fff') + moth(226, 112, 7, '#ffe08a');
@@ -227,7 +257,7 @@
   // пастель для светлого вида, глубокий тон для тёмного. Первый цвет — верх экрана, им же красим шапку Telegram.
   const FROM = {
     lake: (c) => [c.hill[0], c.lit[0], c.left[0]], sea: (c) => [c.hill[0], c.sea[0], c.sea[2]],
-    forest: (c, time) => [c.leaf, time === 'day' ? c.mark : c.rim, time === 'evening' ? c.twig : c.dark], hills: (c) => [c.hill[0], c.near[0], c.mid[0]],
+    forest: (c, time) => [c.leaf, time === 'day' ? c.mark : c.rim, time === 'evening' ? c.twig : c.dark], hills: (c) => [c.hill[0], c.near[0], c.mid[0]], air: (c) => c.tint,
   };
   const tone = (hex, light, sat) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255), hi = Math.max(r, g, b), d = hi - Math.min(r, g, b);
@@ -246,5 +276,5 @@
     return [tone(sky, 0.13, 0.5), tone(sky, 0.25, 0.55), tone(one, 0.21, 0.42), tone(two, 0.21, 0.42), tone(three, 0.21, 0.42)];
   };
 
-  window.ZScene = { part, scene, html, front, mood, SCENES, PARTS: ['morning', 'day', 'evening', 'night'] };
+  window.ZScene = { part, scene, html, front, mood, balloon, SCENES, PARTS: ['morning', 'day', 'evening', 'night'] };
 })();

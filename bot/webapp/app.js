@@ -937,7 +937,7 @@
   // минуты идут сами, без перерисовки экрана: иначе кошка каждый раз замирала бы
   function tickCat() {
     const box = $('#cw-text');
-    if (!box || document.hidden) return;
+    if (!box || document.hidden || !S.mode) return;   // на стартовом экране надпись своя
     const note = { home: homeNote, my: myNote, book: S.boot.salon && S.boot.salon.open ? bookNote : null }[S.tab], n = note ? note() : null;
     if (!n) return;
     const html = noteText(n);

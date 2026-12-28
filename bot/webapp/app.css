@@ -604,7 +604,7 @@ button.cw { transition: transform 0.2s; }
 @keyframes cat-tail { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(9deg); } }
 @keyframes cat-head { 0%, 35%, 100% { transform: rotate(0); } 50%, 80% { transform: rotate(-3.5deg); } }
 @keyframes cat-sleep { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(3px); } }
-@keyframes cat-blink { 0%, 93%, 100% { transform: scaleY(1); } 96%, 97% { transform: scaleY(0.06); } }
+@keyframes cat-blink { 0%, 93%, 100% { transform: scaleY(1); } 96%, 97% { transform: scaleY(0.14); } }
 @keyframes cat-ear { 0%, 86%, 94%, 100% { transform: rotate(0); } 90%, 97% { transform: rotate(-9deg); } }
 @keyframes cw-float { 0%, 100% { transform: translateY(-2px) rotate(var(--r)); } 50% { transform: translateY(4px) rotate(calc(var(--r) + 7deg)); } }
 

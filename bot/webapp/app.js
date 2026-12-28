@@ -100,6 +100,7 @@
     plus: '<path d="M12 5v14M5 12h14"/>',
     phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
     send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
+    chart: '<path d="M5 20v-6M12 20V4M19 20v-10"/>',
     copy: '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -356,7 +357,9 @@
     if (!S.day) S.day = S.boot.today;
   }
   async function loadDays() {
-    const data = await api(`/days?from=${S.boot.today}&count=${S.boot.booking_days}`);
+    // с понедельника: в календаре видна вся неделя, и сколько клиентов уже было
+    const past = weekday(S.boot.today);
+    const data = await api(`/days?from=${addDays(S.boot.today, -past)}&count=${S.boot.booking_days + past}`);
     S.days = data.days;
     S.boot.stats = data.stats;
     S.daysStale = false;
@@ -518,9 +521,15 @@
     const strip = $('#strip');
     const sel = strip && $('.dchip.sel', strip);
     if (sel && !strip.dataset.scrolled) {
-      strip.scrollLeft = sel.offsetLeft - (strip.clientWidth - sel.clientWidth) / 2;
+      strip.scrollLeft = strip.classList.contains('days') ? weekStart(strip, sel) : sel.offsetLeft - (strip.clientWidth - sel.clientWidth) / 2;
       strip.dataset.scrolled = '1';
     }
+  }
+
+  // календарь на главном открываем с понедельника; на узком экране сдвигаем, чтобы выбранный день был виден
+  function weekStart(strip, sel) {
+    const all = $$('.dchip', strip), at = all.indexOf(sel), x = (el) => el.offsetLeft - all[0].offsetLeft;
+    return Math.max(x(all[at - (at % 7)]), x(sel) + sel.offsetWidth + 20 - strip.clientWidth);
   }
 
   function switchTab(tab) {
@@ -659,7 +668,8 @@
         ${catCard(homeNote())}
         ${requestsBlock()}
         ${accountCards()}
-        <div class="strip" id="strip">${loading ? skeletonStrip() : S.days.map(dayChip).join('')}</div>
+        <div id="dayhead">${loading ? skeletonHead() : dayHead()}</div>
+        <div class="strip days ${S.days.some((d) => d.clients) ? '' : 'empty-days'}" id="strip">${loading ? skeletonStrip() : dayChips()}</div>
         <div id="day">${loading ? skeletonDay() : viewDay()}</div>
         ${demoNote()}
       </section>`;
@@ -677,17 +687,22 @@
   }
 
   const skeletonStrip = () => Array.from({ length: 7 }, () => '<div class="dchip"><span class="sk" style="width:38px;height:62px"></span></div>').join('');
-  const skeletonDay = () => '<div class="dayhead"><div class="sk" style="width:210px;height:26px"></div></div><div class="sk" style="height:240px"></div>';
+  const skeletonHead = () => '<div class="dayhead"><div class="sk" style="width:210px;height:48px"></div></div>';
+  const skeletonDay = () => '<div class="sk" style="height:240px"></div>';
 
-  function dayChip(d) {
-    const n = d.bookings.length;
-    const dots = Array.from({ length: Math.min(n, 3) }, () => '<i></i>').join('') + (d.blocked.length && !n ? '<i class="warn"></i>' : '');
-    const cls = [d.day === S.day ? 'sel' : '', d.day_off ? 'off' : '', d.weekend && !d.day_off ? 'weekend' : '', d.day === S.boot.today ? 'today' : ''].join(' ');
-    return `<button class="dchip ${cls}" data-act="pick-day" data-day="${d.day}">
+  // календарь и график сразу: над каждым днём столбик — сколько клиентов; у выбранного дня столбик-кошка
+  const clientsWord = () => t('клиент|клиента|клиентов');
+  function dayChips() {
+    const top = Math.max(4, ...S.days.map((d) => d.clients));
+    return S.days.map((d) => {
+      const cls = [d.day === S.day ? 'sel on' : '', d.clients ? '' : 'zero', d.blocked.length && !d.clients ? 'warn' : '', d.day_off ? 'off' : '', d.weekend && !d.day_off ? 'weekend' : '',
+        d.day === S.boot.today ? 'today' : '', d.day < S.boot.today ? 'past' : ''].join(' ');
+      return `<button class="dchip bar ${cls}" data-act="pick-day" data-day="${d.day}" aria-label="${dayLong(d.day)}: ${plural(d.clients, clientsWord())}">
+      <span class="bar-plot"><i style="--h:${(d.clients / top).toFixed(3)}"></i></span>
       <span class="dchip-wd">${WD()[weekday(d.day)]}</span>
       <span class="dchip-num num">${dayNum(d.day)}</span>
-      <span class="dchip-dots">${dots}</span>
     </button>`;
+    }).join('');
   }
 
   function mergeRanges(list) {
@@ -699,18 +714,28 @@
     return out;
   }
 
-  function viewDay() {
-    const d = S.days.find((x) => x.day === S.day) || S.days[0];
+  const pickedDay = () => S.days.find((x) => x.day === S.day) || S.days.find((x) => x.day === S.boot.today);
+
+  function dayHead() {
+    const d = pickedDay();
     if (!d) return '';
-    const n = d.bookings.length;
-    let sub;
-    if (d.hours) sub = `${hm(d.hours[0])}–${hm(d.hours[1])} · ${plural(n, t('запись|записи|записей'))}${n ? ' · ' + money(d.revenue) : ''}`;
-    else sub = d.day_off ? t('День закрыт для записи') : t('Выходной по графику');
-    const head = `<div class="dayhead">
-        <div><h2>${dayLong(d.day)}</h2><p>${sub}</p></div>
-      </div>${d.hours ? `<div class="btn-row day-acts">
+    const info = [d.hours ? `${hm(d.hours[0])}–${hm(d.hours[1])}` : d.day_off ? t('День закрыт для записи') : t('Выходной по графику')];
+    if (d.hours || d.clients) info.push(plural(d.clients, clientsWord()));
+    if (d.revenue) info.push(money(d.revenue));
+    return `<div class="dayhead"><div><h2>${dayLong(d.day)}</h2><p>${info.join(' · ')}</p></div>
+        <button class="week-open" data-act="open-week" aria-label="${t('Клиенты по дням')}">${icon('chart')}</button></div>`;
+  }
+
+  function viewDay() {
+    const d = pickedDay();
+    if (!d) return '';
+    if (d.day < S.boot.today) {   // прошедший день: только кто был
+      const rows = d.bookings.map((b) => timelineRow({ s: b.start, kind: 'bk', b }, d));
+      return rows.length ? `<div class="group timeline">${rows.join('')}</div>` : emptyState('moon', t('Клиентов не было'), '');
+    }
+    const head = d.hours ? `<div class="btn-row day-acts">
         <button class="btn sm primary" data-act="new-booking" data-day="${d.day}">${t('Записать клиента')}</button>
-        <button class="btn sm soft" data-act="edit-day" data-day="${d.day}">${t('Изменить часы')}</button></div>` : ''}`;
+        <button class="btn sm soft" data-act="edit-day" data-day="${d.day}">${t('Изменить часы')}</button></div>` : '';
 
     const items = [];
     for (const b of d.bookings) items.push({ s: b.start, kind: 'bk', b });
@@ -2136,20 +2161,61 @@
     copiedTimer = setTimeout(() => put('copy', t('Скопировать')), 1800);
   }
 
+  // ── график клиентов по дням недели ────────────────────────────────────
+  // большой: в кабинете и по кнопке рядом с датой; недели листаются, день можно нажать
+
+  const WEEK = { data: null, day: '', ask: 0 };   // data пусто — эта неделя: она приходит вместе с записями
+  const total = (days, key) => days.reduce((sum, d) => sum + d[key], 0);
+
+  // высота считается от нуля; четыре клиента и меньше на весь рост не растягиваем
+  function weekBars(days, on) {
+    const top = Math.max(4, ...days.map((d) => d.clients));
+    return `<div class="bars">${days.map((d, i) => `<button class="bar ${d.day === on ? 'on' : ''} ${d.clients ? '' : 'zero'}" data-act="week-day" data-day="${d.day}" aria-label="${dayLong(d.day)}: ${plural(d.clients, clientsWord())}">
+        <span class="bar-plot">${d.clients ? `<b>${d.clients}</b>` : ''}<i style="--h:${(d.clients / top).toFixed(3)}"></i></span><span class="bar-wd ${d.day === S.boot.today ? 'now' : ''}">${WD()[i]}</span></button>`).join('')}</div>`;
+  }
+
+  function weekBox() {
+    const now = S.boot.stats && S.boot.stats.week;
+    if (!now) return '';
+    const days = WEEK.data || now, from = days[0].day, shift = Math.round((toDate(from) - toDate(now[0].day)) / 604800000);
+    const day = days.find((d) => d.day === (WEEK.day || S.boot.today));
+    const name = { 0: t('Эта неделя'), '-1': t('Прошлая неделя'), 1: t('Следующая неделя') }[shift];
+    const range = `${dm(from)} – ${dm(days[6].day)}`;
+    const go = (step, label, stop) => `<button class="week-go ${step < 0 ? 'back' : ''}" data-act="week" data-from="${addDays(from, step * 7)}" aria-label="${label}" ${stop ? 'disabled' : ''}>${icon('chevron')}</button>`;
+    return `<div class="group weekbox"><div class="week-head">${go(-1, t('Раньше'), shift <= -52)}<div><b>${name || range}</b>${name ? `<span>${range}</span>` : ''}</div>${go(1, t('Позже'), shift >= 8)}</div>
+      <div class="sum"><div><span>${t('Клиентов за неделю')}</span><b>${total(days, 'clients')}</b></div><div><span>${t('Доход за неделю')}</span><b>${money(total(days, 'revenue'))}</b></div></div>
+      ${weekBars(days, day && day.day)}
+      <p class="week-day">${day ? `<b>${dayLong(day.day)}</b><span>${plural(day.clients, clientsWord())}${day.revenue ? ' · ' + money(day.revenue) : ''}</span>` : t('Нажмите на день, чтобы посмотреть')}</p></div>`;
+  }
+
+  const paintWeek = () => $$('.weekbox').forEach((el) => { el.outerHTML = weekBox(); });
+  function resetWeek() { WEEK.data = null; WEEK.day = ''; WEEK.ask += 1; }
+  function openWeek() {
+    haptic.tap();
+    resetWeek();
+    openSheet({ title: t('Клиенты по дням'), body: weekBox(), onClose: resetWeek });
+  }
+  async function showWeek(from) {
+    haptic.select();
+    const ask = WEEK.ask += 1;
+    try {
+      const data = from === S.boot.stats.week[0].day ? null : (await api(`/week?from=${from}`)).days;
+      if (ask !== WEEK.ask) return;   // уже нажали дальше или закрыли
+      WEEK.data = data; WEEK.day = '';
+      paintWeek();
+    } catch (e) { handleError(e); }
+  }
+
   // ── вкладка «Кабинет» ─────────────────────────────────────────────────
 
   function viewCabinet() {
-    const a = S.boot.account, st = S.boot.stats;
+    const a = S.boot.account;
     const row = (act, attrs, ic, title, value = '', cls = '') => `<button class="row" data-act="${act}" ${attrs}><span class="role-ic">${icon(ic)}</span>
         <div class="row-main"><div class="row-title">${title}</div></div>${value ? `<span class="row-value ${cls}">${value}</span>` : ''}<span class="chev">${icon('chevron', 'ic-sm')}</span></button>`;
-    const sum = `<div class="group"><div class="sum">
-        <div><span>${t('Сегодня')}</span><b>${st.today}</b></div>
-        <div><span>${t('7 дней')}</span><b>${st.week}</b></div>
-        <div><span>${t('Доход за 7 дней')}</span><b>${money(st.week_revenue)}</b></div></div></div>`;
     const look = S.boot.demo ? '' : row('switch-role', 'data-role="client"', 'user', t('Посмотреть глазами клиента'));
     if (!a) {
       return `<section class="page"><header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Настройки')}</h1></header>
-        ${sum}${look ? `<div class="group own">${look}</div>` : ''}<div class="own"></div>${settingsBody()}</section>`;
+        ${weekBox()}${look ? `<div class="group own">${look}</div>` : ''}<div class="own"></div>${settingsBody()}</section>`;
     }
     const sub = a.subscription;
     const until = { free: t('Бесплатно'), over: t('Закончилась') }[sub.state] || t('до {date}', { date: dm(sub.until) });
@@ -2162,7 +2228,7 @@
         ${look}
         ${row('settings', '', 'gear', t('Настройки'))}
       </div>
-      <div class="sec-title">${t('Записи и доход')}</div>${sum}</section>`;
+      <div class="sec-title">${t('Записи и доход')}</div>${weekBox()}</section>`;
   }
 
   function servicesBody() {
@@ -2530,6 +2596,9 @@
     'set-lang': (el) => setLanguage(el.dataset.lang, el),
     'wake-cat': (el) => wakeCat(el),
     'toggle-how': (el) => toggleHow(el),
+    'open-week': () => openWeek(),
+    'week': (el) => showWeek(el.dataset.from),
+    'week-day': (el) => { haptic.select(); WEEK.day = el.dataset.day; paintWeek(); },
     'set-mode': (el) => chooseLook({ mode: el.dataset.id }),
     'set-color': (el) => chooseLook({ color: el.dataset.color }),
     'own-color': () => { haptic.tap(); paletteOpen = !$('#pal'); $('.colors').outerHTML = colorPicker(); },
@@ -2583,7 +2652,8 @@
     'pick-day': (el) => {
       S.day = el.dataset.day;
       haptic.select();
-      $$('.dchip', $('#strip')).forEach((c) => c.classList.toggle('sel', c.dataset.day === S.day));
+      $$('.dchip', $('#strip')).forEach((c) => ['sel', 'on'].forEach((x) => c.classList.toggle(x, c.dataset.day === S.day)));
+      $('#dayhead').innerHTML = dayHead();
       $('#day').innerHTML = viewDay();
     },
     'open-booking': (el) => openBooking(Number(el.dataset.id)),

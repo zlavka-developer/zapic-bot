@@ -162,6 +162,41 @@ async def test_client_cancel_shows_up_until_seen(env, client, web):
     assert (await master.get("/pending"))["cancelled"] == []
 
 
+async def test_week_chart_counts_clients_by_day(env, web):
+    """График: визиты по дням с понедельника; отмены и заявки без ответа не считаются, недели листаются."""
+    db, settings = env["db"], env["settings"]
+    master = Api(await web(), settings.bot_token, MASTER_ID)
+    now = today(settings)
+    monday = now - timedelta(days=now.weekday() + 7)   # прошлая неделя: вся уже прошла
+
+    async def visit(day, start, status, price=1000):
+        return await db.create_booking(
+            user_id=0, username=None, client_name="Аня", phone="+7 900 000-00-00", service_id="mani", service_title="Маникюр",
+            price=price, duration=60, day=day.isoformat(), start_min=start, status=status)
+
+    await visit(monday, 600, "confirmed")
+    await visit(monday, 720, "confirmed", 1500)
+    await visit(monday, 840, "pending")                 # так и не ответили
+    gone = await visit(monday + timedelta(days=2), 600, "confirmed")
+    await visit(monday + timedelta(days=6), 600, "confirmed")
+    await visit(monday + timedelta(days=7), 1430, "confirmed")   # уже другая неделя
+    await db.set_status(gone, "cancelled", from_statuses=("confirmed",), cancelled_by="client")
+
+    week = (await master.get(f"/week?from={(monday + timedelta(days=3)).isoformat()}"))["days"]
+    assert [d["day"] for d in week] == [(monday + timedelta(days=i)).isoformat() for i in range(7)]
+    assert [d["clients"] for d in week] == [2, 0, 0, 0, 0, 0, 1]
+    assert week[0]["revenue"] == 2500
+
+    # календарь на главном считает так же; в прошедшем дне ничего не свободно
+    past = (await master.get(f"/days?from={monday.isoformat()}&count=7"))["days"]
+    assert [d["clients"] for d in past] == [2, 0, 0, 0, 0, 0, 1] and past[0]["revenue"] == 2500
+    assert not any(d["free"] for d in past)
+
+    this = (await master.get("/bootstrap"))["stats"]["week"]
+    assert this[0]["day"] == (monday + timedelta(days=7)).isoformat() and this[0]["clients"] >= 1
+    await master.get("/week?from=завтра", status=400)
+
+
 async def test_manual_booking(env, client, web):
     settings, token = env["settings"], env["settings"].bot_token
     master = Api(await web(), token, MASTER_ID)

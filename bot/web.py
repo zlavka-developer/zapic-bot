@@ -147,18 +147,19 @@ def booking_json(b: Booking, ctx: Ctx) -> dict:
     }
 
 
-async def _stats(ctx: Ctx) -> dict:
-    d0 = ctx.today
-    week = [b for b in await ctx.db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), ctx.scope,
-                                                        salon_id=ctx.salon.id)
+async def _week(ctx: Ctx, day: date) -> list[dict]:
+    """Клиенты по дням недели (с понедельника), в которую попадает day: и прошедшие визиты, и будущие."""
+    monday = day - timedelta(days=day.weekday())
+    days = [(monday + timedelta(days=i)).isoformat() for i in range(7)]
+    rows = [b for b in await ctx.db.bookings_between(days[0], days[-1], ctx.scope, salon_id=ctx.salon.id)
             if not unanswered(b, ctx.settings.tz)]
+    return [{"day": iso, "clients": sum(b.day == iso for b in rows),
+             "revenue": sum(b.price for b in rows if b.day == iso)} for iso in days]
+
+
+async def _stats(ctx: Ctx) -> dict:
     pending = await actions.open_requests(ctx.db, ctx.settings, ctx.scope)
-    return {
-        "today": sum(1 for b in week if b.day == d0.isoformat()),
-        "week": len(week),
-        "week_revenue": sum(b.price for b in week),
-        "pending": len(pending),
-    }
+    return {"pending": len(pending), "week": await _week(ctx, ctx.today)}
 
 
 def _schedule_day(schedule: Schedule, d: date, bookings: list[Booking]) -> dict:
@@ -613,7 +614,7 @@ async def api_days(request: web.Request) -> web.Response:
     ctx = _ctx(request)
     d_from = _parse_day(request.query.get("from", ctx.today.isoformat()), ctx, past_ok=True)
     try:
-        count = max(1, min(int(request.query.get("count", ctx.settings.booking_days)), 31))
+        count = max(1, min(int(request.query.get("count", ctx.settings.booking_days)), 45))
     except ValueError:
         raise ApiError(400, _("Неверный запрос")) from None
     d_to = d_from + timedelta(days=count - 1)
@@ -632,6 +633,7 @@ async def api_days(request: web.Request) -> web.Response:
         blocked = schedule.blocked(d) if hours else []
         breaks = schedule.breaks_on(d)
         mine = [b for b in visible if b.day == iso]
+        clients = [b for b in mine if not unanswered(b, ctx.settings.tz)]
         others = [(b.start_min, b.end_min) for b in everyone if b.day == iso and b.id not in visible_ids]
         busy = [(b.start_min, b.end_min) for b in everyone if b.day == iso] + blocked + breaks
         free = free_windows(hours, busy) if hours else []
@@ -650,9 +652,16 @@ async def api_days(request: web.Request) -> web.Response:
             "blocked": [list(x) for x in blocked],
             "breaks": [list(x) for x in breaks],
             "free": [list(x) for x in free],
-            "revenue": sum(b.price for b in mine),
+            "clients": len(clients),
+            "revenue": sum(b.price for b in clients),
         })
     return _json({"days": days, "stats": await _stats(ctx)})
+
+
+async def api_week(request: web.Request) -> web.Response:
+    """График клиентов за любую неделю: листают назад и вперёд."""
+    ctx = _ctx(request)
+    return _json({"days": await _week(ctx, _parse_day(request.query.get("from"), ctx, past_ok=True))})
 
 
 async def api_pending(request: web.Request) -> web.Response:
@@ -894,6 +903,7 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_post(r"/api/client/bookings/{id:\d+}/cancel", api_client_cancel)
     # мастер
     r.add_get("/api/days", master_only(api_days))
+    r.add_get("/api/week", master_only(api_week))
     r.add_get("/api/pending", master_only(api_pending))
     r.add_post(r"/api/bookings/{id:\d+}/{action}", master_only(api_booking_action))
     r.add_get("/api/slots", master_only(api_slots))

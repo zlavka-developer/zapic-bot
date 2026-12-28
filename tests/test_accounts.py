@@ -93,7 +93,7 @@ async def test_signup_creates_own_cabinet(env, api):
     assert boot["account"]["profile"]["instagram"] == "anna.nails"
     assert boot["account"]["subscription"]["state"] == "trial" and boot["account"]["subscription"]["days_left"] == 14
     assert boot["reviews"]["count"] == 0          # примеров из демо здесь нет
-    assert (await master.get("/clients"))["clients"] == [] and boot["stats"]["week"] == 0
+    assert (await master.get("/clients"))["clients"] == [] and not any(d["clients"] for d in boot["stats"]["week"])
     schedule = await master.get("/schedule")
     assert schedule["weekly"] == [[600, 1200]] * 6 + [None] and not schedule["sandbox"]
     await master.post("/schedule/reset", status=400)

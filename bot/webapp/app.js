@@ -91,6 +91,8 @@
   // ── иконки ────────────────────────────────────────────────────────────
 
   const I = {
+    warn: '<path d="M12 3.6L21.4 20H2.6Z"/><path d="M12 10v4.4M12 17.3v.1"/>',
+    spark: '<path d="M12 2.5C13 8.6 15.4 11 21.5 12C15.4 13 13 15.4 12 21.5C11 15.4 8.6 13 2.5 12C8.6 11 11 8.6 12 2.5Z" fill="currentColor"/>',
     calendar: '<rect x="3" y="4.5" width="18" height="16.5" rx="3.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>',
     inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -233,14 +235,26 @@
     } catch (e) { /* старые клиенты Telegram */ }
   }
 
-  // Цвет вокруг карточки с кошкой — из того же пейзажа; шапку Telegram красим в тон, чтобы не было полосы.
-  let headerNow = '';
+  // Цвет вокруг карточки с кошкой — из того же пейзажа и только до её низа. Шапка Telegram в тон верху экрана:
+  // пока листают вниз, цвет уезжает, и она ступеньками возвращается к обычному фону.
+  let headerNow = '', skyTop = '', skyEnd = 0;
   const pageColor = () => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   function paintSky() {
     const sky = $('#sky'), card = $('#cw');
-    if (card) window.ZScene.mood(card.dataset.scene, card.dataset.time, currentScheme()).forEach((c, i) => sky.style.setProperty(`--m${i}`, c));
+    skyTop = '';
+    if (card) {
+      const colors = window.ZScene.mood(card.dataset.scene, card.dataset.time, currentScheme());
+      colors.forEach((c, i) => sky.style.setProperty(`--m${i}`, c));
+      skyTop = colors[0];
+      skyEnd = Math.round(card.getBoundingClientRect().bottom + window.scrollY);
+      sky.style.height = `${skyEnd + 44}px`;
+    }
     sky.classList.toggle('on', !!card);
-    const top = card ? sky.style.getPropertyValue('--m0') : pageColor();
+    paintHeader();
+  }
+  function paintHeader() {
+    const left = skyTop ? 1 - Math.min(1, Math.max(0, window.scrollY) / skyEnd) : 0;
+    const top = left ? hexOf(rgbOf(skyTop).map((v, i) => mix([rgbOf(pageColor())[i]], v, Math.round(left * 10) / 10)[0])) : pageColor();
     if (!tg || !has('6.1') || top === headerNow) return;
     headerNow = top;
     try { tg.setHeaderColor(has('6.9') ? top : 'secondary_bg_color'); } catch (e) { /* старые клиенты Telegram */ }
@@ -346,8 +360,17 @@
   async function loadPending() {
     const data = await api('/pending');
     S.pending = data.bookings;
+    S.cancelled = data.cancelled.filter((b) => !sawIds.has(b.id));
     if (S.boot.stats) S.boot.stats.pending = S.pending.length;
     remember(S.pending);
+    remember(S.cancelled);
+  }
+  // новая заявка или отмена появляются сами за несколько секунд; экран трогаем, только если что-то пришло
+  async function checkNews() {
+    if (document.hidden || stack.length || W || S.mode !== 'master' || S.tab !== 'home' || !S.pending) return;
+    const ids = () => [S.pending, S.cancelled].map((list) => list.map((b) => b.id).join()).join('|'), was = ids();
+    try { await loadPending(); } catch (e) { return; }
+    if (ids() !== was) refreshTab('home');
   }
   async function loadClients() {
     const data = await api('/clients');
@@ -500,6 +523,7 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return refreshTab(tab);
     }
+    if (tab === 'home') jumpAgain();
     S.tab = tab;
     haptic.select();
     renderTabbar();
@@ -762,24 +786,51 @@
   }
   function homeNote() {
     if (!S.days.length) return { top: '', big: '', sub: '' };
-    const n = visitNote(S.days.flatMap((d) => d.bookings.filter((b) => b.status === 'confirmed')), false);
-    const ask = n.sleep && (S.pending || [])[0];
-    return ask ? { b: ask, top: t('Новая заявка'), big: esc(ask.name), sub: whenShort(ask.day, ask.start) } : n;
+    // сначала то, на что надо ответить: отмена, потом новый клиент (самый свежий), потом обычный день
+    const news = (kind, top, list) => {
+      const b = list.filter((x) => !isOver(x)).sort((x, y) => (kind === 'party' ? y.id - x.id : 0))[0];
+      const more = list.length - 1;
+      return b && { kind, b, top, big: esc(b.name), sub: `<span class="cw-when">${whenShort(b.day, b.start)}</span>${more > 0 ? ` <span class="cw-more">· ${t('ещё {n}', { n: more })}</span>` : ''}` };
+    };
+    return news('alert', `${icon('warn', 'ic-sm')}${t('Клиент отменил')}`, S.cancelled || [])
+      || news('party', `${icon('spark', 'ic-sm')}${t('Новый клиент')}`, S.pending || [])
+      || visitNote(S.days.flatMap((d) => d.bookings.filter((b) => b.status === 'confirmed')), false);
   }
   const myNote = () => (S.my ? visitNote(S.my.upcoming, true) : null);
 
   // время суток за окном: мастеру — по его часовому поясу, клиенту — по часам телефона
   const sceneMin = () => { const d = new Date(); return S.mode === 'master' ? nowMin() : d.getHours() * 60 + d.getMinutes(); };
 
+  // новому клиенту кошка радуется — четыре прыжка, при отмене вздрагивает; перерисовка экрана прыжки не сбивает
+  const HOPS = { party: 2700, alert: 900 };
+  let jumped = { key: '', at: 0 };
+  const jumpAgain = () => { jumped = { key: '', at: 0 }; };
+  function hops(n) {
+    if (!n.kind) return '';
+    const key = n.kind + n.b.id;
+    if (jumped.key !== key) jumped = { key, at: Date.now() + 350 };
+    const gone = Date.now() - jumped.at;
+    return gone < HOPS[n.kind] ? ` jump" style="--late:${-gone}ms` : '';
+  }
+  // отмену посмотрели — красная карточка уходит, на всех телефонах мастера
+  const sawIds = new Set();
+  function openCancelled(id) {
+    openBooking(id);
+    sawIds.add(id);
+    S.cancelled = (S.cancelled || []).filter((b) => b.id !== id);
+    render();
+    api(`/bookings/${id}/seen`, { method: 'POST' }).catch(() => {});
+  }
+
   const noteText = (n) => `<span class="cw-top">${n.top}</span><b class="cw-big${n.count ? ' left' : ''}">${n.big}</b><span class="cw-sub">${n.sub}</span>`;
   function catCard(n) {
     if (!n) return '';
     const link = S.mode === 'master' && n.b;
     const tag = link ? 'button' : 'div';
-    const Z = window.ZScene, name = Z.scene(S.boot.today), time = Z.part(sceneMin());
+    const Z = window.ZScene, name = n.kind || Z.scene(S.boot.today), time = Z.part(sceneMin());
     const awake = n.sleep && Date.now() < awakeTill;
-    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${awake ? ' awake' : ''}${n.soon ? ' soon' : ''}" id="cw" data-scene="${name}" data-time="${time}" ${link ? `data-act="open-booking" data-id="${n.b.id}"` : n.sleep ? 'data-act="wake-cat"' : ''}>
-        ${Z.html(name, time)}<span class="cw-cat">${window.ZCat.cat()}</span>${Z.front(name, time)}
+    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${awake ? ' awake' : ''}${n.soon ? ' soon' : ''}${n.kind ? ` ${n.kind}` : ''}" id="cw" data-kind="${n.kind || ''}" data-scene="${name}" data-time="${time}" ${link ? `data-act="${n.kind === 'alert' ? 'open-cancelled' : 'open-booking'}" data-id="${n.b.id}"` : n.sleep ? 'data-act="wake-cat"' : ''}>
+        ${Z.html(name, time)}<span class="cw-cat${hops(n)}">${window.ZCat.cat()}</span>${Z.front(name, time)}
         <span class="cw-text" id="cw-text">${noteText(n)}</span></${tag}>`;
   }
   // спящую кошку можно разбудить нажатием; без дела она через десять секунд засыпает снова
@@ -805,7 +856,7 @@
     const html = noteText(n);
     if (box.dataset.now !== html) { box.innerHTML = html; box.dataset.now = html; }
     const card = $('#cw');
-    if (card.dataset.time !== window.ZScene.part(sceneMin())) { card.outerHTML = catCard(n); paintSky(); return; }   // наступил вечер — меняем пейзаж
+    if (card.dataset.time !== window.ZScene.part(sceneMin()) || card.dataset.kind !== (n.kind || '')) { card.outerHTML = catCard(n); paintSky(); return; }   // наступил вечер — меняем пейзаж
     card.classList.toggle('soon', !!n.soon);
     if (card.dataset.id && n.b) card.dataset.id = n.b.id;
   }
@@ -1021,6 +1072,7 @@
     if (b.sample) notes.push(t('Это пример записи, им управлять нельзя.'));
     const missed = b.status === 'pending' && isOver(b);
     if (missed) notes.push(t('На заявку не ответили до начала визита. Подтвердить её уже нельзя.'));
+    if (b.status === 'cancelled' && b.cancelled_by === 'client' && future) notes.push(t('Клиент отменил визит. Это время снова свободно для записи.'));
     if (b.answer === 'coming') notes.push(t('На напоминание клиент ответил «Приду».'));
     if (b.manual) notes.push(t('Вы добавили эту запись сами. Бот клиенту ничего не присылает.'));
     else if (b.telegram && !b.sample && !missed && b.status === 'pending') notes.push(t('О вашем решении клиент узнает сразу, в Telegram.'));
@@ -1916,7 +1968,7 @@
     if (newDay) S.day = null;
     await loadBoot();
     S.days = []; S.daysStale = true;
-    S.pending = null; S.clients = null; S.schedule = null; S.my = null;
+    S.pending = null; S.cancelled = null; S.clients = null; S.schedule = null; S.my = null;
     C.slots = null;
     C.services = new Set([...C.services].filter((id) => S.boot.services.some((x) => x.id === id)));
     if (!C.services.size) C.step = 'services';
@@ -2514,6 +2566,7 @@
       $('#day').innerHTML = viewDay();
     },
     'open-booking': (el) => openBooking(Number(el.dataset.id)),
+    'open-cancelled': (el) => openCancelled(Number(el.dataset.id)),
     'confirm': (el) => bookingAction(Number(el.dataset.id), 'confirm', el),
     'decline': (el) => bookingAction(Number(el.dataset.id), 'decline', el),
     'cancel': (el) => bookingAction(Number(el.dataset.id), 'cancel', el),
@@ -2654,13 +2707,16 @@
     // свежие данные, когда человек возвращается в приложение, и раз в минуту
     const refreshNow = async () => {
       if (stack.length || W) return;
+      jumpAgain();
       const place = S.boot.place;
       await loadBoot().catch(() => {});
       if (S.boot.place !== place) reopen(); else refreshTab(S.tab);
     };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
     if (has('8.0')) tg.onEvent('activated', refreshNow);
+    window.addEventListener('scroll', paintHeader, { passive: true });
     setInterval(tickCat, 5000);
+    setInterval(checkNews, 15000);
     setInterval(() => { if (!document.hidden && !stack.length && !$('#q:focus')) refreshTab(S.tab); }, 60000);
   }
 

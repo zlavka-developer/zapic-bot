@@ -45,7 +45,7 @@
   const flies = () => many(10, 41, (r) => `<i class="sc-fly" style="${at(12 + r() * 215, 84 + r() * 58, late(r() * 16))}"></i>`);
   const moth = (x, y, d, c) => `<span class="sc-moth" style="${at(x, y, late(d))}color:${c}"><svg viewBox="0 0 20 16"><path d="M10 8C6 0 0 1 1 6C2 10 7 10 10 8C7 11 5 15 8 15C10 15 10 11 10 8Z"/><path d="M10 8C14 0 20 1 19 6C18 10 13 10 10 8C13 11 15 15 12 15C10 15 10 11 10 8Z"/></svg></span>`;
   // падают листья или лепестки
-  const falling = (n, colors, shape) => many(n, 23, (r, i) => `<svg class="sc-fall" viewBox="0 0 10 10" style="${at(20 + r() * 330, -8, `--w:${f1(-30 - r() * 50)}px;width:${f1(5 + r() * 3)}px;animation-duration:${f1(11 + r() * 8)}s;${late(r() * 19)}`)}"><path d="${shape}" fill="${colors[i % colors.length]}"/></svg>`);
+  const falling = (n, colors, shape, speed = 1) => many(n, 23, (r, i) => `<svg class="sc-fall" viewBox="0 0 10 10" style="${at(20 + r() * 330, -8, `--w:${f1(-30 - r() * 50)}px;width:${f1(5 + r() * 3)}px;animation-duration:${f1((11 + r() * 8) / speed)}s;${late(r() * 19)}`)}"><path d="${shape}" fill="${colors[i % colors.length]}"/></svg>`);
   const LEAF = 'M0 5C2 0 8 0 10 5C8 10 2 10 0 5Z', PETAL = 'M1 5C1 1 6 0 10 3C9 8 3 10 1 5Z';
 
   // ёлка из двух половинок, светлой и тёмной
@@ -165,15 +165,52 @@
     },
   };
 
+  // Особые карточки вместо пейзажа: party — новый клиент (голубой праздник: лучи, гирлянда, конфетти, облачко под лапами),
+  // alert — клиент отменил (красная тревога: круги, тучи, молнии). mood — цвет вокруг карточки.
+  const CHIP = 'M0 2.4L8 1L9 6.4L1 7.8Z', SPARK = 'M5 0C5.6 3.2 6.8 4.4 10 5C6.8 5.6 5.6 6.8 5 10C4.4 6.8 3.2 5.6 0 5C3.2 4.4 4.4 3.2 5 0Z';
+  const JOY = ['#ffffff', '#ffc4dc', '#fff0b3', '#d6ccff', '#ffffff', '#ffb3cf'];
+  const spark = (x, y, s, d) => `<svg class="sp-spark" viewBox="0 0 10 10" style="${at(x, y, `width:${s}%;animation-delay:-${d}s;`)}"><path d="${SPARK}" fill="#fff6c9"/></svg>`;
+  // гирлянда: две дуги, на них флажки нежных цветов с белым краем и сердечком, звёздочкой или горошком
+  const HEART = 'M0 9.6C-4.6 6.6 -3.6 3.6 -1.6 3.9C-0.7 4 -0.2 4.6 0 5.2C0.2 4.6 0.7 4 1.6 3.9C3.6 3.6 4.6 6.6 0 9.6Z', STAR = 'M0 3.2L1 5.4L3.3 5.6L1.6 7.1L2.1 9.4L0 8.2L-2.1 9.4L-1.6 7.1L-3.3 5.6L-1 5.4Z';
+  const FLAGS = [['#ff9cc2', '#fff'], ['#fff3c4', '#ffb52e'], ['#b9a8ff', '#fff'], ['#ffffff', '#ff7fae'], ['#8fe3d6', '#fff']];
+  const flag = (x, y, turn, i) => { const [cloth, mark] = FLAGS[i % FLAGS.length];
+    return `<g transform="translate(${f1(x)} ${f1(y)}) rotate(${f1(turn)})"><g class="sp-flag" style="animation-delay:-${f1((i * 0.37) % 2.4)}s">${fill('M-8.4 0H8.4L1.7 15.2Q0 17.8 -1.7 15.2Z', cloth, ` stroke="${cloth}" stroke-width="1.4" stroke-linejoin="round"`)}
+      ${fill('M0 0H8.4L1.7 15.2Q0.9 16.6 0 16.6Z', '#3b2a78', ' opacity="0.07"')}${i % 3 === 2 ? dot(0, 6.4, 1.9, mark) : fill(i % 3 ? STAR : HEART, mark)}${line('M-8.4 0.4H8.4', '#ffffff', 2)}</g></g>`; };
+  const swag = (x0, x1, y0, y1, sag, n, from) => { const at = (t) => [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + 4 * sag * t * (1 - t)];
+    return line(`M${x0} ${y0}Q${(x0 + x1) / 2} ${(y0 + y1) / 2 + 2 * sag} ${x1} ${y1}`, '#ffffff', 1.4, ' opacity="0.9"')
+      + Array.from({ length: n }, (_, i) => { const t = (i + 0.5) / n, [x, y] = at(t), [a, b] = [at(t - 0.02), at(t + 0.02)]; return flag(x, y, Math.atan2(b[1] - a[1], b[0] - a[0]) * 57.3, i + from); }).join(''); };
+  const bolt = (x, y, s, d) => `<svg class="sp-bolt" viewBox="0 0 20 34" style="${at(x, y, `width:${s}%;animation-delay:-${d}s;`)}"><path d="M12 1L2 19H9L6 33L18 13H11L15 1Z" fill="#ffe27a" stroke="#ffe27a" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+  const SPECIAL = {
+    party: {
+      back: '#2388ea, #4fb2fb 50%, #a8e2ff',
+      behind: () => `<i class="sp-rays" style="${at(300, 80)}"></i>${clouds([[1, 20, 60, 1, 0.35], [0, 150, 40, 0.8, 0.3], [2, 330, 46, 1.2, 0.5]], ['#ffffff', '#e4f5ff'])}
+        ${layer('sp-flags', swag(200, 408, 3, 7, 8, 9, 4))}
+        ${layer('', soft('M178 150C176 137 190 130 202 133C205 122 224 119 233 128C243 117 266 118 272 128C282 118 304 119 310 129C320 119 342 120 346 131C358 124 374 128 376 137C390 134 404 140 404 150Z', ['#ffffff', '#d3edff']))}
+        ${spark(206, 52, 3.4, 0.4)}${spark(170, 116, 2.6, 1.3)}${spark(20, 132, 2.6, 2.1)}${falling(10, JOY, CHIP, 2.1)}`,
+      // левая дуга — поверх дымки, что под буквами: иначе флажки тускнеют
+      front: () => layer('sp-flags', swag(-8, 200, 7, 3, 8, 9, 0) + dot(200, 3, 2.6, '#fff')) + falling(7, [...JOY].reverse(), PETAL, 2.4),
+      mood: { light: ['#d2ecff', '#a5d9ff', '#bfeaf9', '#b9dcff', '#d5e6ff'], dark: ['#0c2440', '#134a80', '#124f66', '#1a4078', '#1b3a70'] },
+    },
+    alert: {
+      back: '#a80f2b, #dc2338 50%, #ff6b57',
+      behind: () => `${[0, 1.1, 2.2].map((d) => `<i class="sp-ring" style="${at(300, 84, `animation-delay:-${d}s;`)}"></i>`).join('')}${clouds([[0, 14, 6, 0.9, 0.85], [1, 116, 0, 0.8, 0.7], [0, 214, 4, 0.8, 0.9], [2, 318, 12, 1, 0.8]], ['#b3163a', '#8d0d2c'])}${bolt(196, 14, 4.6, 0)}${bolt(176, 96, 3.2, 1.7)}`,
+      front: () => '',
+      mood: { light: ['#ffdcd9', '#ffb0aa', '#ffc7b2', '#ffbcc4', '#ffcdbd'], dark: ['#380d17', '#74182a', '#6b2a20', '#5e1530', '#6a1c26'] },
+    },
+  };
+
   const begin = () => `<span class="sc-in" style="--t:-${(Date.now() / 1000 % 5000).toFixed(1)}s">`;
   const sky = (c) => { const [a, b, d] = c.sky.split(','); return `background:linear-gradient(${a}, ${b}, ${d})`; };
 
   function html(name, time) {
+    const special = SPECIAL[name];
+    if (special) return `<span class="sc" style="background:linear-gradient(100deg, ${special.back})" aria-hidden="true">${begin()}${special.behind()}</span><i class="sc-haze"></i></span>`;
     const c = C[name][time];
     return `<span class="sc" style="${sky(c)}" aria-hidden="true">${begin()}${PLACE[name](c, time)}${time === 'night' ? '' : flock(c.bird)}</span><i class="sc-haze"></i></span>`;
   }
   // поверх кошки: трава у лап, цветы, светлячки, бабочки, лепестки
   function front(name, time) {
+    if (SPECIAL[name]) return `<span class="sc" aria-hidden="true">${begin()}${SPECIAL[name].front()}</span></span>`;
     const c = C[name][time], night = time === 'night';
     const grass = name === 'forest' ? '' : layer('sc-grass', blades(186, 400, 151, name === 'lake' ? 11 : 9, c.front, 5))
       + (name === 'lake' ? '' : layer('', flowers([[240, 138, 1], [254, 142, 0.8], [292, 141, 0.9], [330, 139, 1], [344, 143, 0.8], [388, 136, 1]], c.petal, c.front)));
@@ -193,6 +230,7 @@
     return '#' + [0, 8, 4].map((n) => { const k = (n + hue * 2) % 12; return Math.round(255 * (light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); }).join('');
   };
   const mood = (name, time, scheme) => {
+    if (SPECIAL[name]) return SPECIAL[name].mood[scheme];
     const c = C[name][time], [sky, haze, low] = c.sky.split(',').map((x) => x.slice(0, 7)), dawn = time === 'morning';
     let [one, two, three] = FROM[name](c, time);
     if (dawn) [two, three] = [haze, low];   // утром всё в персиковой дымке: зелень и вода рядом с ней дают грязь

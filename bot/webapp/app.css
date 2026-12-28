@@ -28,7 +28,7 @@
   --tint: var(--accent);
 }
 [data-scheme="dark"] {
-  --bg: #000;
+  --bg: #000000;
   --card: #1c1c1e;
   --card-2: #2c2c2e;
   --text: #fff;
@@ -92,24 +92,22 @@ h1, h2, h3, p { margin: 0; }
 .view[data-enter] .page { animation: appear 0.22s ease-out; }
 @keyframes appear { from { opacity: 0; } }
 
-/* цвет вокруг карточки с кошкой: краски того же пейзажа и времени суток, внизу растворяются в фоне (mood в scene.js) */
-.app { isolation: isolate; }
+/* цвет вокруг карточки с кошкой: краски того же пейзажа (mood в scene.js). Только сверху: кончается сразу под
+   карточкой (высоту ставит paintSky) и при прокрутке уезжает вместе с ней */
+.app { position: relative; isolation: isolate; }
 .sky {
-  position: fixed; top: 0; left: 0; right: 0; height: 470px; z-index: -1; overflow: hidden; pointer-events: none;
-  background: linear-gradient(var(--m0), transparent 78%); opacity: 0; transition: opacity 0.45s;
+  position: absolute; top: 0; left: 0; right: 0; height: 290px; z-index: -1; overflow: hidden; pointer-events: none;
+  background: var(--m0); opacity: 0; transition: opacity 0.45s;
 }
 .sky.on { opacity: 1; }
 .sky i { position: absolute; border-radius: 50%; animation: sky-drift 19s ease-in-out infinite alternate; }
-.sky i:nth-child(1) { left: -38%; top: 24px; width: 104%; height: 330px; background: radial-gradient(closest-side, var(--m1), transparent); --dx: 26px; --dy: 14px; }
-.sky i:nth-child(2) { right: -36%; top: 46px; width: 100%; height: 340px; background: radial-gradient(closest-side, var(--m2), transparent); --dx: -30px; --dy: 18px; animation-duration: 23s; }
-.sky i:nth-child(3) { left: 6%; top: 150px; width: 88%; height: 270px; background: radial-gradient(closest-side, var(--m3), transparent); --dx: 34px; --dy: -14px; animation-duration: 27s; }
-.sky i:nth-child(4) { left: 34%; top: -10px; width: 74%; height: 210px; background: radial-gradient(closest-side, var(--m4), transparent); --dx: -36px; --dy: 10px; animation-duration: 21s; }
-/* у самого края — ровно тот цвет, которым покрашена шапка Telegram */
-.sky::after { content: ""; position: absolute; inset: 0 0 auto; height: 84px; background: linear-gradient(var(--m0), transparent); }
+.sky i:nth-child(1) { left: -38%; top: 8%; width: 104%; height: 100%; background: radial-gradient(closest-side, var(--m1), transparent); --dx: 26px; --dy: 8px; }
+.sky i:nth-child(2) { right: -36%; top: 14%; width: 100%; height: 100%; background: radial-gradient(closest-side, var(--m2), transparent); --dx: -30px; --dy: 10px; animation-duration: 23s; }
+.sky i:nth-child(3) { left: 6%; top: 44%; width: 88%; height: 84%; background: radial-gradient(closest-side, var(--m3), transparent); --dx: 34px; --dy: -10px; animation-duration: 27s; }
+.sky i:nth-child(4) { left: 34%; top: -4%; width: 74%; height: 72%; background: radial-gradient(closest-side, var(--m4), transparent); --dx: -36px; --dy: 8px; animation-duration: 21s; }
+/* сверху — ровно цвет шапки Telegram, снизу — обычный фон страницы */
+.sky::after { content: ""; position: absolute; inset: 0; background: linear-gradient(var(--m0), transparent 72px), linear-gradient(to top, var(--bg), transparent 46%); }
 :root[data-glass="off"] .sky i { animation: none; }
-/* серые подписи прямо на цвете — чуть плотнее, чтобы читались */
-.sky.on ~ * :is(.sec-title, .dchip-wd, .dayhead p) { color: rgba(60, 60, 67, 0.78); }
-:root[data-scheme="dark"] .sky.on ~ * :is(.sec-title, .dchip-wd, .dayhead p) { color: rgba(235, 235, 245, 0.72); }
 @keyframes sky-drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(var(--dx), var(--dy)) scale(1.1); } }
 
 /* содержимое плавно уходит под панель вкладок */
@@ -529,6 +527,21 @@ button.cw { transition: transform 0.2s; }
 .cw-sub { font-size: 14px; line-height: 18px; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .sleep .cw-big { font-size: 19px; line-height: 25px; letter-spacing: -0.2px; }
 .soon .cw-big { color: var(--hot); }
+/* новый клиент — голубой праздник, отмена — красная тревога (рисунок — SPECIAL в scene.js) */
+.cw[data-kind="party"] { --ink: #fff; --halo: 12, 92, 180; --shade: 30, 120, 210; --badge: #1272d3; }
+.cw[data-kind="alert"] { --ink: #fff; --halo: 130, 6, 30; --shade: 214, 26, 50; --badge: #c2142f; }
+.cw[data-kind="party"] .cw-text, .cw[data-kind="alert"] .cw-text { text-shadow: 0 1px 3px rgba(var(--halo), 0.7); }
+.party .cw-text { top: 14px; }
+.party .cw-top, .alert .cw-top {
+  display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; margin: 0 -14px 2px -4px; padding: 4px 11px 4px 8px; border-radius: 14px;
+  background: #fff; color: var(--badge); font-weight: 700; text-shadow: none; white-space: nowrap; animation: cw-badge 1.3s ease-in-out infinite;
+}
+.cw-top .ic { width: 15px; height: 15px; stroke-width: 2.6; }
+.cw-more { white-space: nowrap; }
+.alert .cw-when { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.cw.alert::before { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 3px rgba(255, 70, 84, 0.55), 0 0 26px 6px rgba(255, 45, 70, 0.6); animation: cw-alarm 1.3s ease-in-out infinite; }
+@keyframes cw-badge { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+@keyframes cw-alarm { 0%, 100% { opacity: 0.12; } 50% { opacity: 1; } }
 /* кошка крупная, хвост выглядывает за край карточки */
 .cw-cat { position: absolute; right: -7.5px; bottom: 14px; width: 171.6px; pointer-events: none; }
 .cw-cat svg { display: block; width: 100%; overflow: visible; }
@@ -549,7 +562,22 @@ button.cw { transition: transform 0.2s; }
 .sleep:not(.awake) .c-lids { opacity: 1; transition-delay: 0.38s; }
 .awake .c-nod { transform: translateY(-12px) rotate(2deg); transition: transform 0.3s ease-out; }
 .awake .c-open { transition: transform 0.28s ease-out, opacity 0.08s; }
-.soon .c-tail { animation-duration: 1.2s; }
+.soon .c-tail, .alert .c-tail { animation-duration: 1.2s; }
+/* новости: кошка поворачивается к надписи и смотрит на неё */
+.party .c-tail { animation-duration: 0.9s; }
+.party .c-pupil, .alert .c-pupil { animation: none !important; transform: translateX(-27px); }
+.alert .c-pupil { transform: translateX(-27px) scaleX(0.62); }
+.party .c-head, .alert .c-head { animation: cat-read 3s ease-in-out infinite; }
+.party .cw-cat.jump { transform-origin: 50% 100%; animation: cat-joy 0.66s var(--late) 4 both; }
+.alert .cw-cat.jump { transform-origin: 50% 100%; animation: cat-shock 0.8s var(--late) both; }
+@keyframes cat-read { 0%, 100% { transform: rotate(-3deg) translate(-12px, 2px); } 50% { transform: rotate(-5.5deg) translate(-18px, 8px); } }
+@keyframes cat-joy {
+  0%, 100% { transform: none; }
+  12% { transform: scale(1.05, 0.93); animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  50% { transform: translateY(-19px) scale(0.97, 1.05); animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.3); }
+  86% { transform: scale(1.04, 0.95); }
+}
+@keyframes cat-shock { 0%, 100% { transform: none; } 18% { transform: translateY(-13px) scale(0.96, 1.06); } 34% { transform: translate(-3px, 0); } 48% { transform: translate(3px, 0); } 62% { transform: translate(-3px, 0); } 76% { transform: translate(2px, 0); } }
 .soon .c-pupil { animation: cat-wide 2.4s ease-in-out infinite; }
 @keyframes cat-tail { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(8deg); } }
 @keyframes cat-breath { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.018); } }
@@ -596,6 +624,17 @@ button.cw { transition: transform 0.2s; }
 .sc-fall { overflow: visible; animation: sc-fall 14s linear infinite; }
 .sc-moth { width: 11px; animation: sc-moth 17s ease-in-out infinite; }
 .sc-moth svg { display: block; overflow: visible; fill: currentColor; stroke: rgba(var(--shade), 0.35); stroke-width: 1; animation: sc-wing 0.26s ease-in-out infinite alternate; }
+/* особые карточки: лучи и флажки, круги тревоги и молнии */
+.sp-rays { width: 150%; aspect-ratio: 1; margin: -75% 0 0 -75%; border-radius: 50%; background: repeating-conic-gradient(rgba(255, 255, 255, 0.2) 0 11deg, rgba(255, 255, 255, 0) 11deg 22.5deg);
+  -webkit-mask-image: radial-gradient(closest-side, #000 12%, transparent 72%); mask-image: radial-gradient(closest-side, #000 12%, transparent 72%); animation: sp-turn 46s linear infinite; }
+.sp-spark { overflow: visible; animation: sc-star 2.4s ease-in-out infinite; }
+.sp-flag { transform-origin: 0 0; animation: sp-flag 2.4s ease-in-out infinite; }
+.sp-ring { width: 74%; aspect-ratio: 1; margin: -37% 0 0 -37%; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.75); background: rgba(255, 255, 255, 0.1); animation: sp-ring 3.3s ease-out infinite; }
+.sp-bolt { overflow: visible; animation: sp-bolt 3.4s linear infinite; }
+@keyframes sp-turn { to { transform: rotate(360deg); } }
+@keyframes sp-flag { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+@keyframes sp-ring { 0% { transform: scale(0.25); opacity: 0.8; } 100% { transform: scale(1.15); opacity: 0; } }
+@keyframes sp-bolt { 0%, 38%, 100% { opacity: 0; transform: scale(0.9); } 42%, 46% { opacity: 1; transform: scale(1.08); } 50% { opacity: 0.25; } 54%, 74% { opacity: 1; transform: scale(1); } 84% { opacity: 0; } }
 @keyframes sc-drift { to { transform: translateX(-50%); } }
 @keyframes sc-halo { 0%, 100% { transform: scale(0.92); } 50% { transform: scale(1.08); } }
 @keyframes sc-star { 0%, 100% { opacity: 0.95; transform: scale(1); } 50% { opacity: 0.2; transform: scale(0.6); } }
@@ -726,6 +765,7 @@ button.cw { transition: transform 0.2s; }
   .sum b { font-size: 19px; }
   .cw { height: 126px; }
   .cw-text { left: 15px; right: 138px; }
+  .sc-l.sp-flags { top: 9%; }
   .cw-cat { width: 154.3px; right: -8.6px; bottom: 13px; }
   .cw-big { font-size: 20px; line-height: 24px; }
   .cw-big.left { font-size: 25px; line-height: 30px; }

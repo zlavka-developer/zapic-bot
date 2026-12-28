@@ -658,7 +658,10 @@ async def api_days(request: web.Request) -> web.Response:
 async def api_pending(request: web.Request) -> web.Response:
     ctx = _ctx(request)
     pending = await actions.open_requests(ctx.db, ctx.settings, ctx.scope)
-    return _json({"bookings": [booking_json(b, ctx) for b in pending]})
+    now = now_local(ctx.settings.tz)
+    cancels = await ctx.db.fresh_cancels(now.date().isoformat(), minutes_of(now), ctx.scope, ctx.salon.id)
+    return _json({"bookings": [booking_json(b, ctx) for b in pending],
+                  "cancelled": [booking_json(b, ctx) for b in cancels]})
 
 
 async def api_booking_action(request: web.Request) -> web.Response:
@@ -669,6 +672,9 @@ async def api_booking_action(request: web.Request) -> web.Response:
         raise ApiError(404, _("Запись не найдена"))
     if not actions.can_manage(ctx.settings, ctx.uid, booking):
         raise ApiError(403, _("Это пример записи — им управлять нельзя"))
+    if action == "seen":   # мастер посмотрел отмену: красная карточка больше не нужна
+        await ctx.db.mark(booking.id, "cancel_seen")
+        return _json({"ok": True})
     if action in ("confirm", "decline"):
         changed = await actions.decide(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking, action == "confirm")
     elif action == "cancel":

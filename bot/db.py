@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     reminded_soon INTEGER NOT NULL DEFAULT 0,  -- второе напоминание (за пару часов) отправлено или уже не нужно
     review_asked  INTEGER NOT NULL DEFAULT 0,  -- после визита попросили оценку
     return_asked  INTEGER NOT NULL DEFAULT 0,  -- позвали записаться снова
+    cancel_seen   INTEGER NOT NULL DEFAULT 0,  -- мастер посмотрел отмену клиента в мини-приложении
     salon_id      INTEGER NOT NULL DEFAULT 0,  -- чья запись: masters.id; 0 — салон из bot/salon.py (демо)
     currency      TEXT NOT NULL DEFAULT 'RUB'  -- валюта цены на момент записи
 );
@@ -189,6 +190,7 @@ class Booking:
     reminded_soon: int = 0
     review_asked: int = 0
     return_asked: int = 0
+    cancel_seen: int = 0
     salon_id: int = 0
     currency: str = "RUB"
 
@@ -299,6 +301,10 @@ class Database:
                 if flag in ("review_asked", "return_asked"):
                     # после обновления не просим отзыв за старые визиты и не зовём тех, кто был давно
                     await self.conn.execute(f"UPDATE bookings SET {flag}=1 WHERE day < date('now', '-2 day')")
+        if "cancel_seen" not in columns:
+            await self.conn.execute("ALTER TABLE bookings ADD COLUMN cancel_seen INTEGER NOT NULL DEFAULT 0")
+            # о старых отменах мастер уже знает из чата
+            await self.conn.execute("UPDATE bookings SET cancel_seen=1 WHERE status='cancelled'")
         if "salon_id" not in columns:   # всё, что было до аккаунтов, — записи салона из bot/salon.py
             await self.conn.execute("ALTER TABLE bookings ADD COLUMN salon_id INTEGER NOT NULL DEFAULT 0")
         if "currency" not in columns:
@@ -629,7 +635,7 @@ class Database:
     async def mark_reminded(self, booking_id: int) -> None:
         await self.conn.execute("UPDATE bookings SET reminded=1 WHERE id=?", (booking_id,))
 
-    FLAGS = ("reminded", "reminded_soon", "review_asked", "return_asked")
+    FLAGS = ("reminded", "reminded_soon", "review_asked", "return_asked", "cancel_seen")
 
     async def mark(self, booking_id: int, *flags: str) -> None:
         """Ставит отметки «уже отправлено» (из FLAGS)."""
@@ -679,6 +685,16 @@ class Database:
         return await self._select(
             f"status='pending' AND (day>? OR (day=? AND start_min>?)) AND {scope_sql}",
             (today, today, now_min, *scope_params),
+        )
+
+    async def fresh_cancels(self, today: str, now_min: int, scope_user: int | None = None,
+                            salon_id: int = 0) -> list[Booking]:
+        """Визиты, которые клиент отменил, а мастер ещё не посмотрел: последние отмены сверху."""
+        scope_sql, scope_params = self._scope(scope_user, salon_id)
+        return await self._select(
+            f"status='cancelled' AND cancelled_by='client' AND cancel_seen=0"
+            f" AND (day>? OR (day=? AND end_min>?)) AND {scope_sql}",
+            (today, today, now_min, *scope_params), order="updated_at DESC, id DESC",
         )
 
     async def bookings_in_scope(self, scope_user: int | None, statuses: tuple[str, ...],

@@ -138,6 +138,30 @@ async def test_decline_and_cancel_from_mini_app(env, client, web):
     assert days["bookings"] == [] and any(a <= start < b for a, b in days["free"]), "время снова свободно"
 
 
+async def test_client_cancel_shows_up_until_seen(env, client, web):
+    """Клиент отменил — мастер видит это в мини-приложении, пока не посмотрит."""
+    db, token = env["db"], env["settings"].bot_token
+    http = await web()
+    master, anna = Api(http, token, MASTER_ID), Api(http, token, 42)
+    await book(client)
+    first = (await master.get("/pending"))["bookings"][0]["id"]
+    assert (await master.get("/pending"))["cancelled"] == []
+    await master.post(f"/bookings/{first}/confirm")
+    await anna.post(f"/client/bookings/{first}/cancel")
+    news = await master.get("/pending")
+    assert news["bookings"] == [] and [(b["id"], b["cancelled_by"]) for b in news["cancelled"]] == [(first, "client")]
+    await master.post(f"/bookings/{first}/seen")
+    assert (await master.get("/pending"))["cancelled"] == []
+
+    # отменил сам мастер — это не новость; прошедший визит тоже
+    await book(client)
+    second = (await master.get("/pending"))["bookings"][0]["id"]
+    await master.post(f"/bookings/{second}/cancel")
+    assert (await master.get("/pending"))["cancelled"] == []
+    await db.conn.execute("UPDATE bookings SET cancelled_by='client', day='2020-01-01' WHERE id=?", (second,))
+    assert (await master.get("/pending"))["cancelled"] == []
+
+
 async def test_manual_booking(env, client, web):
     settings, token = env["settings"], env["settings"].bot_token
     master = Api(await web(), token, MASTER_ID)

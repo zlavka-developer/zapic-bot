@@ -497,6 +497,23 @@ async def api_signup(request: web.Request) -> web.Response:
     return _json({"link": await accounts.link(ctx.bot, account)})
 
 
+async def api_enter(request: web.Request) -> web.Response:
+    """Вход в кабинет по ключу — с любого Telegram-аккаунта."""
+    ctx = _ctx(request)
+    if not ctx.settings.accounts:
+        raise ApiError(404, _("Неизвестное действие"))
+    body = await _body(request)
+    await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
+    try:
+        account = await accounts.enter(ctx.bot, ctx.db, ctx.settings, ctx.uid, body.get("key"),
+                                       leave=body.get("leave") is True)
+    except accounts.AccountError as e:
+        raise ApiError(400, str(e)) from None
+    except accounts.OwnCabinet as e:   # спросим в приложении и заодно покажем ключ, чтобы туда можно было вернуться
+        return _json({"own": {"name": e.account.name, "key": await accounts.key_of(ctx.db, e.account)}})
+    return _json({"name": account.name})
+
+
 def account_only(handler: Handler) -> Handler:
     """Только хозяин аккаунта и только когда открыт его кабинет."""
     async def wrapper(request: web.Request) -> web.Response:
@@ -514,6 +531,14 @@ async def api_account_update(request: web.Request) -> web.Response:
     ctx = _ctx(request)
     await ctx.db.update_account(ctx.salon.id, **accounts.parse_profile(await _body(request)))
     return _json({"ok": True})
+
+
+async def api_key(request: web.Request) -> web.Response:
+    """Ключ от кабинета: GET — показать, POST — сделать новый."""
+    ctx = _ctx(request)
+    account = await ctx.db.account(ctx.salon.id)
+    key = await (accounts.new_key if request.method == "POST" else accounts.key_of)(ctx.db, account)
+    return _json({"key": key})
 
 
 async def _services_json(ctx: Ctx) -> web.Response:
@@ -1058,8 +1083,11 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_put("/api/place", api_place)
     r.add_get("/api/signup", api_signup_form)
     r.add_post("/api/signup", api_signup)
+    r.add_post("/api/enter", api_enter)
     r.add_put("/api/account", account_only(api_account_update))
     r.add_post("/api/account/subscribe", account_only(api_subscribe))
+    r.add_get("/api/account/key", account_only(api_key))
+    r.add_post("/api/account/key", account_only(api_key))
     r.add_post("/api/account/services", account_only(api_service_add))
     r.add_put(r"/api/account/services/{id:\d+}", account_only(api_service_update))
     r.add_delete(r"/api/account/services/{id:\d+}", account_only(api_service_delete))

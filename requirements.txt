@@ -1,3 +1,4 @@
 aiogram==3.34.0
 aiosqlite==0.22.1
+cryptography==51.0.1
 tzdata==2026.1

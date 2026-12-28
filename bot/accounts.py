@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot
@@ -242,6 +243,114 @@ async def register(db: Database, settings: Settings, user_id: int, data: dict) -
     return await db.account(salon_id)
 
 
+# ── ключ от кабинета ─────────────────────────────────────────────────────
+
+
+KEY_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"   # без похожих друг на друга 0/O, 1/I/L
+_RU_KEYS = str.maketrans("АВЕКМНРСТУХ", "ABEKMHPCTYX")   # набрали русской раскладкой
+KEY_CHANGE_AFTER = timedelta(hours=24)
+MAX_WRONG_KEYS = 5
+WRONG_KEYS_FOR = 15 * 60   # секунд
+
+
+class OwnCabinet(Exception):
+    """На этом аккаунте уже открыт свой кабинет: сначала спрашиваем, точно ли из него уйти."""
+
+    def __init__(self, account: Account) -> None:
+        super().__init__(account.name)
+        self.account = account
+
+
+def make_key() -> str:
+    """Ключ от кабинета: «ZB-7KXM-Q2PD-9RTA». Вариантов около 10^18 — подобрать нельзя."""
+    return "ZB-" + "-".join("".join(secrets.choice(KEY_CHARS) for _i in range(4)) for _n in range(3))
+
+
+def clean_key(raw: object) -> str | None:
+    """Ключ, как его вписал человек: с пробелами, маленькими или русскими буквами, без ZB."""
+    text = raw.upper().translate(_RU_KEYS) if isinstance(raw, str) and len(raw) <= 100 else ""
+    text = re.sub(r"[^A-Z0-9]", "", text)
+    if len(text) == 14 and text.startswith("ZB"):
+        text = text[2:]
+    if len(text) != 12 or any(c not in KEY_CHARS for c in text):
+        return None
+    return f"ZB-{text[:4]}-{text[4:8]}-{text[8:]}"
+
+
+async def key_of(db: Database, account: Account) -> str:
+    if account.key:
+        return account.key
+    key = make_key()
+    await db.set_key(account.id, key)
+    return key
+
+
+async def can_change_key(db: Database, account: Account, now: datetime | None = None) -> bool:
+    """Кто только что вошёл по ключу, сменить его может через сутки.
+
+    Иначе тот, кто подсмотрел ключ, сразу бы его поменял, и мастер уже не вернулся бы. Сам мастер,
+    вернувшись, меняет ключ сразу: раньше кабинет был у него дольше суток.
+    """
+    now = now or datetime.now(timezone.utc)
+    moves = await db.key_moves(account.id)
+    if not moves:
+        return True
+    since, holder = datetime.fromisoformat(account.created_at), moves[0][0]
+    for _from, to, at in [*moves, (0, 0, now.isoformat())]:
+        until = datetime.fromisoformat(at)
+        if holder == account.user_id and until - since >= KEY_CHANGE_AFTER:
+            return True
+        since, holder = until, to
+    return False
+
+
+async def new_key(db: Database, account: Account) -> str:
+    """Меняет ключ: по прежнему больше не войти."""
+    if not await can_change_key(db, account):
+        raise AccountError(_("Вы только что вошли по ключу. Сделать новый можно через сутки"))
+    key = make_key()
+    await db.set_key(account.id, key)
+    return key
+
+
+_wrong_keys: dict[int, list[float]] = {}   # человек → когда он вводил неверные ключи
+
+
+def _check_tries(user_id: int) -> None:
+    now = time.monotonic()
+    for uid in [u for u, tries in _wrong_keys.items() if now - tries[-1] > WRONG_KEYS_FOR]:
+        del _wrong_keys[uid]
+    if len(_wrong_keys.get(user_id, ())) >= MAX_WRONG_KEYS:
+        raise AccountError(_("Слишком много попыток. Подождите 15 минут"))
+
+
+async def enter(bot: Bot, db: Database, settings: Settings, user_id: int, raw_key: object, *,
+                leave: bool = False) -> Account:
+    """Вход в кабинет по ключу: кабинет переходит на этот Telegram-аккаунт, прежнему бот пишет об этом.
+
+    OwnCabinet — у человека уже есть свой кабинет, а leave не указан.
+    """
+    _check_tries(user_id)
+    key = clean_key(raw_key)
+    account = await db.account_by_key(key) if key else None
+    if account is None:
+        _wrong_keys.setdefault(user_id, []).append(time.monotonic())
+        raise AccountError(_("Такого ключа нет. Проверьте буквы и цифры"))
+    _wrong_keys.pop(user_id, None)
+    own = await db.account_of(user_id)
+    if own and own.id != account.id and not leave:
+        raise OwnCabinet(own)
+    moved = await db.move_account(account.id, user_id)
+    await db.set_place(user_id, account.id)
+    await db.set_role(user_id, "master")
+    if moved:
+        log.info("Вход по ключу в кабинет №%s", account.id)
+        if not account.is_away:
+            async with speaking_to(db, account.user_id):
+                await safe_send(bot, account.user_id, T.cabinet_moved(account), K.enter_kb(settings.root))
+    return await db.account(account.id)
+
+
 async def link(bot: Bot, account: Account) -> str:
     """Личная ссылка, по которой клиенты записываются к этому мастеру."""
     return f"https://t.me/{(await bot.me()).username}?start={account.code}"
@@ -331,8 +440,7 @@ async def invoice_link(bot: Bot, settings: Settings, account: Account) -> str:
     )
 
 
-async def paid_account(db: Database, payload: str, user_id: int) -> Account | None:
-    """Аккаунт из счёта — только если платит его хозяин."""
+async def invoice_account(db: Database, payload: str) -> Account | None:
+    """Аккаунт, за который выставлен счёт."""
     match = re.fullmatch(r"sub:(\d{1,12})", payload or "")
-    account = await db.account(int(match[1])) if match else None
-    return account if account and account.user_id == user_id else None
+    return await db.account(int(match[1])) if match else None

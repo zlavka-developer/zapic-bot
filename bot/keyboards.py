@@ -111,9 +111,9 @@ class Again(CallbackData, prefix="ag"):
 
 
 class Adm(CallbackData, prefix="adm"):
-    """Владелец бота: продлить подписку мастеру."""
+    """Владелец бота: продлить подписку мастеру, вернуть данные из копии."""
 
-    action: str  # extend
+    action: str  # extend / restore
     id: int = 0
 
 
@@ -180,8 +180,9 @@ def role_kb(settings: Settings, current: str | None = None) -> InlineKeyboardMar
 
 
 def lobby_kb(settings: Settings) -> InlineKeyboardMarkup:
-    """Не открыт ни один мастер: можно создать свой кабинет или сменить язык."""
-    return kb(*signup_rows(settings), [settings_btn()])
+    """Не открыт ни один мастер: можно создать свой кабинет, войти в него по ключу или сменить язык."""
+    enter = [] if settings.own_salon_id else enter_kb(settings)
+    return kb(*signup_rows(settings), *(enter.inline_keyboard if enter else []), [settings_btn()])
 
 
 def signup_rows(settings: Settings) -> list[list[InlineKeyboardButton]]:
@@ -209,6 +210,16 @@ def _own_cabinet_rows(settings: Settings) -> list[list[InlineKeyboardButton]]:
 def my_cabinet_kb(settings: Settings) -> InlineKeyboardMarkup:
     """Под сообщениями о подписке: сразу в свой кабинет."""
     return kb([ib(_("Мой кабинет"), E.briefcase, cb=Menu(action="mine"), style="primary")])
+
+
+def restore_kb() -> InlineKeyboardMarkup:
+    return kb([ib(_("Вернуть эти данные"), E.check, cb=Adm(action="restore"), style="danger")])
+
+
+def enter_kb(settings: Settings) -> InlineKeyboardMarkup | None:
+    """Приложение сразу на вводе ключа от кабинета."""
+    url = settings.enter_link()
+    return kb([ib(_("Войти по ключу"), E.lock, web_app=url)]) if url else None
 
 
 def admin_account_kb(salon_id: int) -> InlineKeyboardMarkup:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from .db import Account, Booking, Review, Wait
+from .db import Account, Booking, Copy, Review, Wait
 from .emoji import E, by_name
 from .i18n import _, get_lang, plural, tr_title
 from .paws import Paws
@@ -724,7 +724,52 @@ def admin_accounts(rows: list[tuple[Account, dict]], total: int) -> str:
         return head + "\n\n" + _("Пока никто не создал свой кабинет.")
     counts = {k: sum(1 for _a, st in rows if st["state"] == k) for k in ("trial", "active", "over")}
     head += "\n" + _("на пробном: {trial}, с подпиской: {active}, закончилась: {over}", **counts)
+    head += "\n" + _("Мастер потерял ключ — сделайте новый: /key и номер кабинета.")
     return "\n\n".join([head] + [f"№{a.id} {_account_line(a)}\n{subscription_state(st)}" for a, st in rows[:20]])
+
+
+def cabinet_moved(a: Account) -> str:
+    """Прежнему аккаунту: в кабинет вошли по ключу с другого."""
+    return (
+        f"{E.warning} <b>" + _("В кабинет «{name}» вошли с другого Telegram", name=esc(a.name)) + "</b>\n\n"
+        + _("Теперь он открывается там, а здесь — нет. Если это вы, всё в порядке.") + "\n\n"
+        + _("Если не вы — откройте приложение, нажмите «Войти по ключу», впишите свой ключ и сразу сделайте новый.")
+    )
+
+
+def admin_new_key(a: Account, key: str) -> str:
+    return (
+        f"{E.lock} <b>" + _("Новый ключ для кабинета №{id}", id=a.id) + f"</b>\n\n{_account_line(a)}\n\n<code>{key}</code>\n\n"
+        + _("Прежний ключ больше не работает. Отдайте новый только самому мастеру: с ним можно войти в кабинет.")
+    )
+
+
+def _copy_line(info: Copy) -> str:
+    return _("мастеров: {masters}, записей: {bookings}", masters=info.masters, bookings=info.bookings)
+
+
+def backup_caption(info: Copy, day: date) -> str:
+    return (
+        "🗄 <b>" + _("Копия данных за {date}", date=fmt_date_long(day)) + "</b>\n" + _copy_line(info) + "\n\n"
+        + _("Файл заперт паролем. Если данные на сервере пропадут, ответьте на него командой /restore.")
+    )
+
+
+def backup_too_big(size: int) -> str:
+    return f"{E.warning} " + _("Копия данных стала слишком большой для Telegram ({mb} МБ). Нужен другой способ её хранить.",
+                               mb=size // 1_000_000)
+
+
+def restore_ask(info: Copy, now: Copy) -> str:
+    return (
+        f"{E.warning} <b>" + _("Вернуть данные из этой копии?") + "</b>\n\n"
+        + _("В копии") + f" — {_copy_line(info)}\n" + _("Сейчас") + f" — {_copy_line(now)}\n\n"
+        + _("Всё, что появилось после копии, пропадёт. Нынешние данные я сначала пришлю вам файлом.")
+    )
+
+
+def restored(info: Copy) -> str:
+    return f"{E.check_circle} <b>" + _("Данные вернулись") + f"</b>\n\n" + _copy_line(info)
 
 
 def pay_support() -> str:

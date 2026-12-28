@@ -551,7 +551,7 @@ async def test_lobby_without_link(env, api):
             assert "Откройте ссылку, которую прислал мастер" in said and "14 дней" in said, text
             assert SALON.name not in said
             urls = [b.web_app.url for b in guest.buttons() if b.web_app]
-            assert urls == ["https://app.example?new=1"], text
+            assert urls == ["https://app.example?new=1", "https://app.example?enter=1"], text
         await guest.send("/settings")
         await guest.press("Назад")
         assert "Откройте ссылку" in env["session"].texts_to(uid)[-1]

@@ -109,6 +109,7 @@
     window: '<path d="M5 21V10a7 7 0 0 1 14 0v11"/><path d="M12 3v18M5 12.5h14M3 21h18"/>',
     paw: '<path d="M12 12.2c-2.8 0-5 2.7-5 5 0 1.7 1.2 2.6 2.6 2.6.9-.2 1.6-.5 2.4-.5s1.5.3 2.4.5c1.4 0 2.6-.9 2.6-2.6 0-2.3-2.2-5-5-5z" fill="currentColor"/><path d="M5 9.3v1.8M9.3 5v2.2M14.7 5v2.2M19 9.3v1.8" stroke-width="3.4"/>',
     coin: '<circle cx="12" cy="12" r="9.2"/><g transform="translate(5.4 5) scale(0.55)" fill="currentColor" stroke="none"><path d="M12 11.6c-3 0-5.6 3-5.6 5.6 0 2 1.4 3 3 3 1.1-.3 1.7-.6 2.6-.6s1.5.6 2.6.6c1.6 0 3-1 3-3 0-2.6-2.6-5.6-5.6-5.6z"/><circle cx="5" cy="11" r="2.3"/><circle cx="9.2" cy="6.7" r="2.5"/><circle cx="14.8" cy="6.7" r="2.5"/><circle cx="19" cy="11" r="2.3"/></g>',
+    key: '<circle cx="8" cy="15.5" r="4.8"/><path d="m11.4 12.1 8.9-8.9M16.2 7.3l3.2 3.2"/>',
     lock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     chevron: '<path d="m9 18 6-6-6-6"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
@@ -137,6 +138,7 @@
 
   // залитые значки для панели вкладок и крупных строк
   const G = {
+    key: '<path fill-rule="evenodd" d="M15.3 2.2a6.5 6.5 0 0 0-6.2 8.4l-6.4 6.4a1.3 1.3 0 0 0-.4.9v2.7a1.2 1.2 0 0 0 1.2 1.2h2.8a1.2 1.2 0 0 0 1.2-1.2v-1.4h1.4a1.2 1.2 0 0 0 1.2-1.2v-1.5l1.5-1.5a6.5 6.5 0 1 0 3.7-12.8zm1.7 3.1a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/>',
     calendar: '<path d="M7.75 2.25a1 1 0 0 1 1 1V4.5h6.5V3.25a1 1 0 1 1 2 0v1.29A4 4 0 0 1 21 8.5v.25H3V8.5a4 4 0 0 1 3.75-3.96V3.25a1 1 0 0 1 1-1zM3 10.5h18v6.75a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/>',
     inbox: '<path fill-rule="evenodd" d="M7.1 3.75h9.8a3 3 0 0 1 2.77 1.85l2.1 5.1c.15.37.23.76.23 1.15v5.4a3.5 3.5 0 0 1-3.5 3.5h-13A3.5 3.5 0 0 1 2 17.25v-5.4c0-.39.08-.78.23-1.15l2.1-5.1A3 3 0 0 1 7.1 3.75zm0 2a1 1 0 0 0-.92.62L4.2 11.25h3.3c.6 0 1.12.36 1.36.9a3.43 3.43 0 0 0 6.28 0c.24-.54.77-.9 1.36-.9h3.3l-1.98-4.88a1 1 0 0 0-.92-.62z"/>',
     users: '<circle cx="8.75" cy="7.75" r="3.75"/><path d="M1.75 18.4c0-3.2 3.1-5.4 7-5.4s7 2.2 7 5.4c0 1-.8 1.6-1.8 1.6H3.55c-1 0-1.8-.6-1.8-1.6z"/><path d="M15.2 11.1a3.25 3.25 0 1 0-1.1-6.1 5.7 5.7 0 0 1 1.1 6.1zM17.6 18.4c0-2.2-1-4-2.6-5.2.4-.1.8-.1 1.2-.1 3.4 0 6.05 1.9 6.05 4.7 0 .9-.7 1.45-1.6 1.45h-3.1c.05-.27.05-.56.05-.85z"/>',
@@ -303,7 +305,7 @@
 
   // Чей экран открыт, сервер помнит сам. X-Place — проверка: если человек тем временем перешёл к другому
   // мастеру (например, по ссылке в чате), сервер ответит «moved», и мы откроем то, что нужно.
-  const ANY_PLACE = ['/bootstrap', '/place', '/signup'];
+  const ANY_PLACE = ['/bootstrap', '/place', '/signup', '/enter'];
 
   async function api(path, { method = 'GET', body } = {}) {
     let res;
@@ -615,6 +617,7 @@
       <div class="group pad">${steps([t('Создайте кабинет: услуги, цены и часы работы'), t('Отправьте клиентам свою ссылку'), t('Они запишутся сами, а заявка придёт вам')])}
         <button class="btn primary" data-act="wiz-open">${t('Создать кабинет')}</button></div>
       <p class="fine center">${t('Первые {days} бесплатно.', { days: plural(b.trial_days, t('день|дня|дней')) })}</p>
+      <button class="quiet" data-act="enter">${icon('key', 'ic-sm')}${t('Уже есть кабинет? Войти по ключу')}</button>
       <div class="sec-title">${t('Вы клиент?')}</div>
       <div class="group"><div class="row role"><span class="role-ic">${icon('link')}</span>
         <div class="row-main"><div class="row-title">${t('Откройте ссылку мастера')}</div><div class="row-sub wrap">${t('Её присылает мастер. По ней сразу откроется запись к нему.')}</div></div></div></div>
@@ -2242,7 +2245,7 @@
     const rows = [];
     if (b.account) { if (S.mode === 'client') rows.push(row('switch-role', 'data-role="master"', 'briefcase', t('Мой кабинет'), t('Ссылка, услуги, подписка'))); }
     else if (b.mine) rows.push(row('place', 'data-to="mine"', 'briefcase', b.mine.id === b.place ? t('Мой кабинет') : t('Открыть мой кабинет'), esc(b.mine.name)));
-    else if (canSignUp()) rows.push(row('wiz-open', '', 'plus', t('Создать свой кабинет'), t('Для мастеров')));
+    else if (canSignUp()) rows.push(row('wiz-open', '', 'plus', t('Создать свой кабинет'), t('Для мастеров')), row('enter', '', 'key', t('Войти по ключу'), t('Если кабинет уже есть')));
     for (const m of b.masters || []) if (m.id !== b.place && !(b.mine && m.id === b.mine.id)) rows.push(row('place', `data-to="${m.id}"`, 'user', esc(m.name), esc(m.tagline)));
     if (b.place && b.has_demo && b.mine) rows.push(row('place', 'data-to="demo"', 'calendar', t('Открыть демо')));
     return rows.length ? `<div class="group places">${rows.join('')}</div>` : '';
@@ -2255,6 +2258,80 @@
       await api('/place', { method: 'PUT', body: { to } });
       await reopen();
     } catch (e) { handleError(e); }
+  }
+
+  // ── ключ от кабинета ──────────────────────────────────────────────────
+
+  const keyBox = (key) => `<button class="keybox" data-act="copy-key" data-text="${esc(key)}" aria-label="${t('Скопировать ключ')}"><b>${esc(key)}</b>${icon('copy', 'ic-sm')}</button>`;
+
+  const keyBody = (key) => `${keyBox(key)}
+      <p class="fine">${t('Потеряете этот Telegram — откройте Zabook с любого другого и впишите ключ. Кабинет, клиенты и записи перейдут туда.')}</p>
+      <p class="fine">${t('Сохраните ключ в заметках. Никому не отправляйте: с ним в кабинет войдёт кто угодно.')}</p>`;
+
+  async function openKey(el) {
+    haptic.tap();
+    el.classList.add('loading');
+    try {
+      const { key } = await api('/account/key');
+      openSheet({
+        title: t('Ключ для входа'), body: keyBody(key),
+        foot: `<button class="btn primary" data-act="copy-key" data-text="${esc(key)}">${t('Скопировать ключ')}</button>
+          <div class="btn-row"><button class="btn soft sm" data-act="new-key">${t('Новый ключ')}</button><button class="btn soft sm" data-act="enter">${t('Другой кабинет')}</button></div>`,
+      });
+    } catch (e) { handleError(e); }
+    el.classList.remove('loading');
+  }
+
+  async function newKey(btn) {
+    if (!await confirmDialog(t('Сделать новый ключ? Старый перестанет работать.'))) return;
+    btn.classList.add('loading');
+    try {
+      const { key } = await api('/account/key', { method: 'POST' });
+      const sheet = stack[stack.length - 1];
+      sheet.set('body', keyBody(key));
+      $('.btn.primary', sheet.el).dataset.text = key;
+      haptic.ok();
+      toast(t('Новый ключ готов. Сохраните его.'));
+    } catch (e) { handleError(e); }
+    btn.classList.remove('loading');
+  }
+
+  function openEnter() {
+    haptic.tap();
+    openSheet({
+      title: t('Войти по ключу'),
+      body: `<div class="group fields"><input class="field key" id="key-in" maxlength="40" placeholder="ZB-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="${t('Ключ от кабинета')}"></div>
+        <p class="fine">${t('Кабинет откроется здесь, а на прежнем Telegram закроется. Клиенты, записи и ссылка останутся.')}</p>`,
+      foot: `<button class="btn primary" data-act="enter-go">${t('Войти')}</button>`,
+    });
+    setTimeout(() => { const input = $('#key-in'); if (input) input.focus({ preventScroll: true }); }, 350);
+  }
+
+  async function enterByKey(btn, leave = false) {
+    const key = leave ? btn.dataset.key : $('#key-in').value.trim();
+    if (!key) { $('#key-in').focus(); return; }
+    btn.classList.add('loading');
+    try {
+      const res = await api('/enter', { method: 'POST', body: { key, leave } });
+      if (res.own) return askLeave(res.own, key);
+      haptic.ok();
+      await reopen();
+      toast(t('Вы вошли в кабинет «{name}»', { name: res.name }));
+    } catch (e) {
+      btn.classList.remove('loading');
+      handleError(e);
+    }
+  }
+
+  // на этом аккаунте уже есть кабинет: он не пропадёт, но войти в него снова можно только по его ключу
+  function askLeave(own, key) {
+    haptic.warn();
+    const sheet = stack[stack.length - 1];
+    $('.sheet-title', sheet.el).textContent = t('Здесь уже есть кабинет');
+    sheet.set('body', `<p class="fine">${t('Сейчас открыт «{name}». Он закроется, и записаться в него будет нельзя, пока вы не войдёте туда по его ключу:', { name: esc(own.name) })}</p>
+      ${keyBox(own.key)}<p class="fine">${t('Сначала сохраните этот ключ.')}</p>`);
+    sheet.set('foot', `<button class="btn danger" data-act="enter-leave" data-key="${esc(key)}">${t('Закрыть его и войти в другой')}</button>
+      <button class="btn soft" data-act="close-sheet">${t('Остаться')}</button>`);
   }
 
   // всё с начала: сменился мастер, поэтому прежние записи, услуги и график больше не нужны
@@ -2471,6 +2548,7 @@
         ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'))}
         ${earned() ? row('cabinet', 'data-kind="earned"', 'coin', t('Zabook вернул вам'), earned().sum ? money(earned().sum) : '') : ''}
         ${row('cabinet', 'data-kind="subscription"', 'wallet', t('Подписка'), until, sub.state === 'over' ? 'red' : '')}
+        ${row('key', '', 'key', t('Ключ для входа'))}
         ${look}
         ${row('settings', '', 'gear', t('Настройки'))}
       </div>
@@ -3040,6 +3118,12 @@
     'subscribe': (el) => subscribe(el),
     'share-link': () => shareLink(),
     'copy-link': async (el) => { await copyText(S.boot.account.link); haptic.ok(); showCopied(el); toast(t('Ссылка скопирована. Вставьте её в сообщение клиенту.')); },
+    'key': (el) => openKey(el),
+    'new-key': (el) => newKey(el),
+    'copy-key': async (el) => { await copyText(el.dataset.text); haptic.ok(); toast(t('Ключ скопирован. Вставьте его в заметки.')); },
+    'enter': () => openEnter(),
+    'enter-go': (el) => enterByKey(el),
+    'enter-leave': (el) => enterByKey(el, true),
     'wiz-open': () => openWizard(),
     'wiz-back': () => wizBack(),
     'wiz-next': () => wizNext(),
@@ -3195,6 +3279,10 @@
     }
   });
 
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.id === 'key-in') $('[data-act="enter-go"]').click();
+  });
+
   // ── запуск ────────────────────────────────────────────────────────────
 
   async function start() {
@@ -3227,6 +3315,7 @@
     else { renderTabbar(); render({ keepScroll: false }); }
     if (query.get('new') && canSignUp()) await openWizard();   // кнопка «Создать свой кабинет» в чате
     else if (query.get('new') && S.boot.mine && S.boot.mine.id !== S.boot.place) await openPlace('mine');
+    if (query.get('enter') && canSignUp()) openEnter();   // кнопка «Войти по ключу» в чате
 
     // свежие данные, когда человек возвращается в приложение, и раз в минуту
     const refreshNow = async () => {

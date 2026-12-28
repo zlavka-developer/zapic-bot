@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 import aiosqlite
 
@@ -95,7 +97,22 @@ CREATE TABLE IF NOT EXISTS masters (
     paid_until TEXT NOT NULL,              -- до какого момента открыта запись (UTC)
     paid       INTEGER NOT NULL DEFAULT 0, -- 0 — идёт пробный период, 1 — подписку уже продлевали
     warned     TEXT,                       -- последнее напоминание о подписке: soon / over
-    asked_at   TEXT                        -- когда мастер последний раз просил продлить
+    asked_at   TEXT,                       -- когда мастер последний раз просил продлить
+    key        TEXT                        -- ключ от кабинета: с ним в него входят с другого Telegram-аккаунта
+);
+-- входы в кабинеты по ключу: чей кабинет, с какого аккаунта на какой перешёл
+CREATE TABLE IF NOT EXISTS key_moves (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    salon_id  INTEGER NOT NULL,
+    from_user INTEGER NOT NULL,
+    to_user   INTEGER NOT NULL,
+    at        TEXT NOT NULL
+);
+-- ночные копии базы, которые бот отправил владельцу (bot/backup.py)
+CREATE TABLE IF NOT EXISTS backups (
+    day     TEXT PRIMARY KEY,
+    size    INTEGER NOT NULL,
+    sent_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS master_services (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -341,6 +358,23 @@ class Account:
     paid: int
     warned: str | None
     asked_at: str | None = None
+    key: str | None = field(default=None, repr=False)
+
+    @property
+    def is_away(self) -> bool:
+        """Хозяин ушёл в другой кабинет: в этот можно вернуться только по ключу."""
+        return self.user_id <= 0
+
+
+@dataclass
+class Copy:
+    """Сколько всего в базе — чтобы сравнить копию с нынешними данными."""
+
+    masters: int
+    bookings: int
+
+    SQL: ClassVar[str] = """SELECT (SELECT COUNT(*) FROM masters),
+                                (SELECT COUNT(*) FROM bookings WHERE salon_id=0 OR salon_id IN (SELECT id FROM masters))"""
 
 
 class SlotTaken(Exception):
@@ -400,6 +434,10 @@ class Database:
             columns = {row[1] for row in await cur.fetchall()}
         if "salon_id" not in columns:   # чья запись открыта у человека; 0 — салон из bot/salon.py
             await self.conn.execute("ALTER TABLE users ADD COLUMN salon_id INTEGER NOT NULL DEFAULT 0")
+        async with self.conn.execute("PRAGMA table_info(masters)") as cur:
+            if "key" not in {row[1] for row in await cur.fetchall()}:
+                await self.conn.execute("ALTER TABLE masters ADD COLUMN key TEXT")
+        await self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_masters_key ON masters(key)")
         if "role" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN role TEXT")
         if "lang" not in columns:
@@ -417,6 +455,40 @@ class Database:
         if self._conn is not None:
             await self._conn.close()
             self._conn = None
+
+    # ── копия базы ───────────────────────────────────────────────────────
+
+    async def copy_to(self, path: str) -> None:
+        """Целая копия базы одним файлом. Файла path ещё не должно быть."""
+        await self.conn.execute("VACUUM INTO ?", (path,))
+
+    async def replace_with(self, path: str) -> None:
+        """Ставит на место базы файл path (он лежит рядом с ней). Прежняя база остаётся в <имя>.before."""
+        before = self.path + ".before"
+        async with self._booking_lock:
+            await self.close()   # вместе с этим SQLite дописывает в файл всё, что было в журнале
+            try:
+                os.replace(self.path, before)
+                os.replace(path, self.path)
+                await self.connect()
+            except BaseException:
+                await self.close()
+                if os.path.exists(before):
+                    os.replace(before, self.path)
+                await self.connect()
+                raise
+
+    async def totals(self) -> Copy:
+        async with self.conn.execute(Copy.SQL) as cur:
+            return Copy(*await cur.fetchone())
+
+    async def has_backup(self, day: str) -> bool:
+        async with self.conn.execute("SELECT 1 FROM backups WHERE day=?", (day,)) as cur:
+            return await cur.fetchone() is not None
+
+    async def add_backup(self, day: str, size: int) -> None:
+        await self.conn.execute("INSERT OR REPLACE INTO backups(day, size, sent_at) VALUES (?, ?, ?)",
+                                (day, size, utc_now_iso()))
 
     # ── пользователи ─────────────────────────────────────────────────────
 
@@ -546,6 +618,57 @@ class Database:
 
     async def account_by_code(self, code: str) -> Account | None:
         return await self._account("code", code)
+
+    async def account_by_key(self, key: str) -> Account | None:
+        return await self._account("key", key)
+
+    async def set_key(self, salon_id: int, key: str) -> None:
+        await self.conn.execute("UPDATE masters SET key=? WHERE id=?", (key, salon_id))
+
+    async def key_moves(self, salon_id: int) -> list[tuple[int, int, str]]:
+        """Кто и когда входил по ключу: (с какого аккаунта, на какой, время), старые первыми."""
+        async with self.conn.execute(
+            "SELECT from_user, to_user, at FROM key_moves WHERE salon_id=? ORDER BY id", (salon_id,)
+        ) as cur:
+            return [tuple(row) for row in await cur.fetchall()]
+
+    async def move_account(self, salon_id: int, user_id: int) -> bool:
+        """Переносит кабинет на другой Telegram-аккаунт, всё сразу или ничего. False — он уже там.
+
+        Записи, услуги, график, заметки и ссылка привязаны к номеру кабинета и остаются как есть. Если у
+        человека уже был кабинет, тот остаётся без хозяина (user_id = −номер), пока в него не войдут по ключу.
+        """
+        async with self._booking_lock:
+            account = await self.account(salon_id)
+            if account is None or account.user_id == user_id:
+                return False
+            # одним скриптом: иначе между запросами вклинились бы чужие. Все значения — числа и дата, не ввод человека
+            old, new, sid, now = int(account.user_id), int(user_id), int(salon_id), utc_now_iso()
+            try:
+                await self.conn.executescript(f"""
+                    BEGIN;
+                    INSERT INTO key_moves(salon_id, from_user, to_user, at)
+                        SELECT id, user_id, -id, '{now}' FROM masters WHERE user_id={new};
+                    UPDATE masters SET user_id=-id WHERE user_id={new};
+                    UPDATE masters SET user_id={new} WHERE id={sid};
+                    INSERT INTO key_moves(salon_id, from_user, to_user, at) VALUES ({sid}, {old}, {new}, '{now}');
+                    -- цвет приложения едет вместе с мастером, если на новом аккаунте он ничего не выбирал
+                    UPDATE users SET (theme_mode, theme_color) =
+                            (SELECT o.theme_mode, o.theme_color FROM users o WHERE o.user_id={old})
+                        WHERE user_id={new} AND theme_mode IS NULL AND theme_color IS NULL
+                          AND EXISTS (SELECT 1 FROM users o WHERE o.user_id={old});
+                    -- прежнему аккаунту кабинет больше не показываем и карточки заявок в его чате не обновляем
+                    UPDATE users SET salon_id=0, role=NULL WHERE user_id={old} AND salon_id={sid};
+                    DELETE FROM visits WHERE user_id={old} AND salon_id={sid};
+                    DELETE FROM master_cards WHERE chat_id={old}
+                        AND booking_id IN (SELECT id FROM bookings WHERE salon_id={sid});
+                    COMMIT;
+                """)
+            except BaseException:
+                if self.conn.in_transaction:
+                    await self.conn.execute("ROLLBACK")
+                raise
+            return True
 
     async def accounts(self) -> list[Account]:
         async with self.conn.execute("SELECT * FROM masters ORDER BY id DESC") as cur:

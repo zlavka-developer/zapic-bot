@@ -22,6 +22,8 @@ from .timezones import resolve_tz
 
 def is_open(base: Settings, account: Account, now: datetime | None = None) -> bool:
     """Идёт пробный период или подписка. Кабинет владельца бота открыт всегда."""
+    if account.is_away:   # заявки некому увидеть
+        return False
     now = now or datetime.now(timezone.utc)
     return base.is_admin(account.user_id) or datetime.fromisoformat(account.paid_until) > now
 
@@ -47,7 +49,7 @@ async def open_account(db: Database, settings: Settings, account: Account,
     base = settings.root
     place = replace(
         base, base=base, salon_id=account.id, own_salon_id=own_salon_id, currency=account.currency,
-        admin_ids=frozenset({account.user_id}), demo_mode=False, demo_seed=False,
+        admin_ids=frozenset() if account.is_away else frozenset({account.user_id}), demo_mode=False, demo_seed=False,
     )
     place = replace(place, tz=await resolve_tz(db, base, owner_for(place, account.user_id)))
     return place, salon_of(base, account, await db.services(account.id))

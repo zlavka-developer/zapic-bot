@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -63,6 +63,7 @@ class Settings:
     subscription_price: str = "15 €"    # цена за 30 дней — показывается мастеру
     subscription_stars: int = 0         # оплата в Telegram Stars; 0 — выключена, продлевает владелец бота
     subscription_stars_later: int = 0   # цена после акции: больше нынешней — мастер видит, что сейчас стартовая
+    backup_password: str = field(default="", repr=False)   # пароль ночной копии данных; пусто — копий нет
     # Чья запись открыта. Заполняет bot/places.py: у аккаунта мастера свои настройки, где он — единственный мастер
     salon_id: int = 0                   # 0 — салон из bot/salon.py
     own_salon_id: int = 0               # свой аккаунт человека, который сейчас пользуется ботом
@@ -96,6 +97,12 @@ class Settings:
         if not self.webapp_url or not self.accounts:
             return None
         return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}new=1"
+
+    def enter_link(self) -> str | None:
+        """Адрес мини-приложения сразу на вводе ключа от кабинета."""
+        if not self.webapp_url or not self.accounts:
+            return None
+        return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}enter=1"
 
 
 def _webapp_url() -> str | None:
@@ -143,4 +150,5 @@ def get_settings() -> Settings:
         subscription_price=os.getenv("SUBSCRIPTION_PRICE", "").strip() or "15 €",
         subscription_stars=_int("SUBSCRIPTION_STARS", 0),
         subscription_stars_later=_int("SUBSCRIPTION_STARS_LATER", 0),
+        backup_password=os.getenv("BACKUP_PASSWORD", "").strip(),
     )

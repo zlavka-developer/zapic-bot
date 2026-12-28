@@ -245,6 +245,17 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 .btn.sm { height: 44px; font-size: 16px; }
 .btn.loading { opacity: 0.5; pointer-events: none; }
 .btn-row { display: flex; gap: 10px; }
+.sheet-foot > .btn + .btn, .sheet-foot > .btn + .btn-row { margin-top: 10px; }
+.quiet { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 12px 16px 0; font-size: 14px; font-weight: 500; color: var(--accent); }
+
+.keybox {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 18px 16px;
+  border-radius: 20px; background: var(--card); color: var(--text);
+}
+.fine + .keybox { margin-top: 12px; }
+.keybox b { font: 600 18px/24px ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: 0.02em; white-space: nowrap; }
+.keybox .ic { flex: none; color: var(--accent); }
+.field.key { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; text-transform: uppercase; }
 
 .seg { display: flex; padding: 2px; border-radius: 18px; background: var(--fill); }
 .seg button { flex: 1; height: 32px; padding: 0 8px; border-radius: 16px; font-size: 14px; font-weight: 500; text-align: center; white-space: nowrap; }
@@ -615,7 +626,7 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 }
 /* в тёмной теме окно на ступень светлее страницы, как в iOS */
 [data-scheme="dark"] .sheet { background: var(--card); }
-[data-scheme="dark"] .sheet :is(.group, .cbtn, .hour, .time, .muted-box) { background: var(--card-2); }
+[data-scheme="dark"] .sheet :is(.group, .keybox, .cbtn, .hour, .time, .muted-box) { background: var(--card-2); }
 [data-scheme="dark"] .sheet :is(.hour.closed, .hour.brk-hour) { background: var(--fill); }
 [data-scheme="dark"] .sheet .time.sel { background: var(--tint); }
 .sheet.open { transform: none; }

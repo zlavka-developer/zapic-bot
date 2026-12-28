@@ -1,4 +1,4 @@
-"""Фоновые задачи: напоминания, отзыв после визита, «пора снова к мастеру», подписка мастеров, демо-записи."""
+"""Фоновые задачи: напоминания, отзыв после визита, «пора снова к мастеру», подписка мастеров, демо-записи, копия данных."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from aiogram import Bot
 
+from . import backup
 from . import keyboards as K
 from . import texts as T
 from .config import Settings
@@ -207,6 +208,8 @@ async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
     now = now or now_local(settings.tz)
     sent = 0
     for account in await db.accounts():
+        if account.is_away:
+            continue
         place, salon = await open_account(db, settings, account)
         state = subscription(place, account, now)
         if state["state"] == "over":
@@ -275,4 +278,10 @@ async def background_loop(bot: Bot, db: Database, settings: Settings, salon: Sal
             raise
         except Exception:
             log.exception("Ошибка в фоновой задаче")
+        try:   # отдельно: копия нужна, даже если что-то выше сломалось
+            await backup.nightly(bot, db, settings)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Не получилось сделать копию данных")
         await asyncio.sleep(interval)

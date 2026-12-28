@@ -92,6 +92,26 @@ h1, h2, h3, p { margin: 0; }
 .view[data-enter] .page { animation: appear 0.22s ease-out; }
 @keyframes appear { from { opacity: 0; } }
 
+/* цвет вокруг карточки с кошкой: краски того же пейзажа и времени суток, внизу растворяются в фоне (mood в scene.js) */
+.app { isolation: isolate; }
+.sky {
+  position: fixed; top: 0; left: 0; right: 0; height: 470px; z-index: -1; overflow: hidden; pointer-events: none;
+  background: linear-gradient(var(--m0), transparent 78%); opacity: 0; transition: opacity 0.45s;
+}
+.sky.on { opacity: 1; }
+.sky i { position: absolute; border-radius: 50%; animation: sky-drift 19s ease-in-out infinite alternate; }
+.sky i:nth-child(1) { left: -38%; top: 24px; width: 104%; height: 330px; background: radial-gradient(closest-side, var(--m1), transparent); --dx: 26px; --dy: 14px; }
+.sky i:nth-child(2) { right: -36%; top: 46px; width: 100%; height: 340px; background: radial-gradient(closest-side, var(--m2), transparent); --dx: -30px; --dy: 18px; animation-duration: 23s; }
+.sky i:nth-child(3) { left: 6%; top: 150px; width: 88%; height: 270px; background: radial-gradient(closest-side, var(--m3), transparent); --dx: 34px; --dy: -14px; animation-duration: 27s; }
+.sky i:nth-child(4) { left: 34%; top: -10px; width: 74%; height: 210px; background: radial-gradient(closest-side, var(--m4), transparent); --dx: -36px; --dy: 10px; animation-duration: 21s; }
+/* у самого края — ровно тот цвет, которым покрашена шапка Telegram */
+.sky::after { content: ""; position: absolute; inset: 0 0 auto; height: 84px; background: linear-gradient(var(--m0), transparent); }
+:root[data-glass="off"] .sky i { animation: none; }
+/* серые подписи прямо на цвете — чуть плотнее, чтобы читались */
+.sky.on ~ * :is(.sec-title, .dchip-wd, .dayhead p) { color: rgba(60, 60, 67, 0.78); }
+:root[data-scheme="dark"] .sky.on ~ * :is(.sec-title, .dchip-wd, .dayhead p) { color: rgba(235, 235, 245, 0.72); }
+@keyframes sky-drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(var(--dx), var(--dy)) scale(1.1); } }
+
 /* содержимое плавно уходит под панель вкладок */
 .view::after {
   content: ""; position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; pointer-events: none;
@@ -491,13 +511,13 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 /* ── кошка и мультяшный пейзаж: ближайший визит ───────────────────────── */
 
 .cw {
-  --ink: #1d4d58; --halo: 236, 248, 240; --hot: #b8371f; --fur: #ffffff; --edge: #a9bcc6; --shade: 30, 70, 60;
+  --ink: #1d4d58; --halo: 236, 248, 240; --hot: #b8371f; --shade: 30, 70, 60;
   position: relative; display: block; width: 100%; height: 138px; margin: 24px 0 16px; padding: 0; border: 0; border-radius: 26px;
-  text-align: left; font: inherit; color: var(--ink); -webkit-tap-highlight-color: transparent; box-shadow: 0 8px 22px rgba(40, 70, 90, 0.16);
+  text-align: left; font: inherit; color: var(--ink); -webkit-tap-highlight-color: transparent; box-shadow: 0 10px 26px rgba(var(--shade), 0.22);
 }
-.cw[data-time="morning"] { --ink: #35565a; --halo: 255, 246, 226; --fur: #fffdf8; --edge: #c3b5b0; --shade: 90, 90, 60; }
-.cw[data-time="evening"] { --ink: #53264f; --halo: 255, 220, 190; --hot: #a81f3a; --fur: #fff6ec; --edge: #b48aa0; --shade: 60, 30, 70; }
-.cw[data-time="night"] { --ink: #ffffff; --halo: 24, 40, 88; --hot: #ffe08a; --fur: #e6edfb; --edge: #7d90bd; --shade: 6, 16, 40; }
+.cw[data-time="morning"] { --ink: #35565a; --halo: 255, 246, 226; --shade: 90, 90, 60; }
+.cw[data-time="evening"] { --ink: #53264f; --halo: 255, 220, 190; --hot: #a81f3a; --shade: 60, 30, 70; }
+.cw[data-time="night"] { --ink: #ffffff; --halo: 24, 40, 88; --hot: #ffe08a; --shade: 6, 16, 40; }
 button.cw:active { transform: scale(0.985); }
 button.cw { transition: transform 0.2s; }
 [data-scheme="dark"] .cw { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
@@ -512,10 +532,7 @@ button.cw { transition: transform 0.2s; }
 /* кошка крупная, хвост выглядывает за край карточки */
 .cw-cat { position: absolute; right: -7.5px; bottom: 14px; width: 171.6px; pointer-events: none; }
 .cw-cat svg { display: block; width: 100%; overflow: visible; }
-.c-fur { fill: var(--fur); }
-.c-edge { stroke: var(--edge); }
 .cat g { transform-box: view-box; }
-.cw-cat::after { content: ""; position: absolute; left: 20.3%; right: 18.5%; bottom: -4px; height: 9px; border-radius: 50%; background: rgba(var(--shade), 0.24); z-index: -1; }
 .c-tail { transform-origin: 906px 652px; animation: cat-tail 3.4s ease-in-out infinite; }
 .c-body { transform-origin: 650px 1040px; animation: cat-breath 4.2s ease-in-out infinite; }
 .c-head { transform-origin: 560px 760px; animation: cat-head 7s ease-in-out infinite; }

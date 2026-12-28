@@ -223,12 +223,27 @@
     paintColor(LOOK.color);
     // слабый Android (Telegram пишет это в User-Agent) или «Понижение прозрачности» — без размытия
     if (/Telegram-Android[^)]*;\s*LOW\)/.test(navigator.userAgent) || matchMedia('(prefers-reduced-transparency: reduce)').matches) root.dataset.glass = 'off';
+    headerNow = '';
+    paintSky();
     if (!tg) return;
-    const bg = getComputedStyle(root).getPropertyValue('--bg').trim();
+    const bg = pageColor();
     try {
-      if (has('6.1')) { tg.setHeaderColor(has('6.9') ? bg : 'secondary_bg_color'); tg.setBackgroundColor(bg); }
+      if (has('6.1')) tg.setBackgroundColor(bg);
       if (has('7.10')) tg.setBottomBarColor(bg);
     } catch (e) { /* старые клиенты Telegram */ }
+  }
+
+  // Цвет вокруг карточки с кошкой — из того же пейзажа; шапку Telegram красим в тон, чтобы не было полосы.
+  let headerNow = '';
+  const pageColor = () => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  function paintSky() {
+    const sky = $('#sky'), card = $('#cw');
+    if (card) window.ZScene.mood(card.dataset.scene, card.dataset.time, currentScheme()).forEach((c, i) => sky.style.setProperty(`--m${i}`, c));
+    sky.classList.toggle('on', !!card);
+    const top = card ? sky.style.getPropertyValue('--m0') : pageColor();
+    if (!tg || !has('6.1') || top === headerNow) return;
+    headerNow = top;
+    try { tg.setHeaderColor(has('6.9') ? top : 'secondary_bg_color'); } catch (e) { /* старые клиенты Telegram */ }
   }
 
   function openLink(url) {
@@ -471,6 +486,7 @@
   }
 
   function afterRender() {
+    paintSky();
     const strip = $('#strip');
     const sel = strip && $('.dchip.sel', strip);
     if (sel && !strip.dataset.scrolled) {
@@ -789,7 +805,7 @@
     const html = noteText(n);
     if (box.dataset.now !== html) { box.innerHTML = html; box.dataset.now = html; }
     const card = $('#cw');
-    if (card.dataset.time !== window.ZScene.part(sceneMin())) { card.outerHTML = catCard(n); return; }   // наступил вечер — меняем пейзаж
+    if (card.dataset.time !== window.ZScene.part(sceneMin())) { card.outerHTML = catCard(n); paintSky(); return; }   // наступил вечер — меняем пейзаж
     card.classList.toggle('soon', !!n.soon);
     if (card.dataset.id && n.b) card.dataset.id = n.b.id;
   }

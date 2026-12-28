@@ -8,16 +8,16 @@
   const HEAD = 'M424 885C387 883 357 876 328 861C280 838 244 800 244 738C244 660 278 589 325 543C348 522 364 515 381 520C405 528 434 551 462 583C494 620 517 623 552 594C614 542 631 534 651 546C681 567 709 697 695 756C678 828 616 868 500 882C476 886 452 886 424 885Z';
   const EARS = 'M284 666C280 661 296 620 314 590C329 567 350 546 358 546C367 546 382 567 393 598C401 618 401 622 392 623C351 630 326 639 300 657C293 662 287 666 286 666C286 667 285 666 284 666ZM662 682C642 665 611 650 584 643C571 641 571 640 575 630C588 602 615 572 627 572C643 572 667 630 671 681C672 689 670 689 662 682Z';
   const EYE = ['M350 830C311 824 278 800 263 765C261 760 259 757 257 756C252 752 242 743 242 741C242 737 282 712 299 704C362 679 431 710 452 774C459 793 458 799 449 805C420 824 380 834 350 830Z', 'M548 832C516 827 478 811 472 800C465 786 487 742 512 723C564 682 636 687 692 735C697 740 697 741 687 751C683 755 679 760 679 761C664 808 605 840 548 832Z'];
-  const IRIS = ['M348 818C310 811 275 777 275 748C275 739 298 724 322 718C334 715 375 718 387 723C416 736 443 769 443 791C443 807 380 825 348 818Z', 'M544 820C523 816 496 806 488 798C478 788 498 753 524 735C545 721 555 718 584 717C615 715 625 717 645 728C668 740 670 747 660 768C640 808 594 829 544 820Z'];
+  const IRIS = ['M274.1 745.5C289.6 717.5 352.3 706.2 381 720.2C411.7 730.7 437.6 758.6 443 791C443.4 796.2 439.1 796.7 436 799.6C414.7 813 389.2 820.1 364 819.9C322.3 820.2 277.7 789 274.1 745.5Z', 'M483.8 792C490.6 755.7 522.7 728.5 557 718.4C594.4 708.7 635.6 713.8 664.6 741C666.1 742.9 665.5 745.3 665.5 747.5C658.4 794.5 610.2 824.1 565 822.3C538 820.7 510.3 814.2 488 798.4C485.6 797.2 483.7 794.8 483.8 792Z'];
+  const SLIT = ['M339.5 706C334.6 728 333 748 334.4 764C336 784 342 802 348.6 810.4C351.2 814 356.6 814 359.2 810.4C366 802 372 784 373.6 764C374.8 748 373.2 726 368.4 706Z', 'M570.6 706C565.6 727 563.8 747 565.1 763C566.8 784 573 803 580.2 811.6C583 815.2 588.2 815.2 591 811.6C598.4 803 604.4 784 605.9 763C607.2 746 605.6 725 601.6 706Z'];
   const SPOT = ['M299 756C296 748 303 737 313 730C322 723 331 721 331 727C333 737 327 747 317 753C308 758 301 759 299 756Z', 'M643 756C647 748 639 737 630 730C620 723 611 721 611 728C610 737 616 747 626 753C635 758 641 759 643 756Z'];
 
   // контур рисуем под заливкой: так части сливаются в одну фигуру
   const edge = (d) => `<path class="c-edge" d="${d}" fill="none" stroke="${EDGE}" stroke-width="24" stroke-linejoin="round"/>`;
   const fill = (d) => `<path class="c-fur" d="${d}" fill="#fff"/>`;
   const tail = (inside) => `<g class="c-tail">${inside}</g>`;
-  const slit = (x) => `M${x - 15} 700C${x - 27} 735 ${x - 21} 815 ${x} 815C${x + 21} 815 ${x + 28} 735 ${x + 15} 700Z`;
-  const eye = (i, x) => `<g class="c-eye"><path d="${EYE[i]}" fill="${INK}"/><g clip-path="url(#c-iris${i})"><path d="${IRIS[i]}" fill="url(#c-blue)"/>
-      <g class="c-pupil"><path d="${slit(x)}" fill="none" stroke="#3f8fe6" stroke-opacity="0.75" stroke-width="15"/><path d="${slit(x)}" fill="${INK}"/></g></g><path d="${IRIS[i]}" fill="none" stroke="${INK}" stroke-width="5"/><path d="${SPOT[i]}" fill="#fff"/></g>`;
+  const eye = (i) => `<g class="c-eye"><path d="${EYE[i]}" fill="${INK}"/><g clip-path="url(#c-iris${i})"><path d="${IRIS[i]}" fill="url(#c-blue)"/>
+      <g class="c-pupil"><path d="${SLIT[i]}" fill="none" stroke="#3f8fe6" stroke-opacity="0.75" stroke-width="15"/><path d="${SLIT[i]}" fill="${INK}"/></g></g><path d="${IRIS[i]}" fill="none" stroke="${INK}" stroke-width="1.6"/><path d="${SPOT[i]}" fill="#fff"/></g>`;
   const lids = `<path d="M264 748C296 792 382 806 432 776M676 748C644 792 558 806 508 776M284 772L262 786M318 791L304 810M656 772L678 786M622 791L636 810" fill="none" stroke="${INK}" stroke-width="13" stroke-linecap="round"/>`;
 
   // глаза есть и открытые, и закрытые: какие видно, решает класс sleep / awake у карточки (app.css)
@@ -26,7 +26,7 @@
       <linearGradient id="c-blue" gradientUnits="userSpaceOnUse" x1="0" y1="716" x2="0" y2="820"><stop offset="0" stop-color="#5596e6"/><stop offset="0.45" stop-color="#78c6fb"/><stop offset="1" stop-color="#b2ecfe"/></linearGradient>
       <clipPath id="c-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="c-iris1"><path d="${IRIS[1]}"/></clipPath></defs><g transform="translate(-212 -312)">
     <g class="c-body">${tail(edge(TAIL))}${edge(BODY)}${tail(fill(TAIL))}${fill(BODY)}</g>
-    <g class="c-head"><g class="c-nod">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/><g class="c-open">${eye(0, 354)}${eye(1, 586)}</g><g class="c-lids">${lids}</g></g></g>
+    <g class="c-head"><g class="c-nod">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/><g class="c-open">${eye(0)}${eye(1)}</g><g class="c-lids">${lids}</g></g></g>
   </g></svg>`;
 
   window.ZCat = { cat };

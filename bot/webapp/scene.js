@@ -181,5 +181,27 @@
     return `<span class="sc" aria-hidden="true">${begin()}${grass}${air}</span></span>`;
   }
 
-  window.ZScene = { part, scene, html, front, SCENES, PARTS: ['morning', 'day', 'evening', 'night'] };
+  // Цвет вокруг карточки — оттенки самого пейзажа: небо, земля, вода или листва. Меняем только яркость:
+  // пастель для светлого вида, глубокий тон для тёмного. Первый цвет — верх экрана, им же красим шапку Telegram.
+  const FROM = {
+    lake: (c) => [c.hill[0], c.lit[0], c.left[0]], sea: (c) => [c.hill[0], c.sea[0], c.sea[2]],
+    forest: (c, time) => [c.leaf, time === 'day' ? c.mark : c.rim, time === 'evening' ? c.twig : c.dark], hills: (c) => [c.hill[0], c.near[0], c.mid[0]],
+  };
+  const tone = (hex, light, sat) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255), hi = Math.max(r, g, b), d = hi - Math.min(r, g, b);
+    const hue = d ? (hi === r ? (g - b) / d + 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) % 6 : 0, a = sat * Math.min(light, 1 - light);
+    return '#' + [0, 8, 4].map((n) => { const k = (n + hue * 2) % 12; return Math.round(255 * (light - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); }).join('');
+  };
+  const mood = (name, time, scheme) => {
+    const c = C[name][time], [sky, haze, low] = c.sky.split(',').map((x) => x.slice(0, 7)), dawn = time === 'morning';
+    let [one, two, three] = FROM[name](c, time);
+    if (dawn) [two, three] = [haze, low];   // утром всё в персиковой дымке: зелень и вода рядом с ней дают грязь
+    if (scheme === 'light') return [tone(sky, 0.9, 0.73), tone(sky, 0.81, 0.74), tone(one, 0.82, 0.64), tone(two, dawn ? 0.87 : 0.82, dawn ? 0.8 : 0.6), tone(three, dawn ? 0.88 : 0.84, dawn ? 0.8 : 0.6)];
+    // в темноте персик и роза темнеют в бурый — берём их тише, а вечером верх сиреневый, как дальний берег
+    if (dawn) return [tone(sky, 0.13, 0.26), tone(sky, 0.28, 0.32), tone(low, 0.24, 0.3), tone(haze, 0.23, 0.28), tone(sky, 0.24, 0.28)];
+    if (time === 'evening') return [tone(three, 0.14, 0.34), tone(three, 0.28, 0.38), tone(one, 0.24, 0.36), tone(sky, 0.27, 0.36), tone(three, 0.25, 0.36)];
+    return [tone(sky, 0.13, 0.5), tone(sky, 0.25, 0.55), tone(one, 0.21, 0.42), tone(two, 0.21, 0.42), tone(three, 0.21, 0.42)];
+  };
+
+  window.ZScene = { part, scene, html, front, mood, SCENES, PARTS: ['morning', 'day', 'evening', 'night'] };
 })();

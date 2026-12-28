@@ -33,5 +33,11 @@
   // одна мордочка — на карточке со ссылкой; свои id, чтобы не спорить с большой кошкой на том же экране
   const face = () => `<svg class="cat-face" viewBox="222 492 496 416" aria-hidden="true">${defs('f')}${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/>${eye(0, 'f')}${eye(1, 'f')}</svg>`;
 
-  window.ZCat = { cat, face };
+  // выглядывает из-за карточки: край карточки — на высоте 850, лапки лежат на нём
+  const paw = (x) => `<path d="M${x - 46} 852C${x - 46} 800 ${x + 46} 800 ${x + 46} 852V876C${x + 46} 918 ${x - 46} 918 ${x - 46} 876Z" fill="#fff" stroke="${EDGE}" stroke-width="12"/>
+      <path d="M${x - 15} 880V904M${x + 15} 880V904" stroke="${EDGE}" stroke-width="9" stroke-linecap="round"/>`;
+  const peek = () => `<svg class="cat" viewBox="222 492 496 430" aria-hidden="true">${defs('p')}<clipPath id="p-edge"><path d="M100 380H840V850H100Z"/></clipPath>
+    <g clip-path="url(#p-edge)"><g class="pk-head">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${PINK}"/>${eye(0, 'p')}${eye(1, 'p')}</g></g><g class="pk-paws">${paw(318)}${paw(612)}</g></svg>`;
+
+  window.ZCat = { cat, face, peek };
 })();

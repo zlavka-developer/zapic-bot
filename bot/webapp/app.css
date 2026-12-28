@@ -567,6 +567,7 @@ button.cw { transition: transform 0.2s; }
 .cw-text { position: absolute; left: 18px; right: 158px; top: 0; bottom: 6px; display: flex; flex-direction: column; justify-content: center;
   text-shadow: 0 0 2px rgba(var(--halo), 0.8); }
 .cw-top { margin-right: -14px; font-size: 14px; line-height: 18px; font-weight: 600; letter-spacing: -0.1px; }
+.cw-hello { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cw-big { margin: 3px 0 5px; font-size: 23px; line-height: 28px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .cw-big.left { display: block; font-size: 29px; line-height: 35px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: visible; }
 .cw-sub { font-size: 14px; line-height: 18px; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -632,6 +633,20 @@ button.cw { transition: transform 0.2s; }
 @keyframes cat-blink { 0%, 93%, 100% { transform: scaleY(1); } 96%, 97% { transform: scaleY(0.1); } }
 @keyframes cat-look { 0%, 26%, 74%, 100% { transform: translateX(0); } 32%, 48% { transform: translateX(-24px); } 54%, 68% { transform: translateX(20px); } }
 @keyframes cat-wide { 0%, 100% { transform: scaleX(1.35); } 50% { transform: scaleX(1.75); } }
+
+/* кошка за карточкой: край карточки проходит по лапкам; нажали — спряталась и вернулась */
+.peekbox { position: relative; }
+.btn.after { margin-top: 16px; }
+/* в окошке кошке нужно место для прыжка: содержимое окошка обрезается по краю */
+.sheet-body .cw { margin-top: 30px; }
+.sheet-body:has(> .cw) { margin-top: -14px; }
+.peek { position: absolute; z-index: 1; right: 26px; bottom: calc(100% - 12.2px); width: 84px; height: 72.8px; }
+.search .peek { right: 40px; }
+.peek svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.pk-head { animation: pk-look 5s ease-in-out infinite; }
+.duck .pk-head { animation: pk-duck 1.6s ease-in-out, pk-look 5s 1.6s ease-in-out infinite; }
+@keyframes pk-look { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(16px); } }
+@keyframes pk-duck { 0%, 100% { transform: translateY(0); } 18%, 62% { transform: translateY(380px); } 84% { transform: translateY(-14px); } }
 
 /* слои пейзажа: рамка 400×150 на всю карточку, все места внутри — в процентах от неё */
 .sc { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
@@ -791,6 +806,7 @@ button.cw { transition: transform 0.2s; }
 
 .empty { text-align: center; padding: 64px 24px 32px; }
 .empty-ic .ic { width: 52px; height: 52px; margin: 0 auto 12px; color: var(--hint-2); stroke-width: 1.4; }
+.empty-ic .cat-face { width: 92px; margin: 0 auto 12px; }
 .empty h3 { font-size: 22px; line-height: 28px; font-weight: 700; }
 .empty p { margin-top: 4px; font-size: 15px; line-height: 20px; color: var(--hint); }
 .empty .btn { width: auto; display: inline-flex; margin-top: 20px; }

@@ -791,7 +791,7 @@
 
 
   function emptyState(ic, title, text, action = '') {
-    return `<div class="empty"><div class="empty-ic">${icon(ic)}</div><h3>${title}</h3><p>${text}</p>${action}</div>`;
+    return `<div class="empty"><div class="empty-ic">${ic === 'cat' ? window.ZCat.face() : icon(ic)}</div><h3>${title}</h3><p>${text}</p>${action}</div>`;
   }
 
   // ── кошка: ближайший визит ────────────────────────────────────────────
@@ -826,7 +826,17 @@
       || news('party', `${icon('spark', 'ic-sm')}${t('Новый клиент')}`, S.pending || [])
       || visitNote(S.days.flatMap((d) => d.bookings.filter((b) => b.status === 'confirmed')), false);
   }
-  const myNote = () => (S.my ? visitNote(S.my.upcoming, true) : null);
+  // у клиента без записи кошка спит: запишется — проснётся
+  const myNote = () => (S.my ? visitNote(S.my.upcoming, true)
+    || { sleep: true, top: S.my.history.length ? t('Предстоящих визитов нет') : t('Записей пока нет'), big: t('Кошка спит'), sub: t('Запишитесь, и она проснётся') } : null);
+  const bookNote = () => ({ top: `<span class="cw-hello">${hello()}</span>`, big: t('Выберите услугу'), sub: t('Можно сразу несколько') });
+  const noClientsNote = () => ({ top: t('Клиентов пока нет'), big: t('Кошка ждёт первого'), sub: t('Отправьте ссылку, и он появится здесь') });
+  function hello() {
+    const name = esc(S.boot.user.first_name), min = sceneMin(), part = window.ZScene.part(min);
+    if (part === 'morning') return t('Доброе утро, {name}', { name });
+    if (part === 'day') return t('Добрый день, {name}', { name });
+    return min >= 960 ? t('Добрый вечер, {name}', { name }) : t('Здравствуйте, {name}', { name });   // глубокой ночью — просто «здравствуйте»
+  }
 
   // время суток за окном: мастеру — по его часовому поясу, клиенту — по часам телефона
   const sceneMin = () => { const d = new Date(); return S.mode === 'master' ? nowMin() : d.getHours() * 60 + d.getMinutes(); };
@@ -859,10 +869,14 @@
     const tag = link ? 'button' : 'div';
     const Z = window.ZScene, name = n.kind || Z.scene(S.boot.today), time = Z.part(sceneMin());
     const awake = n.sleep && Date.now() < awakeTill;
-    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${awake ? ' awake' : ''}${n.soon ? ' soon' : ''}${n.kind ? ` ${n.kind}` : ''}" id="cw" data-kind="${n.kind || ''}" data-scene="${name}" data-time="${time}" ${link ? `data-act="${n.kind === 'alert' ? 'open-cancelled' : 'open-booking'}" data-id="${n.b.id}"` : n.sleep ? 'data-act="wake-cat"' : ''}>
+    return `<${tag} class="cw${n.sleep ? ' sleep' : ''}${awake ? ' awake' : ''}${n.soon ? ' soon' : ''}${n.kind ? ` ${n.kind}` : ''}" ${n.once ? '' : 'id="cw"'} data-kind="${n.kind || ''}" data-scene="${name}" data-time="${time}" ${link ? `data-act="${n.kind === 'alert' ? 'open-cancelled' : 'open-booking'}" data-id="${n.b.id}"` : n.sleep ? 'data-act="wake-cat"' : ''}>
         ${Z.html(name, time)}<span class="cw-cat${hops(n)}">${window.ZCat.cat()}</span>${Z.front(name, time)}
-        <span class="cw-text" id="cw-text">${noteText(n)}</span></${tag}>`;
+        <span class="cw-text" ${n.once ? '' : 'id="cw-text"'}>${noteText(n)}</span></${tag}>`;
   }
+  const replay = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
+  // кошка выглядывает из-за карточки; нажали — прячется и снова показывается
+  const peek = () => `<button class="peek" data-act="peek" tabindex="-1" aria-hidden="true">${window.ZCat.peek()}</button>`;
+
   // спящую кошку можно разбудить нажатием; без дела она через десять секунд засыпает снова
   let awakeTill = 0, dozeTimer = null;
   function wakeCat(card) {
@@ -870,7 +884,7 @@
     haptic.tap();
     awakeTill = Date.now() + 10000;
     card.classList.add('awake');
-    cat.classList.remove('hop'); void cat.offsetWidth; cat.classList.add('hop');
+    replay(cat, 'hop');
     tailSpeed(3);
     clearTimeout(dozeTimer);
     dozeTimer = setTimeout(() => { const now = $('#cw'); if (now) now.classList.remove('awake'); tailSpeed(1); }, 10000);
@@ -881,7 +895,7 @@
   function tickCat() {
     const box = $('#cw-text');
     if (!box || document.hidden) return;
-    const n = S.tab === 'home' ? homeNote() : S.tab === 'my' ? myNote() : null;
+    const note = { home: homeNote, my: myNote, book: S.boot.salon && S.boot.salon.open ? bookNote : null }[S.tab], n = note ? note() : null;
     if (!n) return;
     const html = noteText(n);
     if (box.dataset.now !== html) { box.innerHTML = html; box.dataset.now = html; }
@@ -916,9 +930,13 @@
     const list = S.clients;
     const head = `<header class="hero">${heroTop(t('Кабинет мастера'))}<h1 class="hero-title">${t('Клиенты')}</h1></header>`;
     if (list == null) return `<section class="page">${head}<div class="sk" style="height:420px"></div></section>`;
-    if (!list.length) return `<section class="page">${head}${emptyState('users', t('Клиентов пока нет'), t('Здесь появится каждый, кто запишется через бота или кого вы добавите сами.'), `<button class="btn soft" data-act="new-booking">${t('Записать клиента')}</button>`)}</section>`;
+    if (!list.length) {
+      const a = S.boot.account, link = a && a.subscription.state !== 'over';
+      return `<section class="page">${head}${catCard({ ...noClientsNote(), ...(link ? {} : { sub: '' }) })}${link ? linkCard(a.link) : `<p class="fine center">${t('Здесь появится каждый, кто запишется через бота или кого вы добавите сами.')}</p>`}
+        <button class="btn soft after" data-act="new-booking">${t('Записать клиента')}</button></section>`;
+    }
     return `<section class="page">${head}
-      <div class="search"><label>${icon('search', 'ic-sm')}<input id="q" type="search" placeholder="${t('Имя или телефон')}" value="${esc(S.query)}" autocomplete="off" enterkeyhint="search"></label></div>
+      <div class="search">${peek()}<label>${icon('search', 'ic-sm')}<input id="q" type="search" placeholder="${t('Имя или телефон')}" value="${esc(S.query)}" autocomplete="off" enterkeyhint="search"></label></div>
       <div id="client-list">${clientRows()}</div>
     </section>`;
   }
@@ -1512,7 +1530,7 @@
   function viewBookClosed() {
     const buttons = salonContacts();
     return `<section class="page"><header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Запись')}</h1></header>
-        ${emptyState('calendar', t('Онлайн-запись сейчас закрыта'), buttons ? t('Свяжитесь с мастером напрямую.') : t('Загляните сюда позже.'))}${buttons}
+        ${catCard({ sleep: true, top: t('Онлайн-запись'), big: t('Сейчас закрыта'), sub: buttons ? t('Свяжитесь с мастером напрямую.') : t('Загляните сюда позже.') })}${buttons}
       </section>`;
   }
 
@@ -1521,9 +1539,10 @@
     const demo = S.boot.demo && S.boot.can_master;
     return `<section class="page">
         <header class="hero">${heroTop(esc(S.boot.salon.name))}
-          <h1 class="hero-title">${t('Выберите услугу')}</h1>
-          <p class="hero-sub">${demo ? t('Демо: запишитесь, потом нажмите «Я мастер» и посмотрите на свою заявку глазами мастера.') : t('Шаг 1 из 2. Можно выбрать несколько.')}</p>
+          <h1 class="hero-title">${t('Запись')}</h1>
+          ${demo ? `<p class="hero-sub">${t('Демо: запишитесь, потом нажмите «Я мастер» и посмотрите на свою заявку глазами мастера.')}</p>` : ''}
         </header>
+        ${catCard(bookNote())}
         <div class="group" id="cl-svc">${S.boot.services.map(clServiceCard).join('')}</div>
       </section>
       <div class="cta-bar ${tot.n ? 'show' : ''}" id="cl-cta">${clCta()}</div>`;
@@ -1559,6 +1578,7 @@
         return toast(t('Столько услуг не поместится в один визит'), 'error');
       }
       C.services.add(s.id);
+      replay($('.cw-cat'), 'hop');
     }
     C.slots = null;
     el.classList.toggle('sel', C.services.has(s.id));
@@ -1609,7 +1629,7 @@
     const tot = clTotals();
     const sl = C.slots;
     const head = `<header class="hero"><div class="nav"><button class="nav-btn round" data-act="cl-back" aria-label="${t('Назад')}">${icon('back')}</button></div>
-        <h1 class="hero-title">${t('Выберите время')}</h1><p class="hero-sub">${t('Шаг 2 из 2. Сначала день, потом время.')}</p></header>
+        <h1 class="hero-title">${t('Выберите время')}</h1><p class="hero-sub">${t('Сначала день, потом время.')}</p></header>
       <div class="group"><button class="row" data-act="cl-back">
         <div class="row-main"><div class="row-title wrap">${esc(tot.title)}</div><div class="row-sub">${dur(tot.duration)} · ${money(tot.price)}</div></div>
         <span class="row-value accent">${t('Изменить')}</span></button></div>`;
@@ -1619,7 +1639,7 @@
     }
     const open = sl.days.filter((d) => d.starts.length);
     if (!open.length) {
-      return `<section class="page">${head}${emptyState('calendar', t('Свободного времени нет'),
+      return `<section class="page">${head}${emptyState('cat', t('Свободного времени нет'),
         t('На ближайшие две недели всё занято. Выберите меньше услуг или напишите мастеру.'),
         `<button class="btn soft" data-act="cl-back">${t('Изменить услуги')}</button>`)}</section>`;
     }
@@ -1718,17 +1738,14 @@
 
   function showBooked(b) {
     const body = `
-      <div class="done">
-        <div class="done-ic">${glyph('check')}</div>
-        <h3>${t('Заявка отправлена')}</h3>
-        <p>${t('Когда мастер подтвердит запись, бот пришлёт вам сообщение.')}</p>
-      </div>
+      ${catCard({ kind: 'party', once: true, b, top: `${icon('check', 'ic-sm')}${t('Заявка отправлена')}`, big: t('Ждём ответа'), sub: whenShort(b.day, b.start) })}
       <div class="group">
         ${infoRow(t('День'), dayLong(b.day))}
         ${infoRow(t('Время'), range(b.start, b.end))}
         ${infoRow(t('Стоимость'), money(b.price, b.currency))}
         ${infoRow(t('Услуги'), esc(b.title), true)}
-      </div>`;
+      </div>
+      <p class="fine">${t('Когда мастер подтвердит запись, бот пришлёт вам сообщение.')}</p>`;
     openSheet({
       title: '',
       body,
@@ -1758,9 +1775,7 @@
     const m = S.my;
     const head = `<header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Мои записи')}</h1></header>`;
     if (!m) return `<section class="page">${head}${[1, 2].map(() => '<div class="sk" style="height:170px;margin-bottom:16px"></div>').join('')}</section>`;
-    const bookBtn = `<button class="btn soft" data-act="goto-tab" data-tab="book">${t('Записаться')}</button>`;
-    if (!m.upcoming.length && !m.history.length) return `<section class="page">${head}${emptyState('calendar', t('Записей пока нет'), t('Выберите услугу, день и время.'), bookBtn)}</section>`;
-    const upcoming = m.upcoming.length ? m.upcoming.map(myCard).join('') : emptyState('calendar', t('Предстоящих визитов нет'), t('Запишитесь, когда будет удобно.'), bookBtn);
+    const upcoming = m.upcoming.length ? m.upcoming.map(myCard).join('') : `<button class="btn primary" data-act="goto-tab" data-tab="book">${t('Записаться')}</button>`;
     const history = m.history.length ? `<div class="sec-title">${t('История')}</div><div class="group">${m.history.map((b) => `
         <button class="row" data-act="cl-repeat" data-id="${b.id}">
           <div class="row-main"><div class="row-title">${dayShort(b.day)}, ${hm(b.start)}</div><div class="row-sub">${esc(b.title)}</div></div>
@@ -1839,8 +1854,8 @@
         ${details ? `<div class="group">${details}</div>` : ''}
         ${reviewsBlock()}
         <div class="sec-title">${t('График работы')}</div>
-        <div class="group">${salonRows(s).map((r) => `<div class="row"><div class="row-main"><div class="row-title">${esc(r.days)}</div>${r.note ? `<div class="row-note">${esc(r.note)}</div>` : ''}</div>
-            <span class="row-value ${r.off ? '' : 'strong'} num">${esc(r.hours)}</span></div>`).join('')}</div>
+        <div class="peekbox">${peek()}<div class="group">${salonRows(s).map((r) => `<div class="row"><div class="row-main"><div class="row-title">${esc(r.days)}</div>${r.note ? `<div class="row-note">${esc(r.note)}</div>` : ''}</div>
+            <span class="row-value ${r.off ? '' : 'strong'} num">${esc(r.hours)}</span></div>`).join('')}</div></div>
         <div class="sec-title">${t('Услуги и цены')}</div>
         <div class="group">${services}</div>
       </section>`;
@@ -2595,6 +2610,7 @@
     'settings': () => openSettings(),
     'set-lang': (el) => setLanguage(el.dataset.lang, el),
     'wake-cat': (el) => wakeCat(el),
+    'peek': (el) => { haptic.tap(); replay(el, 'duck'); },
     'toggle-how': (el) => toggleHow(el),
     'open-week': () => openWeek(),
     'week': (el) => showWeek(el.dataset.from),

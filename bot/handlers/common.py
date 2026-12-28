@@ -13,6 +13,7 @@ from ..config import Settings
 from ..db import Database
 from ..emoji import E
 from ..places import follow, place_for
+from ..profile import show_app_button
 from ..roles import CLIENT, MASTER, can_be_master, resolve_role, switch_role
 from ..salon import Salon
 from ..schedule import schedule_for
@@ -69,6 +70,7 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
                 await db.set_role(user.id, CLIENT)
             settings, salon = await place_for(db, settings, salon, user.id)
     await show_home(message, db, settings, salon, greet=True)
+    await show_app_button(message.bot, settings, message.chat.id)
 
 
 def in_lobby(_message: Message, settings: Settings) -> bool:

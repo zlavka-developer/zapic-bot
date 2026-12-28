@@ -300,6 +300,10 @@ async def test_bot_offers_mini_app_when_url_is_set(env, client):
     assert call.chat_id is None and call.menu_button.text == "Приложение"
     assert call.menu_button.web_app.url == "https://app.example.com"
 
+    await client.send("/start")                         # и каждому лично — при старте
+    call = [c for c in env["session"].calls if isinstance(c, SetChatMenuButton)][-1]
+    assert call.chat_id == client.user.id and call.menu_button.web_app.url == "https://app.example.com"
+
 
 async def test_no_mini_app_button_without_url(env, client):
     await client.send("/master")

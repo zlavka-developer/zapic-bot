@@ -84,11 +84,20 @@ async def setup_menu_button(bot: Bot, settings: Settings) -> None:
         log.warning("Не удалось поставить кнопку мини-приложения: %s", e)
 
 
+async def show_app_button(bot: Bot, settings: Settings, chat_id: int) -> None:
+    """Кнопка приложения в чате с человеком. Общую, для всех сразу, Telegram у новых ботов может и не показать."""
+    if not settings.webapp_url:
+        return
+    try:
+        await bot.set_chat_menu_button(chat_id=chat_id, menu_button=app_button(settings))
+    except TelegramAPIError as e:
+        log.debug("Не удалось поставить кнопку приложения в чате %s: %s", chat_id, e)
+
+
 async def apply_chat_language(bot: Bot, settings: Settings, chat_id: int) -> None:
     """Команды и кнопка приложения в этом чате — на текущем языке (после выбора языка)."""
     try:
         await bot.set_my_commands(commands(), scope=BotCommandScopeChat(chat_id=chat_id))
-        if settings.webapp_url:
-            await bot.set_chat_menu_button(chat_id=chat_id, menu_button=app_button(settings))
     except TelegramAPIError as e:
         log.debug("Не удалось обновить команды чата %s: %s", chat_id, e)
+    await show_app_button(bot, settings, chat_id)

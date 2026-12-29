@@ -53,7 +53,7 @@ def menu_text(schedule: Schedule, d0: date, days_ahead: int, sandbox: bool) -> s
         day = d.isoformat()
         if day in schedule.days_off:
             closed.append(f"{cap(fmt_date(d, d0))} — " + _("весь день"))
-        elif schedule.blocks.get(day) and schedule.weekly.get(d.weekday()):
+        elif schedule.blocks.get(day) and schedule.day_hours(d):
             closed.append(f"{cap(fmt_date(d, d0))} — {_ranges(schedule.blocks[day])}")
     lines.append(f"\n{E.lock} <b>" + _("Закрыто для записи") + "</b>")
     lines += closed or [_("Ничего не закрыто — клиенты видят всё рабочее время.")]
@@ -331,7 +331,7 @@ async def on_dates(cb: CallbackQuery, db: Database, settings: Settings, salon: S
         d = d0 + timedelta(days=i)
         if d.isoformat() in schedule.days_off:
             kind = "closed"
-        elif schedule.weekly.get(d.weekday()) is None:
+        elif schedule.day_hours(d) is None:
             kind = "weekend"
         elif schedule.blocks.get(d.isoformat()):
             kind = "partly"
@@ -352,7 +352,7 @@ async def render_day(cb: CallbackQuery, db: Database, settings: Settings, salon:
     _owner, schedule = await _context(cb, db, settings, salon)
     d = date.fromisoformat(day)
     d0 = today(settings)
-    hours = schedule.weekly.get(d.weekday())
+    hours = schedule.day_hours(d)
     closed = day in schedule.days_off
     bookings = await db.bookings_between(day, day, salon_id=settings.salon_id)
     head = f"{E.calendar} <b>{cap(fmt_date(d, d0))}</b>"
@@ -367,7 +367,7 @@ async def render_day(cb: CallbackQuery, db: Database, settings: Settings, salon:
             f"{head} · {hm(hours[0])}–{hm(hours[1])}\n\n"
             + _("Нажмите на час, чтобы закрыть его для записи — он станет красным. Нажмите ещё раз, чтобы открыть.")
         )
-        if breaks := schedule.weekday_breaks(d.weekday()):
+        if breaks := schedule.day_breaks(d):
             text += "\n☕ " + (_("Перерыв по графику: {ranges} — меняется в «Часы по дням недели».")
                                if len(breaks) == 1 else
                                _("Перерывы по графику: {ranges} — меняются в «Часы по дням недели».")

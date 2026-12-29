@@ -119,7 +119,10 @@ async def test_opened_hours_reach_the_waiting_list(env, api):
     master, boot, day, _booking = await tiny_day(env, api)
     await wait_for(api, CLIENT + 1, boot, day)
     weekday = (start_dt(day, 0, env["settings"].tz)).weekday()
-    await master.put("/schedule/weekly", {"wd": weekday, "hours": [600, 780]})
+    sched = await master.get("/schedule")
+    days = [h and {"hours": h, "breaks": []} for h in sched["weekly"]]
+    days[weekday] = {"hours": [600, 780], "breaks": []}
+    await master.put("/schedule/week", {"usual": sched["usual"], "days": days})
     assert await check_waitlist(env["bot"], env["db"], env["settings"], SALON) == 1
     assert [b.text for b in person(env, CLIENT + 1).buttons()][:3] == ["11:00", "11:30", "12:00"]
 

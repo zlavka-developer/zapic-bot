@@ -1,4 +1,4 @@
-"""График мастера: часы и перерывы по дням недели, закрытые дни и закрытые часы.
+"""График мастера: часы и перерывы по дням недели, закрытые и открытые даты, закрытые часы.
 
 Слои (верхний важнее; у аккаунта мастера из мини-приложения слой один — его собственный):
   1. график из bot/salon.py — по умолчанию;
@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -21,6 +22,9 @@ MASTER = 0
 BLOCK_MINUTES = 60   # отдельную дату мастер закрывает часами
 BREAK_STEP = 30      # перерывы — с шагом 30 минут
 MAX_BREAKS = 6       # перерывов в одном дне
+USUAL = 7            # «обычный день» хранится в тех же таблицах, что и дни недели 0–6
+
+Shift = tuple[tuple[int, int], tuple[tuple[int, int], ...]]   # часы работы и перерывы внутри них
 
 
 class ScheduleError(ValueError):
@@ -33,12 +37,30 @@ class Schedule:
     days_off: set[str] = field(default_factory=set)
     blocks: dict[str, set[int]] = field(default_factory=dict)  # день -> начала закрытых часов
     breaks: dict[int, list[tuple[int, int]]] = field(default_factory=dict)  # день недели -> перерывы
+    days_on: set[str] = field(default_factory=set)  # даты, в которые мастер работает, хотя день недели выходной
+    usual: Shift | None = None
+
+    def usual_day(self) -> Shift:
+        """Время, которое стоит у большинства дней: его мастер меняет сразу для всех, у отдельного дня может быть своё."""
+        shifts = [(self.weekly[wd], tuple(self.weekday_breaks(wd))) for wd in range(7) if self.weekly.get(wd)]
+        if self.usual and (not shifts or self.usual in shifts):
+            return self.usual
+        return Counter(shifts).most_common(1)[0][0] if shifts else ((10 * 60, 19 * 60), ())
+
+    def day_hours(self, d: date) -> tuple[int, int] | None:
+        """Часы даты по графику, даже если сама дата закрыта."""
+        if hours := self.weekly.get(d.weekday()):
+            return hours
+        return self.usual_day()[0] if d.isoformat() in self.days_on else None
+
+    def day_breaks(self, d: date) -> list[tuple[int, int]]:
+        if self.weekly.get(d.weekday()):
+            return self.weekday_breaks(d.weekday())
+        return list(self.usual_day()[1]) if d.isoformat() in self.days_on else []
 
     def hours(self, d: date) -> tuple[int, int] | None:
         """Рабочие часы конкретной даты (None — выходной или день закрыт)."""
-        if d.isoformat() in self.days_off:
-            return None
-        return self.weekly.get(d.weekday())
+        return None if d.isoformat() in self.days_off else self.day_hours(d)
 
     def weekday_breaks(self, wd: int) -> list[tuple[int, int]]:
         """Перерывы дня недели в пределах его рабочих часов."""
@@ -49,11 +71,11 @@ class Schedule:
 
     def breaks_on(self, d: date) -> list[tuple[int, int]]:
         """Перерывы конкретной даты (в закрытый день их нет)."""
-        return self.weekday_breaks(d.weekday()) if self.hours(d) else []
+        return self.day_breaks(d) if self.hours(d) else []
 
     def blocked(self, d: date) -> list[tuple[int, int]]:
         """Закрытые мастером часы этой даты как занятые интервалы."""
-        hours = self.weekly.get(d.weekday())
+        hours = self.day_hours(d)
         close = hours[1] if hours else 24 * 60
         return [(s, min(s + BLOCK_MINUTES, close)) for s in sorted(self.blocks.get(d.isoformat(), ()))]
 
@@ -63,20 +85,21 @@ class Schedule:
 
     def hour_chunks(self, d: date) -> list[int]:
         """Начала часовых отрезков рабочего дня (для кнопок «закрыть час»)."""
-        hours = self.weekly.get(d.weekday())
+        hours = self.day_hours(d)
         if not hours:
             return []
         return list(range(hours[0], hours[1], BLOCK_MINUTES))
 
     def break_chunks(self, d: date) -> set[int]:
         """Часы, целиком попадающие в перерыв: закрывать их отдельно не нужно."""
-        breaks = self.weekday_breaks(d.weekday())
+        breaks = self.day_breaks(d)
         return {c for c in self.hour_chunks(d)
-                if any(s <= c and min(c + BLOCK_MINUTES, self.weekly[d.weekday()][1]) <= e for s, e in breaks)}
+                if any(s <= c and min(c + BLOCK_MINUTES, self.day_hours(d)[1]) <= e for s, e in breaks)}
 
     @property
     def longest_day(self) -> int:
-        return max((h[1] - h[0] for h in self.weekly.values() if h), default=0)
+        """Сколько услуг подряд вообще влезет. Все дни выходные — мерим по обычному: рабочие даты будут такими же."""
+        return max(h[1] - h[0] for h in [*self.weekly.values(), self.usual_day()[0]] if h)
 
     def lines(self) -> list[str]:
         return schedule_lines(self.weekly, self.all_breaks())
@@ -113,13 +136,17 @@ async def load_schedule(db: Database, salon: Salon, owner_id: int = MASTER) -> S
     for owner in owners:  # верхний слой перекрывает нижний
         weekly.update(await db.work_hours(owner))
         breaks.update(await db.weekly_breaks(owner))
+    hours, pauses = weekly.pop(USUAL, None), breaks.pop(USUAL, [])
     days_off: set[str] = set()
+    days_on: set[str] = set()
     blocks: dict[str, set[int]] = {}
     for owner in owners:
         days_off |= await db.days_off(owner)
+        days_on |= await db.days_on(owner)
         for day, starts in (await db.blocked_hours(owner)).items():
             blocks.setdefault(day, set()).update(starts)
-    return Schedule(weekly=weekly, days_off=days_off, blocks=blocks, breaks=breaks)
+    return Schedule(weekly=weekly, days_off=days_off, blocks=blocks, breaks=breaks, days_on=days_on,
+                    usual=(hours, tuple(clip_ranges(pauses, hours))) if hours else None)
 
 
 async def schedule_for(db: Database, settings: Settings, salon: Salon, user_id: int) -> Schedule:
@@ -127,6 +154,45 @@ async def schedule_for(db: Database, settings: Settings, salon: Salon, user_id: 
 
 
 # ── изменения графика (общие для бота и мини-приложения) ─────────────────
+
+
+def parse_shift(data: object) -> Shift:
+    """Рабочий день из запроса мини-приложения: {hours: [с, до], breaks: [[с, до], …]}."""
+    hours, breaks = (data.get("hours"), data.get("breaks")) if isinstance(data, dict) else (None, None)
+
+    def pair(x: object) -> bool:
+        return isinstance(x, list) and len(x) == 2 and all(type(m) is int for m in x)
+
+    if (not pair(hours) or not 0 <= hours[0] <= hours[1] - 60 or hours[1] > 24 * 60
+            or hours[0] % BREAK_STEP or hours[1] % BREAK_STEP):
+        raise ScheduleError(_("Рабочий день — минимум 1 час, начало раньше конца"))
+    if not isinstance(breaks, list) or not all(pair(x) for x in breaks):
+        raise ScheduleError(_("Неверное время перерыва"))
+    for start, end in breaks:
+        _check_break(start, end)
+    inside = clip_ranges(breaks, (hours[0], hours[1]))
+    if len(inside) > MAX_BREAKS:
+        raise ScheduleError(_("Не больше {n} перерывов в день", n=MAX_BREAKS))
+    if sum(e - s for s, e in inside) >= hours[1] - hours[0]:
+        raise ScheduleError(_("Перерыв занял бы весь день"))
+    return (hours[0], hours[1]), tuple(inside)
+
+
+async def set_week(db: Database, owner: int, usual: object, days: object) -> None:
+    """Вся неделя сразу: обычный день и семь дней недели (None — выходной)."""
+    if not isinstance(days, list) or len(days) != 7:
+        raise ScheduleError(_("Неверный день недели"))
+    week = {USUAL: parse_shift(usual), **{wd: parse_shift(x) if x is not None else None for wd, x in enumerate(days)}}
+    for wd, shift in week.items():
+        await db.set_work_hours(owner, wd, shift[0] if shift else None)
+        await db.set_weekly_breaks(owner, wd, list(shift[1]) if shift else [])
+
+
+async def set_day(db: Database, owner: int, schedule: Schedule, d: date, work: bool) -> None:
+    """Одна дата: рабочая или выходная, каким бы ни был этот день недели."""
+    by_week = bool(schedule.weekly.get(d.weekday()))
+    await db.set_day_off(owner, d.isoformat(), not work and by_week)
+    await db.set_day_on(owner, d.isoformat(), work and not by_week)
 
 
 async def set_hours(db: Database, owner: int, schedule: Schedule, wd: int, hours: tuple[int, int] | None) -> None:

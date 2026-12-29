@@ -148,6 +148,10 @@ h1, h2, h3, p { margin: 0; }
 .hero-kicker { font-size: 15px; color: var(--hint); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero-title { font-size: 34px; line-height: 41px; font-weight: 700; margin-top: 4px; }
 .hero-sub { font-size: 15px; line-height: 20px; color: var(--hint); margin-top: 4px; }
+.where { display: flex; align-items: center; gap: 6px; max-width: 100%; margin: -4px 0 12px; padding: 4px 16px; font-size: 15px; line-height: 20px; color: var(--accent); }
+.where span { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.where .ic { flex: none; }
+.where:active { opacity: 0.6; }
 
 /* ── сгруппированные списки ───────────────────────────────────────────── */
 
@@ -167,7 +171,7 @@ h1, h2, h3, p { margin: 0; }
   width: 100%; min-height: 52px; padding: 11px 16px;
 }
 .group > * { position: relative; }
-.group > * + .row::before, .group > .wk-item + .wk-item::before, .timeline > .ev + .ev::before {
+.group > * + .row::before, .timeline > .ev + .ev::before {
   content: ""; position: absolute; top: 0; left: 16px; right: 16px; border-top: 0.5px solid var(--sep);
 }
 button.row:active, .ev:active, button.req-head:active { background: var(--press); }
@@ -551,36 +555,35 @@ span.btn { pointer-events: none; }
 
 /* ── «График» ─────────────────────────────────────────────────────────── */
 
-.wk-row { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 12px 8px 16px; }
-.wk-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wk-name.off, .wk-off { color: var(--hint); }
-.wk-times { display: flex; align-items: center; gap: 4px; color: var(--hint); }
+.shift { gap: 4px; }
+.shift .span { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--hint); }
+.shift .span i { font-style: normal; }
+.brk-x { width: 36px; height: 36px; margin: -8px 0; display: grid; place-items: center; color: var(--hint); }
+.brk-x .ic { stroke-width: 2.8; }
+.brk-x:active { opacity: 0.4; }
 .sel-wrap select {
   -webkit-appearance: none; appearance: none; height: 34px; padding: 0 7px; border-radius: 10px; border: 0; outline: 0;
   background: var(--fill); color: var(--text); text-align: center; font-size: 16px;
 }
 .sel-wrap.end { margin-left: auto; }
-.wk-breaks { display: flex; flex-wrap: wrap; gap: 0 18px; padding: 0 16px 8px; margin-top: -6px; }
-.brk { display: inline-flex; align-items: center; gap: 6px; height: 32px; font-size: 15px; color: var(--hint); }
-.brk .ic { color: var(--hint-2); stroke-width: 2.6; }
-.brk:active { opacity: 0.4; }
 
 .cal { padding: 14px 10px 12px; }
-.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
 .cal-wd { text-align: center; font-size: 12px; line-height: 16px; color: var(--hint); padding-bottom: 4px; }
-.cal-cell { position: relative; height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 14px; font-size: 19px; }
-.cal-cell:active { background: var(--press); }
+.cal-cell { position: relative; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 14px; font-size: 19px; color: var(--hint-2); transition: background 0.15s; }
+.cal-cell::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--tint); opacity: 0; }
+.cal-cell.on { color: var(--text); font-weight: 600; }
+.cal-cell.on::before { opacity: 0.14; }
+[data-scheme="dark"] .cal-cell.on::before { opacity: 0.26; }
+.cal-cell.today { box-shadow: inset 0 0 0 1.5px var(--tint); }
+.cal-cell span { position: relative; }
+.cal-cell:active { opacity: 0.5; }
 .cal-cell.blank { pointer-events: none; }
-.cal-cell.weekend { color: var(--hint-2); }
-.cal-cell.off { color: var(--red-text); text-decoration: line-through; }
-.cal-cell.today { color: var(--accent); font-weight: 600; }
-.cal-marks { position: absolute; bottom: 4px; display: flex; gap: 3px; }
-.cal-marks i, .legend i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
-.cal-marks i.warn, .legend i.warn { background: var(--amber); }
-.cal-month { position: absolute; top: -1px; font-size: 10px; line-height: 12px; font-weight: 500; color: var(--hint); }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 16px 24px; font-size: 13px; line-height: 18px; color: var(--hint); }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
-.legend s { color: var(--red-text); }
+.cal-cell .cal-month { position: absolute; top: 1px; font-size: 10px; line-height: 12px; font-weight: 500; color: var(--hint); }
+.cal-more { display: grid; place-items: center; width: 100%; height: 30px; margin: 4px 0 -8px; color: var(--hint-2); }
+.cal-more .ic { transform: rotate(90deg); }
+.cal-more.up .ic { transform: rotate(-90deg); }
+.group.after { margin-top: 16px; }
 
 .hours-grid, .times { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .hour, .time {
@@ -592,7 +595,7 @@ span.btn { pointer-events: none; }
 .hour.closed { background: var(--fill); color: var(--red-text); text-decoration: line-through; }
 .hour.brk-hour { background: var(--fill); color: var(--hint-2); }
 .booked-dot { position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
-.sheet .legend { margin-bottom: 0; }
+.dot-note i { display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
 
 /* ── запись ───────────────────────────────────────────────────────────── */
 
@@ -657,7 +660,7 @@ span.btn { pointer-events: none; }
 }
 /* в тёмной теме окно на ступень светлее страницы, как в iOS */
 [data-scheme="dark"] .sheet { background: var(--card); }
-[data-scheme="dark"] .sheet :is(.group, .keybox, .cbtn, .hour, .time, .muted-box) { background: var(--card-2); }
+[data-scheme="dark"] .sheet :is(.group, .keybox, .cbtn, .hour, .time, .muted-box, .wdays button:not(.on)) { background: var(--card-2); }
 [data-scheme="dark"] .sheet :is(.hour.closed, .hour.brk-hour) { background: var(--fill); }
 [data-scheme="dark"] .sheet .time.sel { background: var(--tint); }
 .sheet.open { transform: none; }
@@ -718,8 +721,11 @@ span.btn { pointer-events: none; }
 .cw[data-time="morning"] { --ink: #35565a; --halo: 255, 246, 226; --shade: 90, 90, 60; }
 .cw[data-time="evening"] { --ink: #53264f; --halo: 255, 220, 190; --hot: #a81f3a; --shade: 60, 30, 70; }
 .cw[data-time="night"] { --ink: #ffffff; --halo: 24, 40, 88; --hot: #ffe08a; --shade: 6, 16, 40; }
-button.cw:active { transform: scale(0.985); }
-button.cw { transition: transform 0.2s; }
+.cw { cursor: pointer; }
+/* надпись открывает запись, поэтому нажимается вся левая часть карточки до самого края */
+button.cw-text::before { content: ""; position: absolute; inset: 0 0 -6px -18px; }
+button.cw-text:active { opacity: 0.6; }
+.cw-sub .ic { display: inline-block; width: 13px; height: 13px; margin: 0 0 -1.5px 3px; stroke-width: 3; }
 [data-scheme="dark"] .cw { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
 .cw-text { position: absolute; left: 18px; right: 158px; top: 0; bottom: 6px; display: flex; flex-direction: column; justify-content: center;
   text-shadow: 0 0 2px rgba(var(--halo), 0.8); }
@@ -1021,6 +1027,7 @@ button.cw { transition: transform 0.2s; }
 .svc-x:active { opacity: 0.4; }
 .wdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 16px; }
 .wdays button { height: 46px; border-radius: 16px; background: var(--card); color: var(--hint); font-size: 15px; text-align: center; transition: background 0.15s, color 0.15s; }
+.wdays button.off { opacity: 0.45; }
 .wdays button.on { background: var(--tint); color: var(--on-accent); font-weight: 600; }
 .wdays button:active { opacity: 0.6; }
 .done.big { padding-top: 72px; }
@@ -1052,10 +1059,9 @@ button.cw { transition: transform 0.2s; }
 .fatal { min-height: 100vh; display: grid; place-items: center; }
 
 @media (max-width: 379px) {
-  .wk-times .sel-wrap select { padding: 0 4px; font-size: 15px; }
-  .wk-times { gap: 3px; }
+  .shift .sel-wrap select { padding: 0 5px; }
+  .shift .span { gap: 4px; }
 }
-@media (max-width: 369px) { .wk-name { font-size: 15px; } }
 @media (max-width: 359px) {
   :root { --gutter: 12px; }
   .hero-title { font-size: 30px; line-height: 36px; }

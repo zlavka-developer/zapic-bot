@@ -228,6 +228,7 @@ MESSAGES: dict[str, str] = {
         "Breaks are set in 30-minute steps, and the start must be before the end",
     "В выходной перерыв не нужен": "No break needed on a day off",
     "Перерыв должен быть внутри рабочего времени": "A break must be within working hours",
+    "Перерыв занял бы весь день": "The break would take the whole day",
     "Перерыв занял бы весь день ({day}) — лучше сделать его выходным":
         "The break would take the whole day ({day}) — better make it a day off",
     "Не больше {n} перерывов в день": "No more than {n} breaks a day",

@@ -131,8 +131,18 @@
     return loaded[id];
   }
 
+  function paperPlane(g, x, y, size, color) {
+    const k = size / 48, trace = (points) => points.forEach(([a, b], i) => g[i ? 'lineTo' : 'moveTo'](x + a * k, y + b * k));
+    const body = [[3, 22], [45, 4], [37, 43], [24, 34], [17, 41], [14.5, 28]], fold = [[15.5, 27.5], [38, 11.5], [20.5, 31.5], [18.5, 36.5]];
+    g.save();
+    g.fillStyle = g.strokeStyle = color; g.lineWidth = 3 * k; g.lineJoin = 'round';
+    g.beginPath(); trace(body); g.closePath(); g.stroke();
+    trace(fold); g.closePath(); g.fill('evenodd');   // сгиб — просвет в листе
+    g.restore();
+  }
+
   // style: { room, view, cat, wall, chip, ink, font }; пустые chip и ink подбираются под фон
-  // data: { name, title, dates, rows: [{ wd, num, slots: ['10:00', '12:00–15:00'] }], busy, link, sign }
+  // data: { name, title, dates, rows: [{ wd, num, slots: ['10:00', '12:00–15:00'] }], busy, link, sign: '@ник бота' }
   async function draw(canvas, style, data) {
     const heads = FONTS[style.font] ? style.font : 'plain', texts = FONTS[heads].pair || heads;
     const [img] = await Promise.all([load(art(style)), loadFont(heads), loadFont(texts)]), c = tones(style), g = canvas.getContext('2d');
@@ -189,7 +199,11 @@
     // куда записаться: место под стикер со ссылкой в Instagram остаётся ниже
     const link = fit(data.link, 40, 700, 760), w = Math.max(g.measureText(link).width, 0) + 96;
     box((W - w) / 2, 1522, w, 84, 42, c.chip); put(link, W / 2, 1564, c.chipInk, 'center');
-    font(30, 600); put(data.sign, W / 2, 1662, c.soft, 'center');
+    // бумажный самолётик и ник бота: так его найдут, даже если ссылку не нажать
+    font(44, 700);
+    const plane = 54, long = plane + 16 + g.measureText(data.sign).width, left = (W - long) / 2;
+    paperPlane(g, left, 1666 - plane / 2, plane, c.ink);
+    put(data.sign, left + plane + 16, 1666, c.ink);
     return canvas;
   }
 

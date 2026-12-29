@@ -150,12 +150,18 @@ CREATE TABLE IF NOT EXISTS payments (
 -- больше нуля — демо-копия тестера (его Telegram ID), меньше нуля — аккаунт мастера (−masters.id)
 CREATE TABLE IF NOT EXISTS work_hours (
     owner_id   INTEGER NOT NULL,
-    weekday    INTEGER NOT NULL,           -- 0 = понедельник
+    weekday    INTEGER NOT NULL,           -- 0 = понедельник, 7 = обычный день (время для всех сразу)
     open_min   INTEGER,                    -- NULL = выходной
     close_min  INTEGER,
     PRIMARY KEY (owner_id, weekday)
 );
 CREATE TABLE IF NOT EXISTS days_off (
+    owner_id INTEGER NOT NULL,
+    day      TEXT NOT NULL,
+    PRIMARY KEY (owner_id, day)
+);
+-- рабочая дата, хотя по дням недели это выходной
+CREATE TABLE IF NOT EXISTS days_on (
     owner_id INTEGER NOT NULL,
     day      TEXT NOT NULL,
     PRIMARY KEY (owner_id, day)
@@ -1321,14 +1327,26 @@ class Database:
         )
 
     async def days_off(self, owner_id: int) -> set[str]:
-        async with self.conn.execute("SELECT day FROM days_off WHERE owner_id=?", (owner_id,)) as cur:
-            return {r[0] for r in await cur.fetchall()}
+        return await self._dates("days_off", owner_id)
 
     async def set_day_off(self, owner_id: int, day: str, off: bool) -> None:
-        if off:
-            await self.conn.execute("INSERT OR IGNORE INTO days_off(owner_id, day) VALUES (?, ?)", (owner_id, day))
+        await self._set_date("days_off", owner_id, day, off)
+
+    async def days_on(self, owner_id: int) -> set[str]:
+        return await self._dates("days_on", owner_id)
+
+    async def set_day_on(self, owner_id: int, day: str, on: bool) -> None:
+        await self._set_date("days_on", owner_id, day, on)
+
+    async def _dates(self, table: str, owner_id: int) -> set[str]:
+        async with self.conn.execute(f"SELECT day FROM {table} WHERE owner_id=?", (owner_id,)) as cur:
+            return {r[0] for r in await cur.fetchall()}
+
+    async def _set_date(self, table: str, owner_id: int, day: str, there: bool) -> None:
+        if there:
+            await self.conn.execute(f"INSERT OR IGNORE INTO {table}(owner_id, day) VALUES (?, ?)", (owner_id, day))
         else:
-            await self.conn.execute("DELETE FROM days_off WHERE owner_id=? AND day=?", (owner_id, day))
+            await self.conn.execute(f"DELETE FROM {table} WHERE owner_id=? AND day=?", (owner_id, day))
 
     async def blocked_hours(self, owner_id: int) -> dict[str, set[int]]:
         result: dict[str, set[int]] = {}
@@ -1385,5 +1403,5 @@ class Database:
         )
 
     async def reset_schedule(self, owner_id: int) -> None:
-        for table in ("work_hours", "days_off", "blocked_hours", "weekly_breaks"):
+        for table in ("work_hours", "days_off", "days_on", "blocked_hours", "weekly_breaks"):
             await self.conn.execute(f"DELETE FROM {table} WHERE owner_id=?", (owner_id,))

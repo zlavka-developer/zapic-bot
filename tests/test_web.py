@@ -230,13 +230,21 @@ async def test_manual_booking(env, client, web):
     assert olga["visits"] == 1 and olga["spent"] == 2700 and olga["next"]["start"] == 12 * 60
 
 
+async def change_week(api, change, status=200):
+    """Как в приложении: берём неделю целиком, меняем и отправляем обратно."""
+    sc = await api.get("/schedule")
+    week = {"usual": sc["usual"], "days": [h and {"hours": h, "breaks": sc["breaks"][wd]} for wd, h in enumerate(sc["weekly"])]}
+    change(week)
+    return await api.put("/schedule/week", week, status=status)
+
+
 async def test_schedule_editing_from_mini_app(env, web):
     settings, token = env["settings"], env["settings"].bot_token
     master = Api(await web(), token, MASTER_ID)
     d = working_day(settings)
     iso, wd = d.isoformat(), d.weekday()
 
-    sched = await master.put("/schedule/weekly", {"wd": wd, "hours": [9 * 60, 15 * 60]})
+    sched = await change_week(master, lambda w: w["days"][wd].update(hours=[9 * 60, 15 * 60]))
     assert sched["weekly"][wd] == [540, 900]
     day = (await master.get(f"/days?from={iso}&count=1"))["days"][0]
     assert day["hours"] == [540, 900]
@@ -250,7 +258,9 @@ async def test_schedule_editing_from_mini_app(env, web):
     assert 660 not in slots["starts"] and 600 in slots["starts"]
 
     await master.put("/schedule/hour", {"day": iso, "start": 11 * 60 + 15, "closed": True}, status=400)
-    await master.put("/schedule/weekly", {"wd": wd, "hours": [900, 600]}, status=400)
+    for hours in ([900, 600], [600, 630], [605, 900], [600, 1500], [600], "10-19", None, [True, 900]):
+        await change_week(master, lambda w: w["days"][wd].update(hours=hours), status=400)
+    await master.put("/schedule/week", {"usual": sched["usual"], "days": [None] * 6}, status=400)
 
     sched = await master.put("/schedule/day", {"day": iso, "off": True})
     assert next(x for x in sched["days"] if x["day"] == iso)["day_off"]
@@ -268,10 +278,11 @@ async def test_breaks_from_mini_app(env, web):
         d += timedelta(days=1)
     iso, wd = d.isoformat(), d.weekday()
 
-    sched = await master.post("/schedule/breaks", {"wd": wd, "start": 13 * 60, "end": 14 * 60})
-    assert sched["breaks"][wd] == [[780, 840]] and sched["applied"] == [wd]
-    sched = await master.post("/schedule/breaks", {"wd": wd, "start": 16 * 60, "end": 16 * 60 + 30})
-    assert sched["breaks"][wd] == [[780, 840], [960, 990]]
+    def breaks(*ranges, day=wd):
+        return lambda w: w["days"][day].update(breaks=[list(x) for x in ranges])
+
+    sched = await change_week(master, breaks((960, 990), (780, 840)))
+    assert sched["breaks"][wd] == [[780, 840], [960, 990]], "порядок наводит сервер"
     entry = next(x for x in sched["days"] if x["day"] == iso)
     assert entry["break_chunks"] == [780] and entry["breaks"] == [[780, 840], [960, 990]]
 
@@ -282,27 +293,77 @@ async def test_breaks_from_mini_app(env, web):
     starts = next(x for x in slots["days"] if x["day"] == iso)["starts"]
     assert 720 in starts and 840 in starts and not {750, 780, 810, 960} & set(starts)
 
-    # нельзя: вне часов, не по сетке 30 минут, на весь день, закрыть час внутри перерыва
-    await master.post("/schedule/breaks", {"wd": wd, "start": 21 * 60, "end": 22 * 60}, status=400)
-    await master.post("/schedule/breaks", {"wd": wd, "start": 13 * 60 + 10, "end": 14 * 60}, status=400)
-    await master.post("/schedule/breaks", {"wd": wd, "start": 10 * 60, "end": 20 * 60}, status=400)
-    await master.post("/schedule/breaks", {"wd": 6, "start": 13 * 60, "end": 14 * 60}, status=400)  # вс — выходной
+    # не по сетке 30 минут, на весь день, не пара чисел, закрыть час внутри перерыва
+    await change_week(master, breaks((790, 840)), status=400)
+    await change_week(master, breaks((0, 1440)), status=400)
+    await change_week(master, breaks((780,)), status=400)
     await master.put("/schedule/hour", {"day": iso, "start": 13 * 60, "closed": True}, status=400)
+    # вне рабочих часов — просто не нужен
+    assert (await change_week(master, breaks((780, 840), (1380, 1440))))["breaks"][wd] == [[780, 840]]
 
-    # во все рабочие дни (суббота 11–18 тоже), воскресенье пропускается
-    sched = await master.post("/schedule/breaks", {"wd": wd, "start": 13 * 60, "end": 14 * 60, "all": True})
-    assert sched["applied"] == [0, 1, 2, 3, 4, 5]
-    assert all(sched["breaks"][x][0] == [780, 840] for x in range(6)) and sched["breaks"][6] == []
-
-    sched = await master.post("/schedule/breaks/remove", {"wd": wd, "start": 13 * 60, "end": 14 * 60})
-    assert sched["breaks"][wd] == [[960, 990]]
     salon = (await client.get("/bootstrap"))["salon"]
     assert any("перерыв 13:00–14:00" in line for line in salon["schedule"])
 
     # демо: тестер меняет только свою копию графика
-    sched = await client.post("/schedule/breaks", {"wd": wd, "start": 600, "end": 660})
+    sched = await change_week(client, breaks((600, 660)))
     assert sched["sandbox"] and [600, 660] in sched["breaks"][wd]
     assert [600, 660] not in (await master.get("/schedule"))["breaks"][wd]
+
+
+async def test_usual_time_is_shared_and_own_days_stay(env, web):
+    master = Api(await web(), env["settings"].bot_token, MASTER_ID)
+    sched = await master.get("/schedule")
+    assert sched["usual"] == {"hours": sched["weekly"][0], "breaks": []}, "обычный день — тот, что у большинства"
+
+    lunch = {"hours": [660, 1200], "breaks": [[780, 840]]}
+    sched = await master.put("/schedule/week", {"usual": lunch, "days": [lunch] * 2 + [{"hours": [600, 720], "breaks": []}] * 2 + [None] * 3})
+    assert sched["usual"] == lunch and sched["weekly"] == [[660, 1200]] * 2 + [[600, 720]] * 2 + [None] * 3
+    # дней со своим временем поровну, но мастер назвал обычным именно это
+    sched = await master.put("/schedule/week", {"usual": lunch, "days": [{"hours": [600, 720], "breaks": []}] * 5 + [lunch, None]})
+    assert sched["usual"] == lunch
+    # все дни выходные — время не забываем
+    sched = await master.put("/schedule/week", {"usual": lunch, "days": [None] * 7})
+    assert sched["usual"] == lunch and sched["weekly"] == [None] * 7
+
+
+async def test_any_date_can_be_working_or_off(env, web):
+    settings, token = env["settings"], env["settings"].bot_token
+    master, client = Api(await web(), token, MASTER_ID), Api(await web(), token, 555)
+    d = working_day(settings)
+    iso, wd = d.isoformat(), d.weekday()
+    lunch = {"hours": [660, 1200], "breaks": [[780, 840]]}
+
+    async def starts():
+        days = (await client.get("/client/slots?services=mani"))["days"]
+        return next(x for x in days if x["day"] == iso)["starts"]
+
+    def entry(sc):
+        return next(x for x in sc["days"] if x["day"] == iso)
+
+    # мастер без постоянных дней: все дни недели выходные, рабочие даты отмечает сам
+    sched = await master.put("/schedule/week", {"usual": lunch, "days": [None] * 7})
+    assert entry(sched)["weekend"] and await starts() == []
+    sched = await master.put("/schedule/day", {"day": iso, "off": False})
+    assert entry(sched)["extra"] and entry(sched)["hours"] == [660, 1200] and entry(sched)["break_chunks"] == [780]
+    open_starts = await starts()
+    assert 660 in open_starts and 600 not in open_starts and 780 not in open_starts
+    await master.put("/schedule/hour", {"day": iso, "start": 660, "closed": True})
+    assert 660 not in await starts() and 720 in await starts()
+    home = (await master.get(f"/days?from={iso}&count=1"))["days"][0]
+    assert home["hours"] == [660, 1200] and not home["weekend"] and home["breaks"] == [[780, 840]]
+    # время обычного дня поменялось — поменялось и у этой даты
+    await master.put("/schedule/week", {"usual": {"hours": [840, 1200], "breaks": []}, "days": [None] * 7})
+    assert min(await starts()) == 840
+    sched = await master.put("/schedule/day", {"day": iso, "off": True})
+    assert not entry(sched)["extra"] and not entry(sched)["day_off"] and await starts() == []
+
+    # день недели стал рабочим: та же кнопка теперь закрывает дату
+    days = [lunch if x == wd else None for x in range(7)]
+    await master.put("/schedule/week", {"usual": lunch, "days": days})
+    sched = await master.put("/schedule/day", {"day": iso, "off": True})
+    assert entry(sched)["day_off"] and await starts() == []
+    sched = await master.put("/schedule/day", {"day": iso, "off": False})
+    assert not entry(sched)["day_off"] and not entry(sched)["extra"] and 720 in await starts()
 
 
 async def test_demo_tester_sandbox_and_scope(env, client, web):

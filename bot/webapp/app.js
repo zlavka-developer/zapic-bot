@@ -1261,8 +1261,7 @@
         <div class="row-sub">${[p ? t('Работаю') : t('Выходной'), d.bookings ? plural(d.bookings, t('запись|записи|записей')) : ''].filter(Boolean).join(' · ')}</div></div>
         <label class="switch"><input type="checkbox" data-change="day-on" data-day="${d.day}" aria-label="${t('Работаю')}" ${p ? 'checked' : ''}><span></span></label></div>
         ${p ? shiftRows(p, d.day) : ''}</div>
-      ${sameShift(p, shiftOf(wd)) ? '' : `<div class="group after"><button class="row" data-act="day-every" data-day="${d.day}"><div class="row-title accent">${EVERY()[wd]}</div></button>
-        <button class="row" data-act="day-usual" data-day="${d.day}"><div class="row-title accent">${t('Вернуть как обычно')}</div></button></div>`}`;
+      ${sameShift(p, shiftOf(wd)) ? '' : `<div class="group after"><button class="row" data-act="day-every" data-day="${d.day}"><div class="row-title accent">${EVERY()[wd]}</div></button></div>`}`;
   }
 
   function weekPanel() {
@@ -3582,7 +3581,6 @@
       changeWeek((w) => { w.days[weekday(day)] = copyShift(p); });
       changeDay(day, p);
     },
-    'day-usual': (el) => { const { day } = el.dataset; delete lastShift[day]; changeDay(day, copyShift(shiftOf(weekday(day)))); },
     'sched-reset': async () => {
       if (!(await confirmDialog(t('Вернуть исходный график? Ваши изменения в демо-копии пропадут.')))) return;
       try { setSchedule(await api('/schedule/reset', { method: 'POST' })); } catch (e) { return handleError(e); }

@@ -289,7 +289,7 @@ async def test_money_brought_back(env, api):
     assert (await vera.get("/bootstrap"))["stats"]["earned"]["sum"] == 0
     ends = datetime.fromisoformat((await db.account(salon)).paid_until)
     s.reset()
-    await send_subscription_notices(env["bot"], db, settings, (ends - timedelta(days=2)).replace(hour=10))
+    await send_subscription_notices(env["bot"], db, settings, (ends - timedelta(days=1)).replace(hour=10))
     assert "Zabook вернул вам" in s.texts_to(ANNA)[-1]
     assert "Zabook вернул вам" not in "".join(s.texts_to(VERA))
 

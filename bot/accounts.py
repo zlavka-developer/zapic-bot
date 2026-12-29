@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -15,16 +14,17 @@ from aiogram.types import LabeledPrice
 from . import keyboards as K
 from . import texts as T
 from .config import Settings
-from .db import Account, Database
+from .db import Account, Database, TooManyCabinets
 from .i18n import _
 from .places import is_open, open_account
 from .timezones import TIMEZONES, zone
 from .ui import safe_send, speaking_to
-from .utils import CURRENCIES, clean_name, normalize_phone
+from .utils import CURRENCIES, clean_name, normalize_phone, now_local, start_dt
 
 log = logging.getLogger(__name__)
 
 MAX_SERVICES = 40
+MAX_CABINETS = 5      # у одного человека
 MAX_PRICE = 10_000_000
 REPEAT_DAYS = (0, 14, 21, 28, 35, 42, 60, 90)
 SUBSCRIPTION_DAYS = 30
@@ -222,8 +222,6 @@ async def set_cat(db: Database, user_id: int, salon_id: int, cat: str) -> None:
 
 async def register(db: Database, settings: Settings, user_id: int, data: dict) -> Account:
     """Создаёт кабинет мастера и открывает его. AccountError — что-то заполнено не так."""
-    if await db.account_of(user_id):
-        raise AccountError(_("У вас уже есть свой кабинет"))
     profile = parse_profile(data)
     week = parse_week(data)
     tz = parse_tz(data.get("tz"))
@@ -236,12 +234,17 @@ async def register(db: Database, settings: Settings, user_id: int, data: dict) -
     longest = max(h[1] - h[0] for h in week.values() if h)
     if long := next((s for s in services if s["duration"] > longest), None):
         raise AccountError(_("«{title}» длиннее рабочего дня — поменяйте часы или длительность", title=long["title"]))
-    until = datetime.now(timezone.utc) + timedelta(days=settings.root.trial_days)
+    first = await db.account_of(user_id)
+    if first:   # ещё один кабинет: подписка и ключ — те же, новых бесплатных дней он не даёт
+        terms = {"paid_until": first.paid_until, "paid": first.paid, "key": await key_of(db, first)}
+    else:
+        until = datetime.now(timezone.utc) + timedelta(days=settings.root.trial_days)
+        terms = {"paid_until": until.isoformat(timespec="seconds")}
     try:
-        salon_id = await db.create_account(user_id=user_id, code=make_code(profile["name"]),
-                                           paid_until=until.isoformat(timespec="seconds"), services=services, **profile)
-    except sqlite3.IntegrityError:   # два нажатия подряд
-        raise AccountError(_("У вас уже есть свой кабинет")) from None
+        salon_id = await db.create_account(user_id=user_id, code=make_code(profile["name"]), services=services,
+                                           limit=MAX_CABINETS, **terms, **profile)
+    except TooManyCabinets:
+        raise AccountError(_("Больше {n} кабинетов создать нельзя", n=MAX_CABINETS)) from None
     for wd, hours in week.items():
         await db.set_work_hours(-salon_id, wd, hours)
     await db.set_tz(-salon_id, tz)
@@ -255,6 +258,19 @@ async def register(db: Database, settings: Settings, user_id: int, data: dict) -
     return await db.account(salon_id)
 
 
+async def close(db: Database, settings: Settings, account: Account) -> None:
+    """Мастер убирает один из своих кабинетов. Последний убрать нельзя, с будущими записями — тоже."""
+    if len(await db.accounts_of(account.user_id)) < 2:
+        raise AccountError(_("Это ваш единственный кабинет"))
+    now = now_local(settings.tz)
+    ahead = [b for b in await db.bookings_between(now.date().isoformat(), "9999-12-31", salon_id=account.id)
+             if start_dt(b.day, b.start_min, settings.tz) > now]
+    if ahead:
+        raise AccountError(_("Здесь ещё есть записи: {n}. Сначала проведите или отмените их", n=len(ahead)))
+    await db.close_account(account.id, make_key())
+    log.info("Мастер убрал кабинет №%s", account.id)
+
+
 # ── ключ от кабинета ─────────────────────────────────────────────────────
 
 
@@ -263,14 +279,6 @@ _RU_KEYS = str.maketrans("АВЕКМНРСТУХ", "ABEKMHPCTYX")   # набра
 KEY_CHANGE_AFTER = timedelta(hours=24)
 MAX_WRONG_KEYS = 5
 WRONG_KEYS_FOR = 15 * 60   # секунд
-
-
-class OwnCabinet(Exception):
-    """На этом аккаунте уже открыт свой кабинет: сначала спрашиваем, точно ли из него уйти."""
-
-    def __init__(self, account: Account) -> None:
-        super().__init__(account.name)
-        self.account = account
 
 
 def make_key() -> str:
@@ -317,8 +325,9 @@ async def can_change_key(db: Database, account: Account, now: datetime | None = 
 
 
 async def new_key(db: Database, account: Account) -> str:
-    """Меняет ключ: по прежнему больше не войти."""
-    if not await can_change_key(db, account):
+    """Меняет ключ этому и остальным кабинетам, где он такой же: по прежнему больше не войти."""
+    same = await db.accounts_by_key(account.key) if account.key else [account]
+    if not all([await can_change_key(db, a) for a in same]):
         raise AccountError(_("Вы только что вошли по ключу. Сделать новый можно через сутки"))
     key = make_key()
     await db.set_key(account.id, key)
@@ -336,31 +345,31 @@ def _check_tries(user_id: int) -> None:
         raise AccountError(_("Слишком много попыток. Подождите 15 минут"))
 
 
-async def enter(bot: Bot, db: Database, settings: Settings, user_id: int, raw_key: object, *,
-                leave: bool = False) -> Account:
-    """Вход в кабинет по ключу: кабинет переходит на этот Telegram-аккаунт, прежнему бот пишет об этом.
+async def enter(bot: Bot, db: Database, settings: Settings, user_id: int, raw_key: object) -> list[Account]:
+    """Вход по ключу: кабинеты переходят на этот Telegram-аккаунт, прежнему бот пишет об этом.
 
-    OwnCabinet — у человека уже есть свой кабинет, а leave не указан.
+    Ключ открывает все кабинеты, у которых он общий. Свои кабинеты человека остаются при нём.
     """
     _check_tries(user_id)
     key = clean_key(raw_key)
-    account = await db.account_by_key(key) if key else None
-    if account is None:
+    found = await db.accounts_by_key(key) if key else []
+    if not found:
         _wrong_keys.setdefault(user_id, []).append(time.monotonic())
         raise AccountError(_("Такого ключа нет. Проверьте буквы и цифры"))
     _wrong_keys.pop(user_id, None)
-    own = await db.account_of(user_id)
-    if own and own.id != account.id and not leave:
-        raise OwnCabinet(own)
-    moved = await db.move_account(account.id, user_id)
-    await db.set_place(user_id, account.id)
+    ids = [a.id for a in found]
+    last = {a.user_id: await db.account_of(a.user_id) for a in found}   # что было открыто у прежнего хозяина
+    moved = await db.move_accounts(ids, user_id)
+    opened = next((a for a in last.values() if a and a.id in ids), found[0])
+    await db.set_place(user_id, opened.id)
     await db.set_role(user_id, "master")
-    if moved:
-        log.info("Вход по ключу в кабинет №%s", account.id)
-        if not account.is_away:
-            async with speaking_to(db, account.user_id):
-                await safe_send(bot, account.user_id, T.cabinet_moved(account), K.enter_kb(settings.root))
-    return await db.account(account.id)
+    for old in dict.fromkeys(a.user_id for a in moved):
+        gone = [a for a in moved if a.user_id == old]
+        log.info("Вход по ключу в кабинеты: %s", [a.id for a in gone])
+        if not gone[0].is_away:
+            async with speaking_to(db, old):
+                await safe_send(bot, old, T.cabinet_moved(gone), K.enter_kb(settings.root))
+    return [opened, *(a for a in found if a.id != opened.id)]
 
 
 async def link(bot: Bot, account: Account) -> str:
@@ -408,7 +417,7 @@ def subscription(settings: Settings, account: Account, now: datetime | None = No
 
 async def extend(bot: Bot, db: Database, settings: Settings, account: Account, *, days: int = SUBSCRIPTION_DAYS,
                  until: datetime | None = None) -> Account:
-    """Продлевает подписку (дни добавляются к оставшимся) и пишет об этом мастеру."""
+    """Продлевает подписку — одну на все кабинеты мастера — и пишет ему об этом. Дни добавляются к оставшимся."""
     now = datetime.now(timezone.utc)
     current = datetime.fromisoformat(account.paid_until)
     new = max(current, until) if until else max(current, now) + timedelta(days=days)

@@ -227,14 +227,14 @@ async def check_waitlist(bot: Bot, db: Database, settings: Settings, salon: Salo
 
 async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
                                     now: datetime | None = None) -> int:
-    """Мастеру: подписка скоро закончится (за 2 дня, с итогом) и закончилась. Каждое сообщение — один раз."""
+    """Мастеру: подписка скоро закончится (за 2 дня, с итогом) и закончилась. Каждое сообщение — один раз,
+    сколько бы кабинетов у него ни было."""
     if not settings.accounts:
         return 0
     now = now or now_local(settings.tz)
     sent = 0
-    for account in await db.accounts():
-        if account.is_away:
-            continue
+    for user_id in dict.fromkeys(a.user_id for a in await db.accounts() if not a.is_away):
+        account, cabinets = await db.account_of(user_id), await db.accounts_of(user_id)
         place, salon = await open_account(db, settings, account)
         state = subscription(place, account, now)
         if state["state"] == "over":
@@ -243,14 +243,18 @@ async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
             kind = "soon"
         else:
             continue
-        if account.warned in (kind, "over") or not _awake(now.astimezone(place.tz)):
+        if any(a.warned in (kind, "over") for a in cabinets) or not _awake(now.astimezone(place.tz)):
             continue
         if kind == "soon" and settings.subscription_stars and await db.has_payments(account.id):
             continue   # подписка в Stars продлевается сама
         await db.set_warned(account.id, kind)
-        back = await earned(db, place, salon.currency)
-        total = await made(db, place, account, salon.currency)
-        total["money"] = fmt_price(back["sum"], salon.currency) if back["sum"] else ""
+        total, back = {"visits": 0, "sum": 0}, 0
+        for cabinet in cabinets:   # подписка одна, поэтому и итог — по всем кабинетам
+            its_place, _salon = await open_account(db, settings, cabinet)
+            part = await made(db, its_place, cabinet, salon.currency)
+            total |= {**part, "visits": total["visits"] + part["visits"], "sum": total["sum"] + part["sum"]}
+            back += (await earned(db, its_place, salon.currency))["sum"]
+        total["money"] = fmt_price(back, salon.currency) if back else ""
         async with speaking_to(db, account.user_id):
             text = (T.subscription_over if kind == "over" else T.subscription_soon)(state, total, salon.currency)
             markup = K.extend_kb(settings)

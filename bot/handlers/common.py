@@ -104,6 +104,21 @@ async def on_mine(cb: CallbackQuery, state: FSMContext, db: Database, settings: 
     await cb.answer()
 
 
+@router.callback_query(K.Cabinet.filter())
+async def on_cabinet(cb: CallbackQuery, callback_data: K.Cabinet, state: FSMContext,
+                     db: Database, settings: Settings, salon: Salon) -> None:
+    """Перейти в другой свой кабинет."""
+    uid = cb.from_user.id
+    if callback_data.id not in {a.id for a in await db.accounts_of(uid)}:
+        return await cb.answer(_("Кнопка устарела — откройте меню заново: /start"), show_alert=True)
+    await _reset(cb, state)
+    await db.set_place(uid, callback_data.id)
+    await db.set_role(uid, MASTER)
+    settings, salon = await place_for(db, settings, salon, uid)
+    await render_panel(cb, db, settings)
+    await cb.answer()
+
+
 @router.message(Command("demo"))
 async def cmd_demo(message: Message, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
     """Вернуться из записи к мастеру (или своего кабинета) в демо."""

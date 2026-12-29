@@ -57,6 +57,9 @@ class Api:
     async def put(self, path, body=None, **kw):
         return await self.call("PUT", path, body, **kw)
 
+    async def delete(self, path, **kw):
+        return await self.call("DELETE", path, **kw)
+
 
 def working_day(settings, offset=2):
     d = today(settings) + timedelta(days=offset)

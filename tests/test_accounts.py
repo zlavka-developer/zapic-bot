@@ -141,8 +141,7 @@ async def test_signup_creates_own_cabinet(env, api):
     assert schedule["weekly"] == [[600, 1200]] * 6 + [None] and not schedule["sandbox"]
     await master.post("/schedule/reset", status=400)
 
-    # второй кабинет не создать, а владельцу бота пришло сообщение о новом мастере
-    await master.post("/signup", form(), status=400)
+    # владельцу бота пришло сообщение о новом мастере
     assert "Новый мастер в боте" in env["session"].texts_to(MASTER_ID)[-1]
 
 

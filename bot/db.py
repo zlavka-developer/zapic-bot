@@ -5,13 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import ClassVar
+from zoneinfo import ZoneInfo
 
 import aiosqlite
 
-from .utils import overlaps, utc_now_iso
+from .utils import overlaps, start_dt, utc_ago_iso, utc_now_iso
 from .i18n import _
 
 ACTIVE = ("pending", "confirmed")
@@ -87,7 +90,7 @@ CREATE TABLE IF NOT EXISTS seeded_days (
 -- аккаунты мастеров: каждый создаёт свой в мини-приложении. id — это salon_id записей и услуг
 CREATE TABLE IF NOT EXISTS masters (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id    INTEGER NOT NULL UNIQUE,    -- Telegram ID мастера
+    user_id    INTEGER NOT NULL,           -- Telegram ID мастера; у одного человека может быть несколько кабинетов
     code       TEXT NOT NULL UNIQUE,       -- часть личной ссылки: t.me/<бот>?start=<code>
     name       TEXT NOT NULL,              -- название: салон или имя мастера
     master     TEXT NOT NULL,              -- имя мастера
@@ -103,7 +106,7 @@ CREATE TABLE IF NOT EXISTS masters (
     paid       INTEGER NOT NULL DEFAULT 0, -- 0 — идёт пробный период, 1 — подписку уже продлевали
     warned     TEXT,                       -- последнее напоминание о подписке: soon / over
     asked_at   TEXT,                       -- когда мастер последний раз просил продлить
-    key        TEXT                        -- ключ от кабинета: с ним в него входят с другого Telegram-аккаунта
+    key        TEXT                        -- ключ: с ним в кабинет входят с другого Telegram; у кабинетов одного мастера он общий
 );
 -- входы в кабинеты по ключу: чей кабинет, с какого аккаунта на какой перешёл
 CREATE TABLE IF NOT EXISTS key_moves (
@@ -435,6 +438,38 @@ class SlotTaken(Exception):
     pass
 
 
+class TooManyCabinets(Exception):
+    pass
+
+
+@dataclass
+class Elsewhere:
+    """Занятое время мастера в другом его кабинете — уже в часовом поясе того кабинета, для которого спросили."""
+
+    day: str
+    start_min: int
+    end_min: int
+    cabinet: str
+
+
+def _person(name: str) -> str:
+    """Имя мастера для сравнения: «Алёна» и «алена » — один человек."""
+    return " ".join(name.casefold().replace("ё", "е").split())
+
+
+def _in_zone(b: Booking, there: str | None, here: str | None) -> list[tuple[str, int, int]]:
+    """Время записи в другом часовом поясе; если визит переходит через полночь — двумя кусками."""
+    if there == here or not there or not here:
+        return [(b.day, b.start_min, b.end_min)]
+    start = start_dt(b.day, b.start_min, ZoneInfo(there)).astimezone(ZoneInfo(here))
+    begin = start.hour * 60 + start.minute
+    end = begin + b.end_min - b.start_min
+    pieces = [(start.date().isoformat(), begin, min(end, 1440))]
+    if end > 1440:
+        pieces.append(((start.date() + timedelta(days=1)).isoformat(), 0, end - 1440))
+    return pieces
+
+
 def _write_ranges(ranges) -> str:
     """[(780, 840), (960, 990)] -> '780-840,960-990'."""
     return ",".join(f"{a}-{b}" for a, b in ranges)
@@ -505,7 +540,9 @@ class Database:
         async with self.conn.execute("PRAGMA table_info(masters)") as cur:
             if "key" not in {row[1] for row in await cur.fetchall()}:
                 await self.conn.execute("ALTER TABLE masters ADD COLUMN key TEXT")
-        await self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_masters_key ON masters(key)")
+        await self._allow_many_cabinets()
+        await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_masters_key ON masters(key)")
+        await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_masters_user ON masters(user_id)")
         if "role" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN role TEXT")
         if "lang" not in columns:
@@ -518,6 +555,31 @@ class Database:
             await self.conn.execute("ALTER TABLE users ADD COLUMN theme_mode TEXT")
         if "theme_color" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN theme_color TEXT")
+
+    async def _allow_many_cabinets(self) -> None:
+        """Раньше кабинет у человека мог быть только один (UNIQUE у user_id). Убрать это SQLite умеет одним способом:
+        пересобрать таблицу. Колонки, номера и ссылки остаются прежними, всё сразу или ничего."""
+        async with self.conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='masters'") as cur:
+            sql = (await cur.fetchone())[0]
+        single = re.compile(r"(user_id\s+INTEGER NOT NULL) UNIQUE")
+        if not single.search(sql):
+            return
+        table = re.sub(r"^CREATE TABLE \S+", "CREATE TABLE masters_new", single.sub(r"\1", sql), count=1)
+        try:
+            await self.conn.executescript(f"""
+                BEGIN;
+                {table};
+                INSERT INTO masters_new SELECT * FROM masters;
+                UPDATE sqlite_sequence SET seq=(SELECT seq FROM sqlite_sequence WHERE name='masters')
+                    WHERE name='masters_new';
+                DROP TABLE masters;
+                ALTER TABLE masters_new RENAME TO masters;
+                COMMIT;
+            """)
+        except BaseException:
+            if self.conn.in_transaction:
+                await self.conn.execute("ROLLBACK")
+            raise
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -673,25 +735,49 @@ class Database:
 
     PROFILE_FIELDS = ("name", "master", "tagline", "address", "directions", "phone", "telegram", "instagram", "currency")
 
-    async def _account(self, where: str, value: object) -> Account | None:
-        async with self.conn.execute(f"SELECT * FROM masters WHERE {where}=?", (value,)) as cur:
-            row = await cur.fetchone()
-        return Account(**dict(row)) if row else None
+    # подписка одна на все кабинеты человека, поэтому срок — самый поздний из них
+    _ACCOUNTS = """SELECT m.*, (SELECT MAX(o.paid_until) FROM masters o WHERE o.user_id=m.user_id) AS shared_until,
+                          (SELECT MAX(o.paid) FROM masters o WHERE o.user_id=m.user_id) AS shared_paid
+                   FROM masters m """
+
+    async def _accounts(self, rest: str, params: tuple = ()) -> list[Account]:
+        async with self.conn.execute(self._ACCOUNTS + rest, params) as cur:
+            rows = [dict(row) for row in await cur.fetchall()]
+        for row in rows:
+            row["paid_until"], row["paid"] = row.pop("shared_until"), row.pop("shared_paid")
+        return [Account(**row) for row in rows]
 
     async def account(self, salon_id: int) -> Account | None:
-        return await self._account("id", salon_id)
+        return next(iter(await self._accounts("WHERE m.id=?", (salon_id,))), None)
 
     async def account_of(self, user_id: int) -> Account | None:
-        return await self._account("user_id", user_id)
+        """Кабинет человека; если их несколько — тот, который он открывал последним."""
+        return next(iter(await self._accounts(
+            "LEFT JOIN visits v ON v.user_id=m.user_id AND v.salon_id=m.id WHERE m.user_id=?"
+            " ORDER BY v.last_at DESC, m.id DESC LIMIT 1", (user_id,))), None)
+
+    async def accounts_of(self, user_id: int) -> list[Account]:
+        """Все кабинеты человека, первый — самый старый."""
+        return await self._accounts("WHERE m.user_id=? ORDER BY m.id", (user_id,))
+
+    async def cabinet_label(self, salon_id: int) -> str:
+        """Название кабинета, если у его хозяина их несколько: тогда в сообщениях видно, о каком речь."""
+        account = await self.account(salon_id) if salon_id else None
+        many = account and not account.is_away and len(await self.accounts_of(account.user_id)) > 1
+        return account.name if many else ""
 
     async def account_by_code(self, code: str) -> Account | None:
-        return await self._account("code", code)
+        return next(iter(await self._accounts("WHERE m.code=?", (code,))), None)
 
-    async def account_by_key(self, key: str) -> Account | None:
-        return await self._account("key", key)
+    async def accounts_by_key(self, key: str) -> list[Account]:
+        """Кабинеты, которые открывает этот ключ."""
+        return await self._accounts("WHERE m.key=? ORDER BY m.id", (key,))
+
+    _SAME_KEY = "(id=? OR key=(SELECT key FROM masters WHERE id=?))"
 
     async def set_key(self, salon_id: int, key: str) -> None:
-        await self.conn.execute("UPDATE masters SET key=? WHERE id=?", (key, salon_id))
+        """Меняет ключ этому кабинету и всем, у кого он с ним общий."""
+        await self.conn.execute(f"UPDATE masters SET key=? WHERE {self._SAME_KEY}", (key, salon_id, salon_id))
 
     async def key_moves(self, salon_id: int) -> list[tuple[int, int, str]]:
         """Кто и когда входил по ключу: (с какого аккаунта, на какой, время), старые первыми."""
@@ -700,24 +786,28 @@ class Database:
         ) as cur:
             return [tuple(row) for row in await cur.fetchall()]
 
-    async def move_account(self, salon_id: int, user_id: int) -> bool:
-        """Переносит кабинет на другой Telegram-аккаунт, всё сразу или ничего. False — он уже там.
+    async def _script(self, statements: str) -> None:
+        """Несколько запросов сразу или ни одного: по отдельности между ними вклинились бы чужие."""
+        try:
+            await self.conn.executescript(f"BEGIN;{statements}COMMIT;")
+        except BaseException:
+            if self.conn.in_transaction:
+                await self.conn.execute("ROLLBACK")
+            raise
 
-        Записи, услуги, график, заметки и ссылка привязаны к номеру кабинета и остаются как есть. Если у
-        человека уже был кабинет, тот остаётся без хозяина (user_id = −номер), пока в него не войдут по ключу.
+    async def move_accounts(self, salon_ids: list[int], user_id: int) -> list[Account]:
+        """Переносит кабинеты на другой Telegram-аккаунт. Возвращает, какие перешли и у кого они были до этого.
+
+        Записи, услуги, график, заметки и ссылка привязаны к номеру кабинета и остаются как есть. Свои кабинеты
+        нового хозяина тоже остаются: он будет переключаться между ними.
         """
         async with self._booking_lock:
-            account = await self.account(salon_id)
-            if account is None or account.user_id == user_id:
-                return False
-            # одним скриптом: иначе между запросами вклинились бы чужие. Все значения — числа и дата, не ввод человека
-            old, new, sid, now = int(account.user_id), int(user_id), int(salon_id), utc_now_iso()
-            try:
-                await self.conn.executescript(f"""
-                    BEGIN;
-                    INSERT INTO key_moves(salon_id, from_user, to_user, at)
-                        SELECT id, user_id, -id, '{now}' FROM masters WHERE user_id={new};
-                    UPDATE masters SET user_id=-id WHERE user_id={new};
+            found = [await self.account(int(i)) for i in salon_ids]
+            moved = [a for a in found if a is not None and a.user_id != user_id]
+            new, now, script = int(user_id), utc_now_iso(), ""
+            for a in moved:   # все значения — числа и дата, не ввод человека
+                old, sid = int(a.user_id), int(a.id)
+                script += f"""
                     UPDATE masters SET user_id={new} WHERE id={sid};
                     INSERT INTO key_moves(salon_id, from_user, to_user, at) VALUES ({sid}, {old}, {new}, '{now}');
                     -- цвет приложения едет вместе с мастером, если на новом аккаунте он ничего не выбирал
@@ -725,35 +815,62 @@ class Database:
                             (SELECT o.theme_mode, o.theme_color FROM users o WHERE o.user_id={old})
                         WHERE user_id={new} AND theme_mode IS NULL AND theme_color IS NULL
                           AND EXISTS (SELECT 1 FROM users o WHERE o.user_id={old});
-                    -- прежнему аккаунту кабинет больше не показываем и карточки заявок в его чате не обновляем
-                    UPDATE users SET salon_id=0, role=NULL WHERE user_id={old} AND salon_id={sid};
-                    DELETE FROM visits WHERE user_id={old} AND salon_id={sid};
-                    DELETE FROM master_cards WHERE chat_id={old}
-                        AND booking_id IN (SELECT id FROM bookings WHERE salon_id={sid});
-                    COMMIT;
-                """)
-            except BaseException:
-                if self.conn.in_transaction:
-                    await self.conn.execute("ROLLBACK")
-                raise
-            return True
+                    {self._forget(old, sid)}
+                """
+            if moved:
+                await self._script(script)
+            return moved
+
+    @staticmethod
+    def _forget(user_id: int, salon_id: int) -> str:
+        """Прежнему хозяину кабинет больше не показываем и карточки заявок в его чате не обновляем."""
+        return f"""
+            UPDATE users SET salon_id=0, role=NULL WHERE user_id={user_id} AND salon_id={salon_id};
+            DELETE FROM visits WHERE user_id={user_id} AND salon_id={salon_id};
+            DELETE FROM master_cards WHERE chat_id={user_id}
+                AND booking_id IN (SELECT id FROM bookings WHERE salon_id={salon_id});
+        """
+
+    async def close_account(self, salon_id: int, key: str) -> None:
+        """Мастер убрал один из своих кабинетов. Данные целы, вернуться можно по новому ключу (его знает владелец бота)."""
+        async with self._booking_lock:
+            account = await self.account(salon_id)
+            if account is None or account.is_away:
+                return
+            await self._script(f"""
+                INSERT INTO key_moves(salon_id, from_user, to_user, at)
+                    VALUES ({account.id}, {account.user_id}, {-account.id}, '{utc_now_iso()}');
+                UPDATE masters SET user_id={-account.id} WHERE id={account.id};
+                {self._forget(account.user_id, account.id)}
+            """)
+            await self.conn.execute("UPDATE masters SET key=? WHERE id=?", (key, account.id))
 
     async def accounts(self) -> list[Account]:
-        async with self.conn.execute("SELECT * FROM masters ORDER BY id DESC") as cur:
-            return [Account(**dict(row)) for row in await cur.fetchall()]
+        return await self._accounts("ORDER BY m.id DESC")
 
     async def create_account(self, *, user_id: int, code: str, paid_until: str, services: list[dict],
-                             **profile: object) -> int:
-        """Аккаунт вместе с услугами. sqlite3.IntegrityError — у человека уже есть аккаунт или код занят."""
+                             paid: int = 0, key: str | None = None, limit: int = 1, **profile: object) -> int:
+        """Аккаунт вместе с услугами. TooManyCabinets — у человека уже есть столько, сколько можно.
+
+        Если ответ потерялся и человек нажал «Создать» ещё раз, второй такой же кабинет не появится.
+        """
         fields = [f for f in self.PROFILE_FIELDS if f in profile]
-        marks = ",".join("?" * (len(fields) + 4))
-        cur = await self.conn.execute(
-            f"INSERT INTO masters(user_id, code, created_at, paid_until, {', '.join(fields)}) VALUES ({marks})",
-            (user_id, code, utc_now_iso(), paid_until, *(profile[f] for f in fields)),
-        )
-        salon_id = int(cur.lastrowid)
-        for service in services:
-            await self.add_service(salon_id, **service)
+        marks = ",".join("?" * (len(fields) + 6))
+        async with self._booking_lock:
+            own = await self.accounts_of(user_id)
+            just_now = utc_ago_iso(timedelta(minutes=2))
+            for a in own:
+                if a.created_at >= just_now and all(getattr(a, f) == profile[f] for f in fields):
+                    return a.id
+            if len(own) >= limit:
+                raise TooManyCabinets
+            cur = await self.conn.execute(
+                f"INSERT INTO masters(user_id, code, created_at, paid_until, paid, key, {', '.join(fields)}) VALUES ({marks})",
+                (user_id, code, utc_now_iso(), paid_until, paid, key, *(profile[f] for f in fields)),
+            )
+            salon_id = int(cur.lastrowid)
+            for service in services:
+                await self.add_service(salon_id, **service)
         return salon_id
 
     async def update_account(self, salon_id: int, **profile: object) -> None:
@@ -763,11 +880,14 @@ class Database:
         await self.conn.execute(f"UPDATE masters SET {sets} WHERE id=?", (*profile.values(), salon_id))
 
     async def set_paid_until(self, salon_id: int, until: str) -> None:
-        """Продлевает подписку; напоминания о её конце снова понадобятся."""
-        await self.conn.execute("UPDATE masters SET paid_until=?, paid=1, warned=NULL WHERE id=?", (until, salon_id))
+        """Продлевает подписку на все кабинеты с этим ключом; напоминания о её конце снова понадобятся."""
+        await self.conn.execute(f"UPDATE masters SET paid_until=?, paid=1 WHERE {self._SAME_KEY}", (until, salon_id, salon_id))
+        await self.set_warned(salon_id, None)
 
-    async def set_warned(self, salon_id: int, kind: str) -> None:
-        await self.conn.execute("UPDATE masters SET warned=? WHERE id=?", (kind, salon_id))
+    async def set_warned(self, salon_id: int, kind: str | None) -> None:
+        """Напоминание о подписке одно на человека, сколько бы кабинетов у него ни было."""
+        await self.conn.execute("UPDATE masters SET warned=? WHERE user_id=(SELECT user_id FROM masters WHERE id=?)",
+                                (kind, salon_id))
 
     async def touch_ask(self, salon_id: int, now: str, before: str) -> bool:
         """Отмечает просьбу о продлении. False — мастер уже просил позже, чем before."""
@@ -777,7 +897,11 @@ class Database:
         return cur.rowcount > 0
 
     async def has_payments(self, salon_id: int) -> bool:
-        async with self.conn.execute("SELECT 1 FROM payments WHERE salon_id=? LIMIT 1", (salon_id,)) as cur:
+        """Подписка в Stars оформлена — из любого кабинета этого человека."""
+        async with self.conn.execute(
+            """SELECT 1 FROM payments WHERE salon_id IN
+                   (SELECT id FROM masters WHERE user_id=(SELECT user_id FROM masters WHERE id=?)) LIMIT 1""", (salon_id,)
+        ) as cur:
             return await cur.fetchone() is not None
 
     async def add_payment(self, charge_id: str, salon_id: int, user_id: int, stars: int, until: str) -> bool:
@@ -844,28 +968,45 @@ class Database:
             await self.conn.execute(
                 """INSERT INTO visits(user_id, salon_id, last_at) VALUES (?, ?, ?)
                    ON CONFLICT(user_id, salon_id) DO UPDATE SET last_at=excluded.last_at""",
-                (user_id, salon_id, now),
+                (user_id, salon_id, datetime.now(timezone.utc).isoformat()),   # с долями секунды: важно, что было последним
             )
 
     async def visited(self, user_id: int) -> list[Account]:
         """Мастера, к которым человек заходил по ссылке, последние сверху (своего аккаунта здесь нет)."""
-        async with self.conn.execute(
-            """SELECT m.* FROM visits v JOIN masters m ON m.id = v.salon_id
-               WHERE v.user_id=? AND m.user_id<>? ORDER BY v.last_at DESC LIMIT 20""", (user_id, user_id)
-        ) as cur:
-            return [Account(**dict(row)) for row in await cur.fetchall()]
+        return await self._accounts("JOIN visits v ON v.salon_id=m.id WHERE v.user_id=? AND m.user_id<>?"
+                                    " ORDER BY v.last_at DESC LIMIT 20", (user_id, user_id))
 
     # ── записи ───────────────────────────────────────────────────────────
     # salon_id — чьи записи: аккаунт мастера или 0 (салон из bot/salon.py). Если его забыть, запрос
     # попадёт в демо-салон, а не покажет чужое: «все записи сразу» не отдаёт ни один метод для экранов.
 
+    async def elsewhere(self, day_from: str, day_to: str, salon_id: int) -> list[Elsewhere]:
+        """Когда мастер занят в других своих кабинетах. Другое имя мастера — другой человек, он не мешает."""
+        account = await self.account(salon_id) if salon_id else None
+        if account is None or account.is_away:
+            return []
+        others = [a for a in await self.accounts_of(account.user_id)
+                  if a.id != salon_id and _person(a.master) == _person(account.master)]
+        if not others:
+            return []
+        here, near = await self.get_tz(-salon_id), timedelta(days=1)
+        first, last = date.fromisoformat(day_from) - near, date.fromisoformat(day_to) + near   # пояса могут отличаться
+        found = []
+        for a in others:
+            there = await self.get_tz(-a.id)
+            for b in await self.bookings_between(first.isoformat(), last.isoformat(), salon_id=a.id):
+                found += [Elsewhere(*piece, a.name) for piece in _in_zone(b, there, here) if day_from <= piece[0] <= day_to]
+        return sorted(found, key=lambda x: (x.day, x.start_min))
+
     async def busy_intervals(self, day: str, salon_id: int = 0) -> list[tuple[int, int]]:
+        """Занятое время: свои записи и записи того же мастера в других его кабинетах."""
         async with self.conn.execute(
             """SELECT start_min, end_min FROM bookings
                WHERE salon_id=? AND day=? AND status IN ('pending','confirmed')""",
             (salon_id, day),
         ) as cur:
-            return [(r[0], r[1]) async for r in cur]
+            busy = [(r[0], r[1]) async for r in cur]
+        return busy + [(x.start_min, x.end_min) for x in await self.elsewhere(day, day, salon_id)]
 
     async def create_booking(
         self,

@@ -59,6 +59,11 @@ class My(CallbackData, prefix="my"):
     id: int
 
 
+class Cabinet(CallbackData, prefix="cab"):
+    """Перейти в другой свой кабинет."""
+    id: int
+
+
 class Master(CallbackData, prefix="ms"):
     # panel | today | week | pending | accept | free (без предоплаты) | decline | reviews | link | remind | after
     action: str
@@ -502,7 +507,8 @@ def master_card_kb(b: Booking) -> InlineKeyboardMarkup:
     )
 
 
-def master_panel_kb(settings: Settings, pending_count: int) -> InlineKeyboardMarkup:
+def master_panel_kb(settings: Settings, pending_count: int, others: list[tuple[int, str, int]] = ()) -> InlineKeyboardMarkup:
+    """others — остальные кабинеты этого мастера: номер, название и сколько заявок там ждёт."""
     webapp_url = settings.webapp_link("master")
     rows: list = [[ib(_("Открыть кабинет мастера"), E.diamond, web_app=webapp_url, style="primary")]] if webapp_url else []
     rows += [
@@ -518,6 +524,7 @@ def master_panel_kb(settings: Settings, pending_count: int) -> InlineKeyboardMar
     if settings.demo_mode:
         rows.append([ib(_("Тест: напоминания"), E.remind, cb=Master(action="remind")),
                      ib(_("Тест: после визита"), E.star_filled, cb=Master(action="after"))])
+    rows += [[ib(name + (f" · {n}" if n else ""), E.briefcase, cb=Cabinet(id=i))] for i, name, n in others]
     rows.append([ib(_("Обновить"), E.refresh, cb=Master(action="panel")), to_client_btn()])
     rows += _own_cabinet_rows(settings)
     return kb(*rows)

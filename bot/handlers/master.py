@@ -17,7 +17,7 @@ from ..actions import can_manage, decide, open_requests, scope_for
 from ..config import Settings
 from ..db import Booking, Database
 from ..emoji import E
-from ..places import place_for, place_of
+from ..places import open_account, place_for, place_of
 from ..roles import MASTER, switch_role
 from ..salon import Salon
 from ..timezones import tz_label
@@ -60,7 +60,15 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
     pending = await open_requests(db, settings, scope)
     revenue = sum(b.price for b in week)
 
+    others, own = [], await db.accounts_of(uid) if settings.salon_id else []
+    for a in own:
+        if a.id != settings.salon_id:
+            place, _salon = await open_account(db, settings, a)
+            others.append((a.id, a.name, len(await open_requests(db, place, None))))
+
     text = f"{E.briefcase} <b>" + _("Панель мастера") + "</b>\n"
+    if others:
+        text += _("Открыт кабинет «{name}»", name=esc(next(a.name for a in own if a.id == settings.salon_id))) + "\n"
     if settings.demo_mode and scope is not None:
         text += (
             f"\n{E.robot} <i>" + _("Демо, вы в режиме мастера: здесь ваши тестовые записи и несколько примеров. "
@@ -76,7 +84,7 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
         + f"\n{E.growth} " + _("Ожидаемая выручка за 7 дней:") + f" <b>{fmt_price(revenue, settings.currency)}</b>"
         + f"\n{E.clock} " + _("Часовой пояс:") + f" {tz_label(settings.tz)}"
     )
-    await show(event, text, K.master_panel_kb(settings, len(pending)))
+    await show(event, text, K.master_panel_kb(settings, len(pending), others))
 
 
 async def _guard(cb: CallbackQuery, settings: Settings) -> bool:

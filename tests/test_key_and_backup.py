@@ -106,33 +106,28 @@ async def test_wrong_keys_are_limited(env, api):
     assert (await other.post("/enter", {"key": key}))["name"] == "Студия Анна"
 
 
-async def test_entering_from_an_account_with_its_own_cabinet(env, api):
+async def test_entering_adds_to_the_own_cabinet(env, api):
+    """У Веры есть свой кабинет, она входит ещё и по ключу Анны: теперь у неё два, и свой никуда не делся."""
     db = env["db"]
-    _anna, anna_boot, key = await cabinet(env, api)
+    anna, anna_boot, key = await cabinet(env, api)
     vera, vera_boot, vera_key = await cabinet(env, api, VERA, "Вера")
-    assert (await vera.post("/enter", {"key": key}))["own"] == {"name": "Студия Вера", "key": vera_key}
-    assert (await vera.get("/bootstrap"))["place"] == vera_boot["place"]      # пока ничего не изменилось
-
-    await vera.post("/enter", {"key": key, "leave": True})
-    assert (await vera.get("/bootstrap"))["place"] == anna_boot["place"]
-    left = await db.account(vera_boot["place"])
-    assert left.is_away
-    # в оставленный кабинет не записаться: заявку никто бы не увидел
+    await vera.post("/enter", {"key": key})
+    boot = await vera.get("/bootstrap")
+    assert boot["place"] == anna_boot["place"] and boot["role"] == "master"
+    assert [c["name"] for c in boot["cabinets"]] == ["Студия Анна", "Студия Вера"]
+    assert (await anna.get("/bootstrap"))["mine"] is None
+    await vera.put("/place", {"to": vera_boot["place"]})
+    assert (await vera.get("/account/key")) == {"key": vera_key, "names": ["Студия Вера"]}   # ключи остались разными
     client = await api(CLIENT, **LOBBY)
-    await client.put("/place", {"to": code_of(vera_boot)})
-    seen = await client.get("/bootstrap")
-    assert not seen["salon"]["open"] and seen["salon"]["name"] == "Студия Вера"
-    await env["dp"]["db"].set_paid_until(left.id, "2020-01-01T00:00:00+00:00")
-    from bot.scheduler import send_subscription_notices
-    env["session"].reset()
-    await send_subscription_notices(env["bot"], db, replace(env["settings"], **LOBBY))
-    assert all(getattr(c, "chat_id", 1) > 0 for c in env["session"].calls)
+    for name in (vera_boot, anna_boot):
+        await client.put("/place", {"to": code_of(name)})
+        assert (await client.get("/bootstrap"))["salon"]["open"]
 
-    # вернуться можно с любого аккаунта; хозяйке ключ можно сменить сразу
-    await db.set_paid_until(left.id, "2090-01-01T00:00:00+00:00")
-    await vera.post("/enter", {"key": vera_key, "leave": True})
-    assert (await vera.get("/bootstrap"))["place"] == vera_boot["place"]
-    assert (await client.get("/bootstrap"))["salon"]["open"]
+    # Анна возвращает себе своё, а кабинет Веры остаётся у Веры
+    await anna.post("/enter", {"key": key})
+    assert [a.id for a in await db.accounts_of(ANNA)] == [anna_boot["place"]]
+    boot = await vera.get("/bootstrap")
+    assert boot["place"] == vera_boot["place"] and boot["cabinets"] == [] and boot["can_master"]
 
 
 async def test_key_can_be_changed_but_not_right_after_entering(env, api):
@@ -198,7 +193,7 @@ async def test_old_database_gets_keys(tmp_path):
     await db.close()
     await db.connect()
     key = await A.key_of(db, await db.account(sid))
-    assert (await db.account_by_key(key)).id == sid
+    assert [a.id for a in await db.accounts_by_key(key)] == [sid]
     await db.close()
 
 

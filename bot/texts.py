@@ -811,8 +811,14 @@ def subscription_state(state: dict) -> str:
     }[state["state"]]
 
 
-def admin_new_account(a: Account, state: dict) -> str:
-    return (f"{E.megaphone} <b>" + _("Новый мастер в боте") + f"</b>\n\n{_account_line(a)}\n"
+def cabinet_line(name: str) -> str:
+    """Первая строка сообщения мастеру, у которого несколько кабинетов: о каком из них речь."""
+    return f"{E.briefcase} <b>{esc(name)}</b>\n\n" if name else ""
+
+
+def admin_new_account(a: Account, state: dict, more: bool = False) -> str:
+    head = _("Мастер открыл ещё один кабинет") if more else _("Новый мастер в боте")
+    return (f"{E.megaphone} <b>{head}</b>\n\n{_account_line(a)}\n"
             + subscription_state(state))
 
 
@@ -835,11 +841,16 @@ def admin_accounts(rows: list[tuple[Account, dict]], total: int) -> str:
     return "\n\n".join([head] + [f"№{a.id} {_account_line(a)}\n{subscription_state(st)}" for a, st in rows[:20]])
 
 
-def cabinet_moved(a: Account) -> str:
-    """Прежнему аккаунту: в кабинет вошли по ключу с другого."""
+def cabinet_moved(gone: list[Account]) -> str:
+    """Прежнему аккаунту: в кабинет (или сразу в несколько) вошли по ключу с другого."""
+    if len(gone) > 1:
+        head = _("В ваши кабинеты вошли с другого Telegram: {names}", names=esc(", ".join(a.name for a in gone)))
+        where = _("Теперь они открываются там, а здесь — нет. Если это вы, всё в порядке.")
+    else:
+        head = _("В кабинет «{name}» вошли с другого Telegram", name=esc(gone[0].name))
+        where = _("Теперь он открывается там, а здесь — нет. Если это вы, всё в порядке.")
     return (
-        f"{E.warning} <b>" + _("В кабинет «{name}» вошли с другого Telegram", name=esc(a.name)) + "</b>\n\n"
-        + _("Теперь он открывается там, а здесь — нет. Если это вы, всё в порядке.") + "\n\n"
+        f"{E.warning} <b>{head}</b>\n\n{where}\n\n"
         + _("Если не вы — откройте приложение, нажмите «Войти по ключу», впишите свой ключ и сразу сделайте новый.")
     )
 

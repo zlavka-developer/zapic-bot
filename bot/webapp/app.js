@@ -392,6 +392,7 @@
     const data = await api('/pending');
     S.pending = data.bookings;
     S.cancelled = data.cancelled.filter((b) => !sawIds.has(b.id));
+    S.boot.cabinets = data.cabinets;
     if (S.boot.stats) S.boot.stats.pending = S.pending.length;
     remember(S.pending);
     remember(S.cancelled);
@@ -399,7 +400,7 @@
   // новая заявка или отмена появляются сами за несколько секунд; экран трогаем, только если что-то пришло
   async function checkNews() {
     if (document.hidden || stack.length || W || S.mode !== 'master' || S.tab !== 'home' || !S.pending) return;
-    const ids = () => [S.pending, S.cancelled].map((list) => list.map((b) => b.id).join()).join('|'), was = ids();
+    const ids = () => [...[S.pending, S.cancelled].map((list) => list.map((b) => b.id).join()), ...cabinets().map((c) => c.pending)].join('|'), was = ids();
     try { await loadPending(); } catch (e) { return; }
     if (ids() !== was) refreshTab('home');
   }
@@ -649,9 +650,41 @@
   // шапка экрана: подпись слева, переключатель роли (и другие кнопки) справа, заголовок — во всю ширину
   function heroTop(kicker) {
     const master = S.mode === 'master';
-    if (master && !S.boot.demo) return '';   // у мастера всё лежит во вкладке «Кабинет»
+    if (master && !S.boot.demo) return cabinetChip();   // у мастера всё лежит во вкладке «Кабинет»
     const gear = master ? '' : `<button class="nav-btn round" data-act="settings" aria-label="${t('Настройки')}">${icon('gear')}</button>`;
     return `<div class="nav"><div class="hero-kicker">${kicker}</div><div class="nav-actions">${roleSwitch()}${gear}</div></div>`;
+  }
+
+  const cabinets = () => S.boot.cabinets || [];   // свои кабинеты, если их несколько
+
+  // какой кабинет открыт; нажать — выбрать другой. Точка — в другом кабинете ждёт заявка
+  function cabinetChip() {
+    if (cabinets().length < 2) return '';
+    const news = cabinets().some((c) => c.id !== S.boot.place && c.pending);
+    return `<div class="nav"><button class="cab-chip" data-act="cabinets" aria-label="${t('Мои кабинеты')}"><span>${esc(S.boot.salon.name)}</span>${icon('chevron', 'ic-sm')}${news ? `<i class="news"></i>` : ''}</button></div>`;
+  }
+
+  function openCabinets() {
+    haptic.tap();
+    const rows = cabinets().map((c) => { const on = c.id === S.boot.place; return `<button class="row" data-act="${on ? 'close-sheet' : 'place'}" data-to="${c.id}" aria-pressed="${on}">
+        <div class="row-main"><div class="row-title">${esc(c.name)}</div>${c.tagline ? `<div class="row-sub">${esc(c.tagline)}</div>` : ''}</div>
+        ${on ? `<span class="set-check">${icon('check', 'ic-sm')}</span>` : c.pending ? `<span class="row-value accent">${plural(c.pending, t('заявка|заявки|заявок'))}</span>` : ''}</button>`; }).join('');
+    openSheet({
+      title: t('Мои кабинеты'),
+      body: `<div class="group cabs">${rows}${S.boot.can_add ? `<button class="row" data-act="wiz-open"><div class="row-title accent">${t('Добавить ещё кабинет')}</div></button>` : ''}</div>
+        <p class="fine">${t('Подписка одна на все кабинеты.')}</p>`,
+    });
+  }
+
+  async function closeCabinet(btn) {
+    if (!await confirmDialog(t('Убрать кабинет «{name}»? Клиенты больше не смогут в него записаться.', { name: S.boot.salon.name }))) return;
+    btn.classList.add('loading');
+    try {
+      await api('/account', { method: 'DELETE' });
+      haptic.ok();
+      await reopen();
+      toast(t('Кабинет убран'));
+    } catch (e) { btn.classList.remove('loading'); handleError(e); }
   }
 
   function roleSwitch() {
@@ -775,6 +808,7 @@
     for (const [s, e] of mergeRanges(d.blocked)) items.push({ s, e, kind: 'closed' });
     for (const [s, e] of d.breaks || []) items.push({ s, e, kind: 'break' });
     for (const [s, e] of mergeRanges(d.busy_other)) items.push({ s, e, kind: 'busy' });
+    for (const [s, e, where] of d.elsewhere || []) items.push({ s, e, where, kind: 'busy' });   // мастер занят в другом своём кабинете
     items.sort((a, b) => a.s - b.s || (a.kind === 'bk' ? -1 : 1));
 
     if (!items.length) {
@@ -819,6 +853,7 @@
     }
     if (it.kind === 'closed') return line('button', `data-act="edit-day" data-day="${d.day}"`, it.s, it.e, 'off', t('Закрыто'));
     if (it.kind === 'break') return line('button', `data-act="edit-day" data-day="${d.day}"`, it.s, it.e, 'off', t('Перерыв'));
+    if (it.where) return line('div', '', it.s, it.e, 'off', t('Занято'), `<span class="ev-sub">${esc(it.where)}</span>`);
     return line('div', '', it.s, it.e, 'off', S.boot.demo && !S.boot.is_admin ? t('Запись другого тестера') : t('Занято'));
   }
 
@@ -2332,6 +2367,7 @@
           <span class="chev">${icon('chevron', 'ic-sm')}</span></label></div>
         <p class="fine">${t('По этому времени работают график и напоминания клиентам.')}</p>`;
     }
+    if (S.mode === 'master' && b.account && cabinets().length) html += `<div class="group own"><button class="row" data-act="cabinet-close"><div class="row-title red">${t('Убрать этот кабинет')}</div></button></div>`;
     return html;
   }
 
@@ -2508,6 +2544,7 @@
         <span class="chev">${icon('chevron', 'ic-sm')}</span></button>`;
     const rows = [];
     if (b.account) { if (S.mode === 'client') rows.push(row('switch-role', 'data-role="master"', 'briefcase', t('Мой кабинет'), t('Ссылка, услуги, подписка'))); }
+    else if (cabinets().length) for (const c of cabinets()) rows.push(row('place', `data-to="${c.id}"`, 'briefcase', esc(c.name), t('Мой кабинет')));
     else if (b.mine) rows.push(row('place', 'data-to="mine"', 'briefcase', b.mine.id === b.place ? t('Мой кабинет') : t('Открыть мой кабинет'), esc(b.mine.name)));
     else if (canSignUp()) rows.push(row('wiz-open', '', 'plus', t('Создать свой кабинет'), t('Для мастеров')), row('enter', '', 'key', t('Войти по ключу'), t('Если кабинет уже есть')));
     for (const m of b.masters || []) if (m.id !== b.place && !(b.mine && m.id === b.mine.id)) rows.push(row('place', `data-to="${m.id}"`, 'user', esc(m.name), esc(m.tagline)));
@@ -2528,7 +2565,8 @@
 
   const keyBox = (key) => `<button class="keybox" data-act="copy-key" data-text="${esc(key)}" aria-label="${t('Скопировать ключ')}"><b>${esc(key)}</b>${icon('copy', 'ic-sm')}</button>`;
 
-  const keyBody = (key) => `${keyBox(key)}
+  const keyBody = (key, names) => `${keyBox(key)}
+      ${names.length > 1 ? `<p class="fine">${t('Открывает сразу все кабинеты: {names}.', { names: esc(names.join(', ')) })}</p>` : ''}
       <p class="fine">${t('Потеряете этот Telegram — откройте Zabook с любого другого и впишите ключ. Кабинет, клиенты и записи перейдут туда.')}</p>
       <p class="fine">${t('Сохраните ключ в заметках. Никому не отправляйте: с ним в кабинет войдёт кто угодно.')}</p>`;
 
@@ -2536,9 +2574,9 @@
     haptic.tap();
     el.classList.add('loading');
     try {
-      const { key } = await api('/account/key');
+      const { key, names } = await api('/account/key');
       openSheet({
-        title: t('Ключ для входа'), body: keyBody(key),
+        title: t('Ключ для входа'), body: keyBody(key, names),
         foot: `<button class="btn primary" data-act="copy-key" data-text="${esc(key)}">${t('Скопировать ключ')}</button>
           <div class="btn-row"><button class="btn soft sm" data-act="new-key">${t('Новый ключ')}</button><button class="btn soft sm" data-act="enter">${t('Другой кабинет')}</button></div>`,
       });
@@ -2550,9 +2588,9 @@
     if (!await confirmDialog(t('Сделать новый ключ? Старый перестанет работать.'))) return;
     btn.classList.add('loading');
     try {
-      const { key } = await api('/account/key', { method: 'POST' });
+      const { key, names } = await api('/account/key', { method: 'POST' });
       const sheet = stack[stack.length - 1];
-      sheet.set('body', keyBody(key));
+      sheet.set('body', keyBody(key, names));
       $('.btn.primary', sheet.el).dataset.text = key;
       haptic.ok();
       toast(t('Новый ключ готов. Сохраните его.'));
@@ -2571,38 +2609,26 @@
     setTimeout(() => { const input = $('#key-in'); if (input) input.focus({ preventScroll: true }); }, 350);
   }
 
-  async function enterByKey(btn, leave = false) {
-    const key = leave ? btn.dataset.key : $('#key-in').value.trim();
+  async function enterByKey(btn) {
+    const key = $('#key-in').value.trim();
     if (!key) { $('#key-in').focus(); return; }
     btn.classList.add('loading');
     try {
-      const res = await api('/enter', { method: 'POST', body: { key, leave } });
-      if (res.own) return askLeave(res.own, key);
+      const { name, names } = await api('/enter', { method: 'POST', body: { key } });
       haptic.ok();
       await reopen();
-      toast(t('Вы вошли в кабинет «{name}»', { name: res.name }));
+      toast(names.length > 1 ? t('Вы вошли в кабинеты: {names}', { names: names.join(', ') }) : t('Вы вошли в кабинет «{name}»', { name }));
     } catch (e) {
       btn.classList.remove('loading');
       handleError(e);
     }
   }
 
-  // на этом аккаунте уже есть кабинет: он не пропадёт, но войти в него снова можно только по его ключу
-  function askLeave(own, key) {
-    haptic.warn();
-    const sheet = stack[stack.length - 1];
-    $('.sheet-title', sheet.el).textContent = t('Здесь уже есть кабинет');
-    sheet.set('body', `<p class="fine">${t('Сейчас открыт «{name}». Он закроется, и записаться в него будет нельзя, пока вы не войдёте туда по его ключу:', { name: esc(own.name) })}</p>
-      ${keyBox(own.key)}<p class="fine">${t('Сначала сохраните этот ключ.')}</p>`);
-    sheet.set('foot', `<button class="btn danger" data-act="enter-leave" data-key="${esc(key)}">${t('Закрыть его и войти в другой')}</button>
-      <button class="btn soft" data-act="close-sheet">${t('Остаться')}</button>`);
-  }
-
   // всё с начала: сменился мастер, поэтому прежние записи, услуги и график больше не нужны
   async function reopen() {
     while (stack.length) closeSheet();
     W = null;
-    Object.assign(S, { day: null, days: [], daysStale: true, pending: null, allRequests: false, clients: null, query: '', schedule: null, my: null, nb: null });
+    Object.assign(S, { day: null, days: [], daysStale: true, pending: null, allRequests: false, clients: null, query: '', schedule: null, schedDay: null, cancelled: null, my: null, nb: null });
     S.bookings.clear();
     Object.assign(C, { step: 'services', services: new Set(), slots: null, day: null, start: null });
     try { await loadBoot(); } catch (e) { return handleError(e); }
@@ -2816,6 +2842,7 @@
         ${earned() ? row('cabinet', 'data-kind="earned"', 'coin', t('Zabook вернул вам'), earned().sum ? money(earned().sum) : '') : ''}
         ${row('cabinet', 'data-kind="subscription"', 'wallet', t('Подписка'), until, sub.state === 'over' ? 'red' : '')}
         ${row('key', '', 'key', t('Ключ для входа'))}
+        ${cabinets().length ? row('cabinets', '', 'briefcase', t('Мои кабинеты'), cabinets().length) : S.boot.can_add ? row('wiz-open', '', 'plus', t('Добавить ещё кабинет')) : ''}
         ${look}
         ${row('settings', '', 'gear', t('Настройки'))}
       </div>
@@ -2852,7 +2879,7 @@
     const back = earned() && earned().sum ? `<div class="row"><div class="row-main"><div class="row-title">${t('Zabook вернул вам')}</div><div class="row-sub">${t('за последние 30 дней')}</div></div><b class="row-value earned-sum">${money(earned().sum)}</b></div>` : '';
     const made = sub.made && sub.made.visits && sub.state !== 'free' ? `<div class="group sub-sum"><div class="row"><div class="row-main"><div class="row-title">${plural(sub.made.visits, t('запись|записи|записей'))}</div><div class="row-sub">${sub.made.trial ? t('за пробный период') : t('за последние 30 дней')}</div></div><b class="row-value earned-sum">${money(sub.made.sum)}</b></div>${back}</div>` : back && `<div class="group sub-sum">${back}</div>`;
     return `${made}<div class="group"><div class="row"><div class="row-title">${label}</div><div class="row-value ${cls}">${value}</div></div>${button}</div>
-      ${note ? `<p class="fine">${note}</p>` : ''}${button ? promoNote(sub.later_price) : ''}`;
+      ${note ? `<p class="fine">${note}</p>` : ''}${button ? promoNote(sub.later_price) : ''}${cabinets().length && sub.state !== 'free' ? `<p class="fine">${t('Подписка одна на все кабинеты.')}</p>` : ''}`;
   }
 
   // карта с лапками: показываем так, как её увидит клиент; всё сохраняется сразу
@@ -3189,7 +3216,7 @@
   let W = null;   // { step, form: ответ /signup, f: то, что ввёл мастер, busy, link }
 
   const WIZ = () => [
-    [t('Расскажите о себе'), t('Так вас увидят клиенты.')],
+    W.more ? [t('Ещё один кабинет'), t('Свои услуги, график и ссылка для клиентов.')] : [t('Расскажите о себе'), t('Так вас увидят клиенты.')],
     [t('Услуги и цены'), t('Мы предложили частые услуги. Впишите цены, лишнее удалите.')],
     [t('Рабочее время'), t('В это время клиенты смогут записаться.')],
     [t('Куда приезжать клиентам?'), t('Адрес клиент увидит сразу, ещё до записи.')],
@@ -3222,12 +3249,18 @@
     let form;
     try { form = await api('/signup'); } catch (e) { return handleError(e); }
     while (stack.length) closeSheet();
+    const more = S.boot.account;   // кабинет уже есть, это ещё один
     const [tz, raw] = guessTz(form.tz_options);
     W = {
-      step: 0, form, busy: false,
+      step: 0, form, busy: false, more: !!more,
       f: { master: S.boot.user.first_name || '', name: '', craft: '', services: [], currency: TZ_CURRENCY[raw] || (tz === raw ? 'RUB' : 'EUR'),
         days: [0, 1, 2, 3, 4, 5], open: 600, close: 1140, tz, address: '', directions: '', phone: '', telegram: form.telegram, instagram: '' },
     };
+    if (more) {   // человек тот же: имя, контакты и валюту второй раз не спрашиваем
+      const { master, currency, address, directions, phone, telegram, instagram } = more.profile;
+      Object.assign(W.f, { master, currency, address, directions, phone, telegram, instagram });
+      if (form.tz_options.some((o) => o.id === S.boot.tz.id)) W.f.tz = S.boot.tz.id;
+    }
     wizShow();
   }
 
@@ -3261,8 +3294,9 @@
     const f = W.f;
     return `<div class="group">
         ${field(t('Имя'), 'w-master', f.master, 'data-w="master" maxlength="40"')}
-        ${field(t('Название##салона'), 'w-name', f.name, `data-w="name" maxlength="50" placeholder="${t('Если есть салон')}"`)}
+        ${field(t('Название##салона'), 'w-name', f.name, `data-w="name" maxlength="50" placeholder="${W.more ? t('Например, Ресницы') : t('Если есть салон')}"`)}
       </div>
+      ${W.more ? `<p class="fine">${t('Если мастер тот же, время общее: запись в одном кабинете займёт его и в другом.')}</p>` : ''}
       <div class="sec-title">${t('Чем вы занимаетесь?')}</div>
       <div class="crafts" id="w-crafts">${W.form.crafts.map((c) => `<button class="${c.id === f.craft ? 'on' : ''}" data-act="wiz-craft" data-id="${c.id}" aria-pressed="${c.id === f.craft}">${esc(c.title)}</button>`).join('')}</div>`;
   }
@@ -3300,7 +3334,8 @@
 
   function wizCat() {
     return `${catPicker()}<p class="fine">${t('Передумаете — поменяйте в настройках.')}</p>
-      <p class="fine">${t('Первые {days} бесплатно, потом {price} за 30 дней. Сами деньги не спишутся.', { days: plural(W.form.trial_days, t('день|дня|дней')), price: esc(W.form.price) })}</p>${promoNote(W.form.later_price)}`;
+      ${W.more ? `<p class="fine">${t('Подписка одна на все кабинеты, за новый платить не нужно.')}</p>`
+    : `<p class="fine">${t('Первые {days} бесплатно, потом {price} за 30 дней. Сами деньги не спишутся.', { days: plural(W.form.trial_days, t('день|дня|дней')), price: esc(W.form.price) })}</p>${promoNote(W.form.later_price)}`}`;
   }
 
   function viewWizardDone() {
@@ -3320,6 +3355,7 @@
     if (W.busy) return;
     if (W.step === 0) {
       if (f.master.trim().length < 2) { $('#w-master').focus(); return wizFail(t('Напишите имя')); }
+      if (W.more && f.name.trim().length < 2) { $('#w-name').focus(); return wizFail(t('Напишите название, чтобы не путать кабинеты')); }
       if (!f.craft) return wizFail(t('Выберите, чем вы занимаетесь'));
       if (f.filled !== f.craft) {   // услуги, у которых уже есть цена, мастер вписал сам — их не трогаем
         const own = f.services.filter((s) => s.price != null);
@@ -3397,12 +3433,13 @@
     'subscribe': (el) => subscribe(el),
     'share-link': () => shareLink(),
     'copy-link': async (el) => { await copyText(S.boot.account.link); haptic.ok(); showCopied(el); toast(t('Ссылка скопирована. Вставьте её в сообщение клиенту.')); },
+    'cabinets': () => openCabinets(),
+    'cabinet-close': (el) => closeCabinet(el),
     'key': (el) => openKey(el),
     'new-key': (el) => newKey(el),
     'copy-key': async (el) => { await copyText(el.dataset.text); haptic.ok(); toast(t('Ключ скопирован. Вставьте его в заметки.')); },
     'enter': () => openEnter(),
     'enter-go': (el) => enterByKey(el),
-    'enter-leave': (el) => enterByKey(el, true),
     'wiz-open': () => openWizard(),
     'wiz-back': () => wizBack(),
     'wiz-next': () => wizNext(),

@@ -146,6 +146,11 @@ h1, h2, h3, p { margin: 0; }
 
 .hero { padding: 0 4px 16px; }
 .hero-kicker { font-size: 15px; color: var(--hint); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cab-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 44px; font-size: 15px; color: var(--hint); }
+.cab-chip span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cab-chip .ic { flex: none; transform: rotate(90deg); }
+.cab-chip .news { flex: none; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--red); }
+.cab-chip:active { opacity: 0.55; }
 .hero-title { font-size: 34px; line-height: 41px; font-weight: 700; margin-top: 4px; }
 .hero-sub { font-size: 15px; line-height: 20px; color: var(--hint); margin-top: 4px; }
 .where { display: flex; align-items: center; gap: 6px; max-width: 100%; margin: -4px 0 12px; padding: 4px 16px; font-size: 15px; line-height: 20px; color: var(--accent); }

@@ -67,7 +67,7 @@ async def _open_default(db: Database, settings: Settings, salon: Salon, user_id:
 async def place_for(db: Database, settings: Settings, salon: Salon, user_id: int) -> tuple[Settings, Salon]:
     """Настройки и салон, которые сейчас открыты у этого человека."""
     base = settings.root
-    own = await db.account_of(user_id) if base.accounts else None
+    own = await db.account_of(user_id) if base.accounts else None   # из нескольких — последний открытый
     own_id = own.id if own else 0
     salon_id = await db.get_place(user_id) if base.accounts else 0
     if not salon_id and base.lobby:   # своего салона у бота нет: мастеру открываем его кабинет
@@ -75,7 +75,7 @@ async def place_for(db: Database, settings: Settings, salon: Salon, user_id: int
     if salon_id:
         account = own if own_id == salon_id else await db.account(salon_id)
         if account is not None:
-            return await open_account(db, settings, account, own_id)
+            return await open_account(db, settings, account, account.id if account.user_id == user_id else own_id)
     return await _open_default(db, settings, salon, user_id, own_id)
 
 
@@ -92,7 +92,10 @@ async def place_of(db: Database, settings: Settings, salon: Salon, booking: Book
     account = await db.account(booking.salon_id)
     if account is None:
         raise LookupError(f"no account {booking.salon_id} for booking {booking.id}")
-    return await open_account(db, settings, account, settings.own_salon_id)
+    own = settings.own_salon_id
+    if own and own != account.id and account.user_id == (await db.account(own)).user_id:   # другой свой кабинет
+        own = account.id
+    return await open_account(db, settings, account, own)
 
 
 async def follow(db: Database, settings: Settings, salon: Salon, booking: Booking) -> tuple[Settings, Salon]:

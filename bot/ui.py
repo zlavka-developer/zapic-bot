@@ -84,9 +84,10 @@ async def no_shows_of(db: Database, booking: Booking) -> int:
 
 async def send_master_cards(bot: Bot, db: Database, settings: Settings, booking: Booking) -> None:
     d, missed_before = today(settings), await no_shows_of(db, booking)
+    cabinet = T.cabinet_line(await db.cabinet_label(booking.salon_id))
     for chat_id, is_demo in master_recipients(settings, booking):
         async with speaking_to(db, chat_id):
-            msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo, no_shows=missed_before),
+            msg = await safe_send(bot, chat_id, cabinet + T.master_card(booking, d, demo_copy=is_demo, no_shows=missed_before),
                                   K.master_card_kb(booking))
         if msg is not None:
             await db.add_master_card(booking.id, chat_id, msg.message_id, is_demo)
@@ -101,11 +102,12 @@ async def refresh_master_cards(bot: Bot, db: Database, settings: Settings, booki
         return
     d, missed_before = today(settings), await no_shows_of(db, booking)
     missed = unanswered(booking, settings.tz)
+    cabinet = T.cabinet_line(await db.cabinet_label(booking.salon_id))
     for chat_id, message_id, is_demo in await db.master_cards(booking_id):
         try:
             async with speaking_to(db, chat_id):
                 await bot.edit_message_text(
-                    T.master_card(booking, d, demo_copy=is_demo, missed=missed, no_shows=missed_before),
+                    cabinet + T.master_card(booking, d, demo_copy=is_demo, missed=missed, no_shows=missed_before),
                     chat_id=chat_id, message_id=message_id,
                     reply_markup=K.master_card_kb(booking) if booking.status == "pending" and not missed else None,
                 )
@@ -117,7 +119,8 @@ async def refresh_master_cards(bot: Bot, db: Database, settings: Settings, booki
 async def notify_masters(bot: Bot, db: Database, settings: Settings, booking: Booking,
                          make_text: Callable[[], str]) -> None:
     """make_text собирает текст уже на языке каждого получателя."""
+    cabinet = T.cabinet_line(await db.cabinet_label(booking.salon_id))
     for chat_id, is_demo in master_recipients(settings, booking):
         async with speaking_to(db, chat_id):
-            prefix = T.demo_notice_note() if is_demo else ""
+            prefix = T.demo_notice_note() if is_demo else cabinet
             await safe_send(bot, chat_id, prefix + make_text())

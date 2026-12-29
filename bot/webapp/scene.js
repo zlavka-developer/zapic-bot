@@ -312,6 +312,7 @@
   const mood = (name, time, scheme) => {
     if (mono && name !== 'alert') return GRAYS[scheme];
     if (SPECIAL[name]) return SPECIAL[name].mood[scheme];
+    if (!C[name]) name = 'lake';   // на экране ещё ночной город, а кошку уже сменили на белую: он есть только чёрно-белым
     const c = C[name][time], [sky, haze, low] = c.sky.split(',').map((x) => x.slice(0, 7)), dawn = time === 'morning';
     let [one, two, three] = FROM[name](c, time);
     if (dawn) [two, three] = [haze, low];   // утром всё в персиковой дымке: зелень и вода рядом с ней дают грязь

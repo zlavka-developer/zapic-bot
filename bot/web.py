@@ -32,7 +32,7 @@ from .earned import earned, made
 from .emoji import by_name
 from .i18n import LANG_NAMES, LANGS, _, lang_from_code, reset_lang, set_lang, tr_title
 from .locale_mw import user_lang
-from .places import place_for
+from .places import open_account, place_for
 from .roles import resolve_role, switch_role
 from .salon import Salon
 from .schedule import (Schedule, ScheduleError, is_sandbox, load_schedule, owner_for, parse_shift, schedule_for,
@@ -311,7 +311,8 @@ async def api_bootstrap(request: web.Request) -> web.Response:
         "has_demo": s.root.demo_mode,
         "lobby": s.lobby,                  # не открыт ни один мастер
         "can_sign_up": s.accounts and not s.own_salon_id and (not salon.id or s.root.lobby),
-        "mine": await _mine(ctx),          # свой кабинет человека, даже если сейчас открыт другой
+        "mine": await _mine(ctx),          # свой кабинет человека, даже если сейчас открыт другой мастер
+        **await _cabinets(ctx),
         "account": await _account_json(ctx) if salon.id and ctx.can_master else None,
         "masters": [{"id": a.id, "name": a.name, "tagline": a.tagline} for a in await ctx.db.visited(ctx.uid)]
                    if s.accounts else [],
@@ -356,6 +357,17 @@ async def _reviews_json(ctx: Ctx) -> dict:
 async def _mine(ctx: Ctx) -> dict | None:
     account = await ctx.db.account(ctx.settings.own_salon_id) if ctx.settings.own_salon_id else None
     return {"id": account.id, "name": account.name, "master": account.master} if account else None
+
+
+async def _cabinets(ctx: Ctx) -> dict:
+    """Все свои кабинеты, если их несколько, — и сколько заявок ждёт в каждом. can_add — можно ли создать ещё один."""
+    own = await ctx.db.accounts_of(ctx.uid) if ctx.settings.own_salon_id else []
+    rows = []
+    for a in own if len(own) > 1 else []:
+        place, _salon = await open_account(ctx.db, ctx.settings, a)
+        rows.append({"id": a.id, "name": a.name, "tagline": a.tagline,
+                     "pending": len(await actions.open_requests(ctx.db, place, None))})
+    return {"cabinets": rows, "can_add": 0 < len(own) < accounts.MAX_CABINETS}
 
 
 async def _account_json(ctx: Ctx) -> dict:
@@ -466,7 +478,12 @@ async def api_place(request: web.Request) -> web.Response:
         await ctx.db.set_role(ctx.uid, "master")
     elif to == "demo" and ctx.settings.root.demo_mode:
         await ctx.db.set_place(ctx.uid, 0)
-    elif isinstance(to, int) and not isinstance(to, bool):   # только из тех, к кому уже заходили по ссылке
+    elif isinstance(to, int) and not isinstance(to, bool):   # свой кабинет или мастер, к которому уже заходили по ссылке
+        own = await ctx.db.accounts_of(ctx.uid)
+        if to in {a.id for a in own}:
+            await ctx.db.set_place(ctx.uid, to)
+            await ctx.db.set_role(ctx.uid, "master")
+            return _json({"ok": True})
         if to not in {a.id for a in await ctx.db.visited(ctx.uid)}:
             raise ApiError(404, _("Мастер не найден"))
         await ctx.db.set_place(ctx.uid, to)
@@ -502,6 +519,7 @@ async def api_signup(request: web.Request) -> web.Response:
         raise ApiError(404, _("Неизвестное действие"))
     body = await _body(request)
     await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
+    more = bool(ctx.settings.own_salon_id)
     try:
         account = await accounts.register(ctx.db, ctx.settings, ctx.uid, body)
     except accounts.AccountError as e:
@@ -509,7 +527,7 @@ async def api_signup(request: web.Request) -> web.Response:
     base = ctx.settings.root
     state = accounts.subscription(ctx.settings, account)
     if not base.is_admin(ctx.uid):
-        await accounts.tell_admins(ctx.bot, ctx.db, base, lambda: T.admin_new_account(account, state), account.id)
+        await accounts.tell_admins(ctx.bot, ctx.db, base, lambda: T.admin_new_account(account, state, more), account.id)
     return _json({"link": await accounts.link(ctx.bot, account)})
 
 
@@ -521,13 +539,10 @@ async def api_enter(request: web.Request) -> web.Response:
     body = await _body(request)
     await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
     try:
-        account = await accounts.enter(ctx.bot, ctx.db, ctx.settings, ctx.uid, body.get("key"),
-                                       leave=body.get("leave") is True)
+        opened = await accounts.enter(ctx.bot, ctx.db, ctx.settings, ctx.uid, body.get("key"))
     except accounts.AccountError as e:
         raise ApiError(400, str(e)) from None
-    except accounts.OwnCabinet as e:   # спросим в приложении и заодно покажем ключ, чтобы туда можно было вернуться
-        return _json({"own": {"name": e.account.name, "key": await accounts.key_of(ctx.db, e.account)}})
-    return _json({"name": account.name})
+    return _json({"name": opened[0].name, "names": [a.name for a in opened]})
 
 
 def account_only(handler: Handler) -> Handler:
@@ -550,11 +565,18 @@ async def api_account_update(request: web.Request) -> web.Response:
 
 
 async def api_key(request: web.Request) -> web.Response:
-    """Ключ от кабинета: GET — показать, POST — сделать новый."""
+    """Ключ от кабинета: GET — показать, POST — сделать новый. names — что он открывает."""
     ctx = _ctx(request)
     account = await ctx.db.account(ctx.salon.id)
     key = await (accounts.new_key if request.method == "POST" else accounts.key_of)(ctx.db, account)
-    return _json({"key": key})
+    return _json({"key": key, "names": [a.name for a in await ctx.db.accounts_by_key(key)]})
+
+
+async def api_account_close(request: web.Request) -> web.Response:
+    """Убрать один из нескольких своих кабинетов."""
+    ctx = _ctx(request)
+    await accounts.close(ctx.db, ctx.settings, await ctx.db.account(ctx.salon.id))
+    return _json({"ok": True})
 
 
 async def _services_json(ctx: Ctx) -> web.Response:
@@ -875,6 +897,7 @@ async def api_days(request: web.Request) -> web.Response:
     everyone = await ctx.db.bookings_between(d_from.isoformat(), d_to.isoformat(), salon_id=ctx.salon.id)
     visible = await ctx.db.bookings_between(d_from.isoformat(), d_to.isoformat(), ctx.scope, salon_id=ctx.salon.id)
     visible_ids = {b.id for b in visible}
+    elsewhere = await ctx.db.elsewhere(d_from.isoformat(), d_to.isoformat(), ctx.salon.id)
     waits = [w for w in await ctx.db.waits_of_salon(ctx.salon.id, d_from.isoformat(), d_to.isoformat())
              if ctx.scope is None or w.user_id == ctx.scope]
     now = now_local(ctx.settings.tz)
@@ -890,7 +913,9 @@ async def api_days(request: web.Request) -> web.Response:
         mine = [b for b in visible if b.day == iso]
         clients = [b for b in mine if not unanswered(b, ctx.settings.tz)]
         others = [(b.start_min, b.end_min) for b in everyone if b.day == iso and b.id not in visible_ids]
+        away = [x for x in elsewhere if x.day == iso]   # этот же мастер занят в другом своём кабинете
         busy = [(b.start_min, b.end_min) for b in everyone if b.day == iso] + blocked + breaks
+        busy += [(x.start_min, x.end_min) for x in away]
         free = free_windows(hours, busy) if hours else []
         if d == now.date():  # сегодня: свободное — только то, что ещё впереди
             cut = -(-minutes_of(now) // step) * step
@@ -904,6 +929,7 @@ async def api_days(request: web.Request) -> web.Response:
             "day_off": iso in schedule.days_off,
             "bookings": [booking_json(b, ctx) for b in mine],
             "busy_other": [list(x) for x in others],
+            "elsewhere": [[x.start_min, x.end_min, x.cabinet] for x in away],
             "blocked": [list(x) for x in blocked],
             "breaks": [list(x) for x in breaks],
             "free": [list(x) for x in free],
@@ -926,7 +952,8 @@ async def api_pending(request: web.Request) -> web.Response:
     now = now_local(ctx.settings.tz)
     cancels = await ctx.db.fresh_cancels(now.date().isoformat(), minutes_of(now), ctx.scope, ctx.salon.id)
     return _json({"bookings": [booking_json(b, ctx) for b in pending],
-                  "cancelled": [booking_json(b, ctx) for b in cancels]})
+                  "cancelled": [booking_json(b, ctx) for b in cancels],
+                  "cabinets": (await _cabinets(ctx))["cabinets"]})
 
 
 async def api_booking_action(request: web.Request) -> web.Response:
@@ -1139,6 +1166,7 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_post("/api/signup", api_signup)
     r.add_post("/api/enter", api_enter)
     r.add_put("/api/account", account_only(api_account_update))
+    r.add_delete("/api/account", account_only(api_account_close))
     r.add_post("/api/account/subscribe", account_only(api_subscribe))
     r.add_get("/api/account/key", account_only(api_key))
     r.add_post("/api/account/key", account_only(api_key))

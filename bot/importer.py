@@ -369,6 +369,8 @@ async def plan(db: Database, settings: Settings, salon: Salon, text: str, usual:
     taken: dict[str, list[tuple[int, int, str]]] = {}
     for b in existing:
         taken.setdefault(b.day, []).append((b.start_min, b.end_min, b.client_name))
+    for x in await db.elsewhere(today.isoformat(), (today + timedelta(days=400)).isoformat(), settings.salon_id):
+        taken.setdefault(x.day, []).append((x.start_min, x.end_min, x.cabinet))
     here = {(client_key(b.client_name, b.phone), b.day, b.start_min) for b in existing}
     here_days = {(client_key(b.client_name, b.phone), b.day) for b in existing}
     result = []

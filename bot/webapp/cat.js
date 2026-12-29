@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const WHITE = { edge: '#bbc0d4', wide: 24, fur: () => '#fff', ink: '#06071d', ear: '#f2deee', lid: '#06071d', slit: '#3f8fe6', iris: ['#5596e6', '#78c6fb', '#b2ecfe'] };
-  const BLACK = { edge: '#000', wide: 32, fur: (id, part) => `url(#${id}-${part})`, ear: '#0c0c0d', lid: '#c4c4ca', iris: ['#c2c2c8', '#ffffff', '#ffffff'], tom: true };
+  const BLACK = { edge: '#000', wide: 24, fur: (id, part) => `url(#${id}-${part})`, ear: '#2b2b2e', lid: '#c4c4ca', iris: ['#c2c2c8', '#ffffff', '#ffffff'], tom: true };
   let K = WHITE;
   // тело целое и под головой: голова качается, и за ней всегда видна шерсть, а не пейзаж
   const BODY = 'M629 1035C621 1031 615 1019 602 984C585 936 581 927 573 924C561 917 552 928 524 985C503 1025 494 1035 479 1031C458 1025 434 961 434 911L440 800C440 690 447 635 489 572C573 446 683 400 771 453C803 472 824 498 850 552C871 595 876 603 881 613C892 632 902 646 908 650C912 653 911 662 906 678C899 700 897 740 899 779C907 885 877 990 831 1012C810 1023 801 1012 795 970C793 960 791 945 789 936C777 858 753 821 729 846C718 857 708 879 691 931C660 1021 647 1042 629 1035Z';
@@ -25,9 +25,9 @@
   const CROWN = 'M352 545C378 528 412 562 446 598C480 632 526 632 562 604C604 570 630 548 646 560C660 572 670 610 676 640C664 604 650 590 632 594C606 602 584 622 556 636C522 652 478 650 444 622C414 596 386 566 364 566C340 566 318 596 302 628C312 592 330 560 352 545Z';
   const shine = (id, d, k) => (K.tom ? `<path d="${d}" fill="url(#${id}-${k})"/>` : '');
   const shines = (id) => { const line = (k, x1, y1, x2, y2, stops) => `<linearGradient id="${id}-${k}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${stops.map(([at, color, o = 1]) => `<stop offset="${at}" stop-color="${color}" stop-opacity="${o}"/>`).join('')}</linearGradient>`;
-    return line('body', 0, 430, 0, 1035, [[0, '#454548'], [0.3, '#29292b'], [0.55, '#1a1a1b'], [1, '#121213']]) + line('head', 0, 520, 0, 885, [[0, '#3a3a3d'], [0.35, '#222224'], [1, '#141415']])
-      + line('back', 494, 0, 850, 0, [[0, '#8b8b90', 0.5], [0.3, '#9a9a9f'], [0.62, '#8b8b90', 0.9], [1, '#6a6a6e', 0]]) + line('sheen', 480, 0, 866, 0, [[0, '#fff', 0.09], [0.6, '#fff', 0.09], [1, '#fff', 0]])
-      + line('tip', 0, 376, 0, 640, [[0, '#7a7a7f', 0.75], [0.5, '#6a6a6e', 0.4], [1, '#6a6a6e', 0]]) + line('crown', 0, 540, 0, 650, [[0, '#8b8b90', 0.55], [1, '#8b8b90', 0]]); };
+    return line('body', 0, 430, 0, 1035, [[0, '#1d1d1f'], [0.35, '#131314'], [1, '#0b0b0c']]) + line('head', 0, 520, 0, 885, [[0, '#1d1d1f'], [0.35, '#131314'], [1, '#0b0b0c']])
+      + line('back', 494, 0, 850, 0, [[0, '#8b8b90', 0.35], [0.3, '#a2a2a8'], [0.62, '#8b8b90', 0.85], [1, '#6a6a6e', 0]]) + line('sheen', 480, 0, 866, 0, [[0, '#fff', 0.07], [0.6, '#fff', 0.07], [1, '#fff', 0]])
+      + line('tip', 0, 376, 0, 640, [[0, '#7a7a7f', 0.6], [0.5, '#6a6a6e', 0.3], [1, '#6a6a6e', 0]]) + line('crown', 0, 540, 0, 650, [[0, '#8b8b90', 0.4], [1, '#8b8b90', 0]]); };
   const top = (id) => `${fill(HEAD, id, 'head')}${shine(id, CROWN, 'crown')}<path d="${EARS}" fill="${K.ear}"/>`;
   const tail = (inside) => `<g class="c-tail">${inside}</g>`;
   const lady = (i, id) => `<g class="c-eye"><path d="${EYE[i]}" fill="${K.ink}"/><g clip-path="url(#${id}-iris${i})"><path d="${IRIS[i]}" fill="url(#${id}-blue)"/>

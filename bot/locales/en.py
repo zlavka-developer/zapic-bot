@@ -801,7 +801,6 @@ MESSAGES: dict[str, str] = {
     "Напишите ID человека, например: /forget 123456789. ID есть в каждом вопросе в поддержку.": "Write the person’s ID, for example: /forget 123456789. Every support question shows it.",
     "Напишите, что случилось, следующим сообщением. Можно с фото или скриншотом. Ответ придёт сюда.": "Tell us what happened in your next message. You can add a photo or screenshot. The answer will come here.",
     "О таком человеке в боте ничего нет.": "The bot has nothing about this person.",
-    "Обновлено {date}": "Updated {date}",
     "Ответ на вопрос №{id} отправлен.": "Answer to question #{id} sent.",
     "Ответ поддержки": "Support answer",
     "Отвечать могут только администраторы группы.": "Only group admins can answer.",
@@ -827,4 +826,7 @@ MESSAGES: dict[str, str] = {
     "вопрос №{id}": "question #{id}",
     "открыт мастер {name}": "viewing {name}",
     "В старых ночных копиях они ещё есть. Лишние файлы с копиями сотрите в этом чате сами.": "Older nightly copies still have it. Delete the copy files you don’t need from this chat yourself.",
+    "Политика конфиденциальности и условия использования": "Privacy policy and terms of use",
+    "Telegram-бот": "Telegram bot",
+    "Редакция": "Last updated",
 }

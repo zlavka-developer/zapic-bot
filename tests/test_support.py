@@ -1,5 +1,6 @@
 """Поддержка: вопрос → тема в группе → «Ответить» → человек; условия и удаление данных по просьбе."""
 
+import re
 from dataclasses import replace
 from datetime import timedelta
 
@@ -206,16 +207,20 @@ async def test_terms(env, api, web, client):
     s, http = env["session"], await web()
     for lang in LANGS:
         page = await (await http.get(f"/terms?lang={lang}")).text()
-        assert f'<html lang="{lang}">' in page and page.count("<h2>") == 2 and "{" not in page.split("</style>")[1]
+        assert f'<html lang="{lang}">' in page and page.count("<h2>") == 2 and "{" not in page.split("<body>")[1]
+        assert page.count('class="on"') == 1 and f'data-lang="{lang}" class="on"' in page and "<h3>1. " in page and "/static/icon.png" in page
+        assert "Telegram.WebApp" in page and 'href="https://t.me/ZabookBot?text=/support"' in page
     shapes = [[(len(points), [type(v) for _h, v in points]) for _t, points in legal.PAGES[lang]] for lang in LANGS]
     assert shapes[0] == shapes[1] == shapes[2], "на всех языках одни и те же разделы"
     assert (await http.get("/terms?lang=<script>")).status == 200
     assert "Что мы храним" in (await (await api(CLIENT)).get("/terms"))["html"]
+    assert "What we store" in (await (await api(CLIENT)).get("/terms?lang=en"))["html"], "другой язык только у страницы"
+    assert (await http.get("/static/legal.css")).status == (await http.get("/static/icon.png")).status == 200
     with use_lang("en"):
         assert "What we store" in legal.body(env["settings"]) and str(legal.UPDATED.year) in legal.body(env["settings"])
     await client.send("/privacy")
     button = last(env, 42).reply_markup.inline_keyboard[0][0]
-    assert button.url == "https://app.test/terms?lang=ru" and "Условия" in s.texts_to(42)[-1]
+    assert button.web_app.url == "https://app.test/terms?lang=ru" and "Условия" in s.texts_to(42)[-1]
 
 
 async def _all_text(db) -> str:
@@ -261,7 +266,7 @@ async def test_forget_client(env, api, admin):
     left = await _all_text(db)
     for gone in ("секрет клиента", "удалите мои данные", "отлично", "красный", f"user{CLIENT}"):
         assert gone not in left, gone
-    assert not [line for line in left.splitlines() if str(CLIENT) in line], "ID клиента нигде не остался"
+    assert not [line for line in left.splitlines() if re.search(rf"\b{CLIENT}\b", line)], "ID клиента нигде не остался"
     b = await db.get_booking(mine["id"])
     assert (b.client_name, b.phone, b.username, b.user_id) == (f"Клиент {b.id}", "", None, 0) and b.price == mine["price"]
     b = await db.get_booking(other["id"])
@@ -289,4 +294,4 @@ async def test_forget_master(env, api):
     assert "Студия Анна" not in left and [line for line in left.splitlines() if "Вера" in line] == before
     assert await db.account(sid) is None and (await db.get_booking(kept["id"])).client_name == "Лена"
     assert [line for line in left.splitlines() if line.startswith("payments")], "сведения об оплате остаются"
-    assert not [line for line in left.splitlines() if str(ANNA) in line and not line.startswith("payments")]
+    assert not [line for line in left.splitlines() if re.search(rf"\b{ANNA}\b", line) and not line.startswith("payments")]

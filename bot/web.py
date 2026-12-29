@@ -30,7 +30,7 @@ from .config import Settings
 from .db import ACTIVE, Booking, Chat, Database, SlotTaken, Wait
 from .earned import earned, made
 from .emoji import by_name
-from .i18n import DEFAULT_LANG, LANG_NAMES, LANGS, _, lang_from_code, reset_lang, set_lang, tr_title
+from .i18n import DEFAULT_LANG, LANG_NAMES, LANGS, _, get_lang, lang_from_code, reset_lang, set_lang, tr_title, use_lang
 from .locale_mw import user_lang
 from .places import open_account, place_for
 from .roles import resolve_role, switch_role
@@ -1271,13 +1271,16 @@ async def api_support_send(request: web.Request) -> web.Response:
 
 
 async def api_terms(request: web.Request) -> web.Response:
-    return _json({"html": legal.body(_ctx(request).settings)})
+    lang = request.query.get("lang")   # страницу можно читать на другом языке, не меняя язык приложения
+    with use_lang(lang if lang in LANGS else get_lang()):
+        return _json({"html": legal.body(_ctx(request).settings)})
 
 
 async def terms_page(request: web.Request) -> web.Response:
     """Условия в браузере: ссылка для профиля бота, открывается без Telegram."""
     lang = request.query.get("lang") or lang_from_code(request.headers.get("Accept-Language"))
-    return web.Response(text=legal.page(request.app[SETTINGS], lang if lang in LANGS else DEFAULT_LANG), content_type="text/html", headers=NO_CACHE)
+    html = legal.page(request.app[SETTINGS], lang if lang in LANGS else DEFAULT_LANG, request.app[ASSET_VERSION])
+    return web.Response(text=html, content_type="text/html", headers=NO_CACHE)
 
 
 async def api_chat_update(request: web.Request) -> web.Response:
@@ -1363,7 +1366,7 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 def _asset_version() -> str:
     """Меняется при каждом изменении файлов приложения — Telegram не покажет старую версию из кэша."""
     digest = hashlib.sha1()
-    for name in ("app.js", "app.css", "android.css", "cat.js", "scene.js", "story.js", "i18n.js"):
+    for name in ("app.js", "app.css", "android.css", "legal.css", "icon.png", "cat.js", "scene.js", "story.js", "i18n.js"):
         digest.update((WEBAPP_DIR / name).read_bytes())
     for font in sorted((WEBAPP_DIR / "fonts").glob("*.woff2")):
         digest.update(font.read_bytes())

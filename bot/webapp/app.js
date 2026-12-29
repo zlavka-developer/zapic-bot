@@ -2836,10 +2836,16 @@
   }
 
   const termsLink = (text) => `<button data-act="terms">${text}</button>`;
+  const loadTerms = async (sheet, lang) => { $('.legal', sheet.el).innerHTML = (await api(`/terms?lang=${lang}`)).html; };
   async function openTerms() {
     haptic.tap();
-    const sheet = openSheet({ title: t('Условия'), body: '<div class="legal"></div>' });
-    try { $('.legal', sheet.el).innerHTML = (await api('/terms')).html; } catch (e) { sheet.close(); handleError(e); }
+    const sheet = openSheet({ title: '<span class="legal-brand"><img src="/static/icon.png" alt="" width="40" height="40">Zabook</span>', body: '<div class="legal"></div>' });
+    sheet.el.classList.add('terms');
+    try { await loadTerms(sheet, LANG); } catch (e) { sheet.close(); handleError(e); }
+  }
+  async function termsLang(el) {
+    haptic.select();
+    try { await loadTerms(stack[stack.length - 1], el.dataset.lang); } catch (e) { handleError(e); }
   }
 
   // вид: у кого какой телефон, тому такие меню и кнопки и привычны. Сам включается по телефону
@@ -4007,6 +4013,7 @@
     'write-client': (el) => writeToClient(el),
     'support': () => openSupport(),
     'terms': () => openTerms(),
+    'terms-lang': termsLang,
     'chat-send': () => chatSend(),
     'chat-retry': (el) => chatRetry(Number(el.dataset.n)),
     'chat-link': (el) => openLink(el.dataset.url),

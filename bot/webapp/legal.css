@@ -1,0 +1,27 @@
+/* «Условия и конфиденциальность»: и в окне приложения, и на отдельной странице /terms (bot/legal.py) */
+.legal { font-size: 17px; line-height: 1.55; color: var(--text); }
+.legal > * { margin: 0; }
+.legal-brand { display: flex; align-items: center; gap: 11px; font-size: 16px; line-height: 20px; font-weight: 600; }
+.legal-brand img { width: 40px; height: 40px; border-radius: 10px; box-shadow: 0 4px 14px rgba(51, 105, 220, 0.28); }
+.legal h1 { font-size: 28px; line-height: 1.18; font-weight: 800; letter-spacing: -0.02em; overflow-wrap: break-word; }
+.legal h2 { margin-top: 36px; font-size: 24px; line-height: 1.2; font-weight: 800; letter-spacing: -0.015em; }
+.legal h3 { margin-top: 26px; font-size: 19px; line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; }
+.legal h2 + p { margin-top: 14px; }
+.legal h3 + * { margin-top: 8px; }
+.legal ul { padding-left: 22px; }
+.legal li + li { margin-top: 6px; }
+.legal li::marker { color: var(--accent); }
+.legal b { font-weight: 650; }
+.legal a { color: var(--accent); text-decoration: none; }
+.legal-meta { margin-top: 16px; color: var(--hint); }
+.legal-meta b { font-weight: 600; color: var(--text); }
+.legal-langs { display: inline-flex; margin-top: 18px; padding: 4px; border-radius: 22px; background: var(--fill); }
+.legal .legal-langs a { min-width: 60px; padding: 0 14px; border-radius: 18px; font-size: 14px; line-height: 34px; font-weight: 600; letter-spacing: 0.04em; text-align: center; color: var(--hint); }
+.legal .legal-langs a.on { background: var(--accent); color: var(--on-accent); }
+.legal hr { height: 1px; margin-top: 24px; border: 0; background: var(--sep); }
+
+/* окно приложения: значок стоит в шапке окна, рядом с крестиком */
+.sheet.terms { background: var(--card); }
+.sheet.terms .sheet-head { display: flex; justify-content: space-between; padding: 6px 16px 14px 20px; }
+.sheet.terms .sheet-title { text-align: left; }
+.sheet.terms .sheet-body { padding: 4px 20px max(32px, var(--safe-bottom)); }

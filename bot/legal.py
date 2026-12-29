@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from html import escape
 
@@ -16,11 +17,12 @@ from .utils import fmt_date_long
 
 UPDATED = date(2026, 12, 29)
 
-# язык → разделы (название, пункты); пункт — заголовок и абзацы, а список внутри пункта — перечисление.
+# язык → разделы (название, пункты); пункт — заголовок и абзац, а список вместо абзаца — перечисление.
+# Первый пункт раздела — вступление без номера, остальные нумеруются сами.
 # {days} — пробный период, {price} — цена подписки
 PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
     "ru": [
-        ("Конфиденциальность", [
+        ("Политика конфиденциальности", [
             ("Кто мы", "Zabook (@ZabookBot) — сервис онлайн-записи к мастерам в Telegram. По любым вопросам о данных пишите "
                        "в поддержку: она есть в настройках приложения и по команде /support."),
             ("Что мы храним", [
@@ -47,7 +49,7 @@ PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
                                                      "Сообщения, которые уже пришли в Telegram, останутся в чатах, а сведения об оплате "
                                                      "мы храним столько, сколько требует закон."),
         ]),
-        ("Условия", [
+        ("Условия использования", [
             ("Что делает Zabook", "Помогает записаться и не забыть о визите. Сами услуги оказывает мастер: за качество, цену и время "
                                   "отвечает он, а не Zabook. Пользуясь ботом, вы соглашаетесь с этими условиями."),
             ("Клиенту", "Указывайте свой номер телефона. Не сможете прийти — отмените запись заранее, чтобы время досталось другому."),
@@ -72,7 +74,7 @@ PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
         ]),
     ],
     "uk": [
-        ("Конфіденційність", [
+        ("Політика конфіденційності", [
             ("Хто ми", "Zabook (@ZabookBot) — сервіс онлайн-запису до майстрів у Telegram. З будь-яких питань про дані пишіть "
                        "у підтримку: вона є в налаштуваннях застосунку та за командою /support."),
             ("Що ми зберігаємо", [
@@ -99,7 +101,7 @@ PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
                                                        "Повідомлення, які вже надійшли в Telegram, залишаться в чатах, а відомості про "
                                                        "оплату ми зберігаємо стільки, скільки вимагає закон."),
         ]),
-        ("Умови", [
+        ("Умови використання", [
             ("Що робить Zabook", "Допомагає записатися й не забути про візит. Самі послуги надає майстер: за якість, ціну й час "
                                  "відповідає він, а не Zabook. Користуючись ботом, ви погоджуєтеся з цими умовами."),
             ("Клієнту", "Вказуйте свій номер телефону. Не зможете прийти — скасуйте запис заздалегідь, щоб час дістався іншому."),
@@ -124,7 +126,7 @@ PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
         ]),
     ],
     "en": [
-        ("Privacy", [
+        ("Privacy policy", [
             ("Who we are", "Zabook (@ZabookBot) is an online booking service for specialists on Telegram. For any question about your data, "
                            "contact support: it’s in the app settings, or send /support."),
             ("What we store", [
@@ -151,7 +153,7 @@ PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
                                                  "Messages already delivered in Telegram stay in the chats, and we keep payment records "
                                                  "for as long as the law requires."),
         ]),
-        ("Terms", [
+        ("Terms of use", [
             ("What Zabook does", "It helps you book a visit and not forget it. The services themselves are provided by the specialist, who is "
                                  "responsible for quality, price and time; Zabook is not. By using the bot you agree to these terms."),
             ("For clients", "Give your own phone number. If you can’t come, cancel early so that someone else can have the time."),
@@ -177,32 +179,59 @@ PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
 }
 
 
+BOT = "ZabookBot"
+TABS = (("ru", "RU"), ("uk", "UA"), ("en", "EN"))
+
+
+def _rich(text: str, words: dict[str, str]) -> str:
+    """Команды в тексте нажимаются: в приложении открывают поддержку, на странице — чат с ботом."""
+    html = escape(text.format(**words))
+    html = html.replace(f"@{BOT}", f"<b>@{BOT}</b>")
+    return re.sub(r"(?<!\S)/(support|paysupport)\b", rf'<a href="https://t.me/{BOT}?text=/\1" data-act="support">/\1</a>', html)
+
+
 def _block(value: str | list[str], words: dict[str, str]) -> str:
     if isinstance(value, list):
-        return "<ul>" + "".join(f"<li>{escape(x.format(**words))}</li>" for x in value) + "</ul>"
-    return f"<p>{escape(value.format(**words))}</p>"
+        return "<ul>" + "".join(f"<li>{_rich(x, words)}</li>" for x in value) + "</ul>"
+    return f"<p>{_rich(value, words)}</p>"
 
 
 def body(settings: Settings) -> str:
-    """Весь текст на текущем языке — кусок HTML."""
-    root = settings.root
+    """Вся страница на текущем языке — кусок HTML; оформление в webapp/legal.css."""
+    root, lang = settings.root, get_lang()
     words = {"days": plural(root.trial_days, "день", "дня", "дней"), "price": price(root)}
-    day = f"{fmt_date_long(UPDATED)}{',' if get_lang() == 'en' else ''} {UPDATED.year}"
-    html = f'<p class="legal-date">{escape(_("Обновлено {date}", date=day))}</p>'
-    for title, points in PAGES.get(get_lang(), PAGES[DEFAULT_LANG]):
-        html += f"<h2>{escape(title)}</h2>" + "".join(f"<h3>{escape(head)}</h3>{_block(value, words)}" for head, value in points)
+    day = f"{fmt_date_long(UPDATED)}{',' if lang == 'en' else ''} {UPDATED.year}"
+    tabs = "".join(f'<a href="?lang={code}" data-act="terms-lang" data-lang="{code}"' + (' class="on" aria-current="true"' if code == lang else "")
+                   + f">{name}</a>" for code, name in TABS)
+    html = (f'<h1>{escape(_("Политика конфиденциальности и условия использования"))}</h1>'
+            f'<p class="legal-meta">{escape(_("Telegram-бот"))}: <b>@{BOT}</b><br>{escape(_("Редакция"))}: {escape(day)}</p>'
+            f'<div class="legal-langs">{tabs}</div><hr>')
+    for title, (first, *points) in PAGES.get(lang, PAGES[DEFAULT_LANG]):
+        html += f"<h2>{escape(title)}</h2><p><b>{escape(first[0])}:</b> {_rich(first[1], words)}</p>"
+        html += "".join(f"<h3>{n}. {escape(head)}</h3>{_block(value, words)}" for n, (head, value) in enumerate(points, 1))
     return html
 
 
-STYLE = """:root{color-scheme:light dark}body{max-width:640px;margin:0 auto;padding:32px 20px 64px;font:17px/1.5 -apple-system,system-ui,Roboto,sans-serif}
-h1{font-size:28px;line-height:1.2;margin:0}h2{font-size:22px;margin:36px 0 0}h3{font-size:17px;margin:20px 0 4px}p,ul{margin:0}ul{padding-left:22px}li{margin:4px 0}
-.legal-date{color:#8a8a8e;font-size:15px}nav{margin:16px 0 0;font-size:15px}nav a{margin-right:14px;color:#007aff}"""
+# страница открывается и в браузере, и окном в Telegram: там раскрываем её на весь экран и берём тему приложения
+STYLE = """:root{color-scheme:light;--card:#fff;--text:#0c1220;--hint:#6b7180;--sep:#e3e5eb;--fill:#f0f1f6;--accent:#2f6fea;--on-accent:#fff}
+:root[data-scheme=dark]{color-scheme:dark;--card:#17181c;--text:#fff;--hint:#a0a4b0;--sep:#2c2e35;--fill:#26282f;--accent:#4c8dff}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%;background:var(--card)}
+body{max-width:680px;margin:0 auto;padding:24px 20px 72px;font-family:-apple-system,system-ui,Roboto,sans-serif}.legal-brand{color:var(--text);margin-bottom:24px}"""
+THEME = ("function look(d){document.documentElement.dataset.scheme=d?'dark':'light'}look(matchMedia('(prefers-color-scheme:dark)').matches);"
+         "function tg(){var w=window.Telegram&&Telegram.WebApp;if(!w||!w.initData)return;w.ready();w.expand();look(w.colorScheme=='dark');"
+         "try{var c=getComputedStyle(document.documentElement).getPropertyValue('--card').trim();"
+         "if(c.length==4)c='#'+c[1]+c[1]+c[2]+c[2]+c[3]+c[3];w.setHeaderColor(c);w.setBackgroundColor(c)}catch(e){}}")
 
 
-def page(settings: Settings, lang: str) -> str:
-    """Страница для браузера: откроется и без Telegram."""
+def brand(version: str) -> str:
+    return f'<div class="legal-brand"><img src="/static/icon.png?v={version}" alt="" width="40" height="40">Zabook</div>'
+
+
+def page(settings: Settings, lang: str, version: str = "") -> str:
+    """Отдельная страница: ссылка для профиля бота и кнопка под /privacy."""
     with use_lang(lang):
-        title = escape(_("Условия и конфиденциальность"))
-        links = "".join(f'<a href="?lang={code}">{name}</a>' for code, name in (("ru", "RU"), ("uk", "UA"), ("en", "EN")) if code != lang)
+        title = escape(_("Политика конфиденциальности и условия использования"))
         return (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-                f"<title>Zabook · {title}</title><style>{STYLE}</style></head><body><h1>{title}</h1><nav>{links}</nav>{body(settings)}</body></html>")
+                f"<title>{title} · Zabook</title><style>{STYLE}</style><link rel=\"stylesheet\" href=\"/static/legal.css?v={version}\">"
+                f'<script>{THEME}</script><script async src="https://telegram.org/js/telegram-web-app.js" onload="tg()"></script></head>'
+                f'<body>{brand(version)}<div class="legal">{body(settings)}</div></body></html>')

@@ -285,7 +285,7 @@ def support_kb(settings: Settings) -> InlineKeyboardMarkup | None:
 
 def terms_kb(settings: Settings) -> InlineKeyboardMarkup | None:
     url = settings.root.terms_link()
-    return kb([ib(_("Прочитать"), E.book, url=f"{url}?lang={get_lang()}")]) if url else None
+    return kb([ib(_("Прочитать"), E.book, web_app=f"{url}?lang={get_lang()}")]) if url else None
 
 
 def forget_kb(user_id: int) -> InlineKeyboardMarkup:

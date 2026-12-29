@@ -271,6 +271,8 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 
 .seg { display: flex; padding: 2px; border-radius: 18px; background: var(--fill); }
 .seg button { flex: 1; height: 32px; padding: 0 8px; border-radius: 16px; font-size: 14px; font-weight: 500; text-align: center; white-space: nowrap; }
+.seg.big { border-radius: 23px; }
+.seg.big button { height: 42px; border-radius: 21px; font-size: 16px; padding: 0 4px; }
 .seg button.on { background: var(--card); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); font-weight: 600; }
 [data-scheme="dark"] .seg button.on { background: rgba(118, 118, 128, 0.6); }
 
@@ -572,6 +574,10 @@ span.btn { pointer-events: none; }
   background: var(--fill); color: var(--text); text-align: center; font-size: 16px;
 }
 .sel-wrap.end { margin-left: auto; }
+.pick-row { position: relative; }
+.pick-row select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; }
+.day-panel { min-height: 182px; }   /* лист не прыгает, когда «Работаю» меняют на «Выходной» */
+.day-panel > * + * { margin-top: 16px; }
 
 .cal { padding: 14px 10px 12px; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
@@ -582,20 +588,19 @@ span.btn { pointer-events: none; }
 .cal-cell.on::before { opacity: 0.14; }
 [data-scheme="dark"] .cal-cell.on::before { opacity: 0.26; }
 .cal-cell.today { box-shadow: inset 0 0 0 1.5px var(--tint); }
-.cal-cell.sel { color: var(--on-accent); font-weight: 600; }
-.cal-cell.sel::before { background: var(--hint); opacity: 1 !important; }
-.cal-cell.sel.on::before { background: var(--tint); }
 .cal-cell span { position: relative; }
 .cal-cell.own::after { content: ""; position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--tint); }
-.cal-cell.own:not(.on)::after { background: var(--hint-2); }
-.cal-cell.sel::after { background: currentColor !important; }
 .cal-cell:active { opacity: 0.5; }
 .cal-cell.blank { pointer-events: none; }
 .cal-cell .cal-month { position: absolute; top: 1px; font-size: 10px; line-height: 12px; font-weight: 500; color: var(--hint); }
-.cal-cell.sel .cal-month { color: inherit; }
 #day-panel { margin-top: 12px; scroll-margin: 12px 0 calc(110px + env(safe-area-inset-bottom)); }
-.day-box .row:first-child .row-title { font-weight: 600; }
-.cal-more { display: grid; place-items: center; width: 100%; height: 30px; margin: 4px 0 -8px; color: var(--hint-2); }
+.cal-foot { display: flex; align-items: center; min-height: 30px; margin: 8px 0 -4px; padding-left: 6px; }
+.cal-key { flex: 1; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; line-height: 18px; color: var(--hint); }
+.cal-key span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.cal-key span::before { content: ""; width: 14px; height: 14px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--fill); }
+.cal-key .on::before { background: color-mix(in srgb, var(--tint) 20%, transparent); box-shadow: none; }
+.cal-key .own::before { background: radial-gradient(circle, var(--tint) 2.4px, transparent 2.9px), color-mix(in srgb, var(--tint) 20%, transparent); }
+.cal-more { display: grid; place-items: center; width: 44px; height: 30px; color: var(--hint-2); }
 .cal-more .ic { transform: rotate(90deg); }
 .cal-more.up .ic { transform: rotate(-90deg); }
 .group.after { margin-top: 16px; }
@@ -679,7 +684,7 @@ span.btn { pointer-events: none; }
 .sheet-grab { padding: 6px 0 0; display: grid; place-items: center; touch-action: none; }
 .sheet-grab i { width: 36px; height: 5px; border-radius: 3px; background: var(--hint-2); }
 .sheet-head { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; gap: 8px; padding: 6px 16px 14px; touch-action: none; }
-.sheet-title { grid-column: 2; font-size: 17px; line-height: 22px; font-weight: 600; text-align: center; }
+.sheet-title { grid-column: 2; text-wrap: balance; font-size: 17px; line-height: 22px; font-weight: 600; text-align: center; }
 .sheet-close { grid-column: 3; background: var(--fill); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .sheet-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 0 var(--gutter) 24px; }
 .sheet-foot { padding: 8px var(--gutter) max(16px, var(--safe-bottom)); }
@@ -1091,9 +1096,11 @@ button.cw-text:active { opacity: 0.6; }
 @media (max-width: 379px) {
   .shift .sel-wrap select { padding: 0 5px; }
   .shift .span { gap: 4px; }
+  .seg.big button { font-size: 15px; padding: 0 2px; }
 }
 @media (max-width: 359px) {
   :root { --gutter: 12px; }
+  .seg.big button { font-size: 13.5px; }
   .hero-title { font-size: 30px; line-height: 36px; }
   .sum > div { padding: 0 11px; }
   .sum b { font-size: 19px; }

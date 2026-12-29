@@ -148,7 +148,7 @@
     pin: '<path fill-rule="evenodd" d="M12 2a7.75 7.75 0 0 0-7.75 7.75c0 5.1 5.02 10.1 6.98 11.86.44.4 1.1.4 1.54 0 1.96-1.76 6.98-6.76 6.98-11.86A7.75 7.75 0 0 0 12 2zm0 10.6a2.9 2.9 0 1 0 0-5.8 2.9 2.9 0 0 0 0 5.8z"/>',
     user: '<circle cx="12" cy="7.5" r="4.25"/><path d="M3.75 19.2c0-3.6 3.7-6.1 8.25-6.1s8.25 2.5 8.25 6.1c0 1.2-.9 2.05-2.1 2.05H5.85c-1.2 0-2.1-.85-2.1-2.05z"/>',
     plus: '<path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm1 5.25a1 1 0 1 0-2 0V11H7.75a1 1 0 1 0 0 2H11v3.25a1 1 0 1 0 2 0V13h3.25a1 1 0 1 0 0-2H13z"/>',
-    briefcase: '<g transform="rotate(-7 12 13)"><path d="M8 7V5.8a3 3 0 0 1 3-3h2a3 3 0 0 1 3 3V7h-1.9V5.8a1.1 1.1 0 0 0-1.1-1.1h-2a1.1 1.1 0 0 0-1.1 1.1V7zM5.6 6.6h12.8a3.6 3.6 0 0 1 3.6 3.6v1.7c-2.4 1.1-4.7 1.8-7.15 2.1a2.95 2.95 0 0 0-5.7 0C6.7 13.7 4.4 13 2 11.9v-1.7a3.6 3.6 0 0 1 3.6-3.6zM22 13.65v3.75a3.6 3.6 0 0 1-3.6 3.6H5.6A3.6 3.6 0 0 1 2 17.4v-3.75c2.3 1 4.6 1.65 7.175 1.95a2.95 2.95 0 0 0 5.65 0c2.575-.3 4.875-.95 7.175-1.95z"/><circle cx="12" cy="14.75" r="1.65"/></g>',
+    briefcase: '<path d="M8 7V5.8a3 3 0 0 1 3-3h2a3 3 0 0 1 3 3V7h-1.9V5.8a1.1 1.1 0 0 0-1.1-1.1h-2a1.1 1.1 0 0 0-1.1 1.1V7zM5.6 6.6h12.8a3.6 3.6 0 0 1 3.6 3.6v1.7c-2.4 1.1-4.7 1.8-7.15 2.1a2.95 2.95 0 0 0-5.7 0C6.7 13.7 4.4 13 2 11.9v-1.7a3.6 3.6 0 0 1 3.6-3.6zM22 13.65v3.75a3.6 3.6 0 0 1-3.6 3.6H5.6A3.6 3.6 0 0 1 2 17.4v-3.75c2.3 1 4.6 1.65 7.175 1.95a2.95 2.95 0 0 0 5.65 0c2.575-.3 4.875-.95 7.175-1.95z"/><circle cx="12" cy="14.75" r="1.65"/>',
   };
   const glyph = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${G[name] || ''}</svg>`;
 
@@ -1191,87 +1191,116 @@
     return null;
   }
 
-  // чьё время меняем: дата или 'week' — обычная неделя
-  function shiftRows(p, who) {
-    const [a, b] = p.hours, of = `data-who="${who}"`;
-    const at = (part, list, value, label, i = '') => `<span class="sel-wrap"><select data-change="shift" ${of} data-part="${part}" data-i="${i}" aria-label="${label}">${clock(list, value)}</select></span>`;
-    const breaks = p.breaks.map(([s, e], i) => {
+  // чьё время меняем: дата, 'week' — обычная неделя, 'wd5' — день недели со своим временем
+  const timePick = (who, part, list, value, label, i = '') => `<span class="sel-wrap"><select data-change="shift" data-who="${who}" data-part="${part}" data-i="${i}" aria-label="${label}">${clock(list, value)}</select></span>`;
+  const hoursPick = ({ hours: [a, b] }, who) => `<div class="span">${timePick(who, 'open', halves(Math.min(300, a), 1380), a, t('Начало'))}<i>–</i>${timePick(who, 'close', halves(a + 60, 1440), b, t('Конец'))}</div>`;
+  const hoursRow = (p, who) => `<div class="row shift"><div class="row-title">${t('Время')}</div>${hoursPick(p, who)}</div>`;
+  function breakRows(p, who) {
+    const [a, b] = p.hours;
+    return p.breaks.map(([s, e], i) => {
       const from = halves(a, b - 30).filter((m) => !p.breaks.some(([x, y], k) => k !== i && x <= m && m < y));
       const to = halves(s + 30, breakLimit(p, i, s)).filter((m) => !(s === a && m === b));
-      return `<div class="row shift"><div class="row-title">${t('Перерыв')}</div><button class="brk-x" data-act="brk-del" ${of} data-i="${i}" aria-label="${t('Убрать перерыв {range}', { range: range(s, e) })}">${icon('x', 'ic-xs')}</button>
-          <div class="span">${at('from', from, s, t('Начало перерыва'), i)}<i>–</i>${at('to', to, e, t('Конец перерыва'), i)}</div></div>`;
-    }).join('');
-    return `<div class="row shift"><div class="row-title">${t('Время')}</div>
-        <div class="span">${at('open', halves(Math.min(300, a), 1380), a, t('Начало'))}<i>–</i>${at('close', halves(a + 60, 1440), b, t('Конец'))}</div></div>${breaks}
-      ${p.breaks.length < 6 && freeBreak(p) ? `<button class="row" data-act="brk-add" ${of}><div class="row-title accent">${t('Добавить перерыв')}</div></button>` : ''}`;
+      return `<div class="row shift"><div class="row-title">${t('Перерыв')}</div><button class="brk-x" data-act="brk-del" data-who="${who}" data-i="${i}" aria-label="${t('Убрать перерыв {range}', { range: range(s, e) })}">${icon('x', 'ic-xs')}</button>
+          <div class="span">${timePick(who, 'from', from, s, t('Начало перерыва'), i)}<i>–</i>${timePick(who, 'to', to, e, t('Конец перерыва'), i)}</div></div>`;
+    }).join('') + (p.breaks.length < 6 && freeBreak(p) ? `<button class="row" data-act="brk-add" data-who="${who}"><div class="row-title accent">${t('Добавить перерыв')}</div></button>` : '');
   }
 
-  // «Пн–Пт 10:00–19:00 · Сб 10:00–16:00»
-  function weekWords() {
+  // рабочие дни недели с одинаковым временем вместе: [{ p, days: [0, 1, 2] }]
+  function weekGroups(key) {
     const groups = [];
     WD().forEach((w, wd) => {
-      const p = shiftOf(wd), g = p && groups.find((x) => sameShift(x.p, p));
+      const p = shiftOf(wd), g = p && groups.find((x) => key(x.p) === key(p));
       if (g) g.days.push(wd); else if (p) groups.push({ p, days: [wd] });
     });
-    const words = (days) => {
-      const runs = [];
-      for (const wd of days) { const last = runs[runs.length - 1]; if (last && last[last.length - 1] === wd - 1) last.push(wd); else runs.push([wd]); }
-      return runs.map((r) => (r.length > 2 ? `${WD()[r[0]]}–${WD()[r[r.length - 1]]}` : r.map((wd) => WD()[wd]).join(', '))).join(', ');
-    };
-    return groups.map(({ p, days }) => `<span class="nb">${words(days)} ${range(...p.hours)}</span>`).join(' · ') || t('Все дни выходные');
+    return groups;
+  }
+  // «Пн–Пт, Вс»
+  function dayWords(days) {
+    const runs = [];
+    for (const wd of days) { const last = runs[runs.length - 1]; if (last && last[last.length - 1] === wd - 1) last.push(wd); else runs.push([wd]); }
+    return runs.map((r) => (r.length > 2 ? `${WD()[r[0]]}–${WD()[r[r.length - 1]]}` : r.map((wd) => WD()[wd]).join(', '))).join(', ');
+  }
+  // «Пн–Пт 10:00–19:00», «Сб 10:00–16:00» и «Перерыв 13:00–14:00» — каждое своей строкой
+  function weekWords() {
+    const hours = weekGroups((p) => String(p.hours)), rest = weekGroups((p) => String(p.breaks)).filter(({ p }) => p.breaks.length);
+    const all = rest.length === 1 && rest[0].days.length === hours.reduce((n, g) => n + g.days.length, 0);
+    return `${hours.map(({ p, days }) => `<div class="row-title">${dayWords(days)} ${range(...p.hours)}</div>`).join('') || `<div class="row-title">${t('Все дни выходные')}</div>`}
+      ${rest.length ? `<div class="row-sub wrap">${t('Перерыв')} ${rest.map(({ p, days }) => `<span class="nb">${all ? '' : dayWords(days) + ' '}${p.breaks.map((x) => range(...x)).join(', ')}</span>`).join(' · ')}</div>` : ''}`;
   }
 
+  // На экране только два ответа: как работаю обычно и какие дни особенные. Часы дня открываются нажатием
   function viewSchedule() {
     const sc = S.schedule;
     const head = `<header class="hero">${heroTop(t('Кабинет мастера'))}<h1 class="hero-title">${t('График')}</h1></header>`;
     if (!sc) return `<section class="page">${head}<div class="sk" style="height:460px"></div></section>`;
-    if (!dateOf(S.schedDay)) S.schedDay = sc.days[0].day;
     return `<section class="page">${head}
-      <div class="group"><button class="row" data-act="week-edit"><div class="row-main"><div class="row-title">${t('Обычная неделя')}</div><div class="row-sub wrap">${weekWords()}</div></div><span class="row-value accent">${t('Изменить')}</span></button></div>
-      <div class="sec-title">${t('Нажмите на день, чтобы изменить его')}</div>
+      <div class="sec-title first">${t('Обычно работаю')}</div>
+      <div class="group"><button class="row" data-act="week-edit"><div class="row-main">${weekWords()}</div><span class="row-value accent">${t('Изменить')}</span></button></div>
+      <div class="sec-title"><span>${t('Выходной или другое время?')}<br>${t('Нажмите на день')}</span></div>
       <div class="group cal">${calendar(sc.days)}</div>
-      <div id="day-panel">${dayPanel(dateOf(S.schedDay))}</div>
       ${sc.sandbox ? `<div class="group after"><button class="row" data-act="sched-reset"><div class="row-main"><div class="row-title accent">${t('Вернуть исходный график')}</div></div></button></div>
       <p class="fine">${t('Демо-режим: это ваша копия графика, другие люди её не видят. Закройте время и запишитесь как клиент: в боте оно пропадёт.')}</p>` : ''}
     </section>`;
   }
 
-  // закрашенная дата — рабочая, точка — у неё своё время; две недели, стрелка открывает месяц
+  // закрашенная дата — рабочая, точка — в этот день другое время; под календарём это подписано
   function calendar(all) {
     const days = S.monthOpen ? all : all.slice(0, S.boot.booking_days);
     const cells = WD().map((w) => `<div class="cal-wd">${w}</div>`);
     for (let i = 0; i < weekday(days[0].day); i++) cells.push('<div class="cal-cell blank"></div>');
-    let prevMonth = null;
+    let prevMonth = null, dots = false;
     for (const d of days) {
-      const dt = toDate(d.day), own = !sameShift(shiftAt(d), shiftOf(weekday(d.day)));
+      const dt = toDate(d.day), own = !!d.hours && !sameShift(shiftAt(d), shiftOf(weekday(d.day)));
       const month = prevMonth !== null && dt.getUTCMonth() !== prevMonth ? `<span class="cal-month">${MONTHS_SHORT()[dt.getUTCMonth()]}</span>` : '';
       prevMonth = dt.getUTCMonth();
-      const cls = [d.hours ? 'on' : '', d.day === S.boot.today ? 'today' : '', d.day === S.schedDay ? 'sel' : '', own ? 'own' : ''].filter(Boolean).join(' ');
-      cells.push(`<button class="cal-cell ${cls}" data-act="cal-day" data-day="${d.day}" aria-pressed="${d.day === S.schedDay}" aria-label="${dayLong(d.day)}, ${d.hours ? range(...d.hours) : t('Выходной')}"><span>${dt.getUTCDate()}</span>${month}</button>`);
+      dots = dots || own;
+      const cls = [d.hours ? 'on' : '', d.day === S.boot.today ? 'today' : '', own ? 'own' : ''].filter(Boolean).join(' ');
+      cells.push(`<button class="cal-cell ${cls}" data-act="cal-day" data-day="${d.day}" aria-label="${dayLong(d.day)}, ${d.hours ? range(...d.hours) : t('Выходной')}"><span>${dt.getUTCDate()}</span>${month}</button>`);
     }
     const more = all.length > S.boot.booking_days ? `<button class="cal-more ${S.monthOpen ? 'up' : ''}" data-act="cal-more" aria-expanded="${!!S.monthOpen}" aria-label="${S.monthOpen ? t('Свернуть') : t('Показать месяц')}">${icon('chevron', 'ic-sm')}</button>` : '';
-    return `<div class="cal-grid">${cells.join('')}</div>${more}`;
+    return `<div class="cal-grid">${cells.join('')}</div>
+      <div class="cal-foot"><div class="cal-key"><span class="on">${t('Работаю')}</span><span>${t('Выходной')}</span>${dots ? `<span class="on own">${t('Другое время')}</span>` : ''}</div>${more}</div>`;
   }
 
-  // один день: работаю или нет, часы, перерывы. Он же открывается из «Записей» кнопкой «Изменить часы»
-  const EVERY = () => [t('Так каждый понедельник'), t('Так каждый вторник'), t('Так каждую среду'), t('Так каждый четверг'), t('Так каждую пятницу'), t('Так каждую субботу'), t('Так каждое воскресенье')];
-  function dayPanel(d) {
-    const p = shiftAt(d), wd = weekday(d.day);
-    return `<div class="group day-box"><div class="row"><div class="row-main"><div class="row-title">${dayLong(d.day)}</div>
-        <div class="row-sub">${[p ? t('Работаю') : t('Выходной'), d.bookings ? plural(d.bookings, t('запись|записи|записей')) : ''].filter(Boolean).join(' · ')}</div></div>
-        <label class="switch"><input type="checkbox" data-change="day-on" data-day="${d.day}" aria-label="${t('Работаю')}" ${p ? 'checked' : ''}><span></span></label></div>
-        ${p ? shiftRows(p, d.day) : ''}</div>
-      ${sameShift(p, shiftOf(wd)) ? '' : `<div class="group after"><button class="row" data-act="day-every" data-day="${d.day}"><div class="row-title accent">${EVERY()[wd]}</div></button></div>`}`;
+  // Один день открывается снизу: работаю или нет, часы, перерыв. Отличается от обычного — видно, только в эту дату или всегда
+  const EVERY = () => t('Каждый понедельник|Каждый вторник|Каждую среду|Каждый четверг|Каждую пятницу|Каждую субботу|Каждое воскресенье').split('|');
+  let every = null;   // «Каждый вторник»: здесь то, что было до него, чтобы вернуть
+  function dayPanel(day) {
+    const p = shiftAt(dateOf(day)), wd = weekday(day);
+    const two = (act, now, yes, no) => `<div class="seg big" role="group">${[[true, yes], [false, no]].map(([v, label]) => `<button class="${v === now ? 'on' : ''}" data-act="${act}" data-day="${day}" data-on="${v ? 1 : ''}" aria-pressed="${v === now}">${label}</button>`).join('')}</div>`;
+    return `<div class="day-panel">${two('day-set', !!p, t('Работаю'), t('Выходной'))}
+      ${p ? `<div class="group">${hoursRow(p, day)}${breakRows(p, day)}</div>` : ''}
+      ${every || !sameShift(p, shiftOf(wd)) ? two('day-once', !every, t('Только {day}', { day: dmLong(day) }), EVERY()[wd]) : ''}</div>`;
+  }
+  // «Каждый вторник» меняет и обычную неделю, «Только 29 декабря» возвращает её и другие даты как были
+  function repeatDay(day, on) {
+    if (on === !!every) return;
+    const wd = weekday(day), p = copyShift(shiftAt(dateOf(day)));
+    if (on) {
+      const usual = copyShift(shiftOf(wd));
+      every = { usual, own: S.schedule.days.filter((d) => weekday(d.day) === wd && d.day !== day && !sameShift(shiftAt(d), usual)).map((d) => [d.day, copyShift(shiftAt(d))]) };
+      return changeDay(day, p);
+    }
+    const was = every;
+    every = null;
+    changeWeek((w) => { w.days[wd] = was.usual; });
+    for (const [d, shift] of was.own) changeDay(d, shift);
+    return changeDay(day, p);
   }
 
+  // Обычная неделя — три вопроса. У дня недели может быть своё время: строка с крестиком, как перерыв
+  const ownWd = new Set();   // день выбрали, а время ещё не поменяли
   function weekPanel() {
-    const sc = S.schedule, own = WD().map((w, wd) => wd).filter((wd) => shiftOf(wd) && !sameShift(shiftOf(wd), sc.usual));
+    const sc = S.schedule, work = WD().map((w, wd) => wd).filter((wd) => shiftOf(wd));
+    const own = work.filter((wd) => ownWd.has(wd) || !sameShift(shiftOf(wd), sc.usual)), rest = work.filter((wd) => !own.includes(wd));
+    const breaks = (p) => (String(p.breaks) === String(clipBreaks(sc.usual.breaks, p.hours)) ? '' : `<div class="row-sub">${p.breaks.length ? `${t('Перерыв')} ${p.breaks.map((x) => range(...x)).join(', ')}` : t('Без перерыва')}</div>`);
     return `<div class="sec-title first">${t('В какие дни работаете?')}</div>
       <div class="wdays">${WD().map((w, wd) => `<button class="${sc.weekly[wd] ? 'on' : ''}" data-act="wk-day" data-wd="${wd}" aria-label="${WD_FULL()[wd]}" aria-pressed="${!!sc.weekly[wd]}">${w}</button>`).join('')}</div>
-      <div class="sec-title">${t('Со скольки и до скольки?')}</div><div class="group">${shiftRows(sc.usual, 'week')}</div>
-      ${own.length ? `<div class="sec-title">${t('В эти дни время другое')}</div><div class="group">${own.map((wd) => `<div class="row shift"><div class="row-title">${WD_FULL()[wd]}</div>
-        <button class="brk-x" data-act="wd-usual" data-wd="${wd}" aria-label="${t('Как в остальные дни')}">${icon('x', 'ic-xs')}</button><span class="row-value num">${range(...shiftOf(wd).hours)}</span></div>`).join('')}</div>` : ''}
-      <p class="fine">${t('Так будет каждую неделю. Отдельный день поменяйте в календаре.')}</p>`;
+      <div class="sec-title">${t('Со скольки и до скольки?')}</div><div class="group">${hoursRow(sc.usual, 'week')}
+      ${own.map((wd) => `<div class="row shift"><div><div class="row-title">${WD_FULL()[wd]}</div>${breaks(shiftOf(wd))}</div>
+        <button class="brk-x" data-act="wd-usual" data-wd="${wd}" aria-label="${t('Как в остальные дни')}">${icon('x', 'ic-xs')}</button>${hoursPick(shiftOf(wd), `wd${wd}`)}</div>`).join('')}
+      ${rest.length && work.length > 1 ? `<label class="row pick-row"><div class="row-title accent">${t('Другое время в какой-то день')}</div><select data-change="wd-own" aria-label="${t('Другое время в какой-то день')}"><option value="">${t('Выберите день')}</option>${rest.map((wd) => `<option value="${wd}">${WD_FULL()[wd]}</option>`).join('')}</select></label>` : ''}</div>
+      <div class="sec-title">${t('Когда перерыв?')}</div><div class="group">${breakRows(sc.usual, 'week')}</div>`;
   }
 
   // Меняем копию недели и отправляем целиком. Даты без своего времени меняются вместе с ней
@@ -1286,18 +1315,23 @@
   }
   const putShift = (d, p) => { d.hours = p && [...p.hours]; d.breaks = p ? p.breaks.map((x) => [...x]) : []; };
   function changeDay(day, shift) {
+    if (every) changeWeek((w) => { w.days[weekday(day)] = copyShift(shift); });
     putShift(dateOf(day), shift);
     saveSchedule(day, '/schedule/day', { day, shift });
   }
 
+  // перерывы, которые вышли за новые часы, обрезаем
+  const clipBreaks = (list, [a, b]) => list.map(([s, e]) => [Math.max(s, a), Math.min(e, b)]).filter(([s, e]) => e > s && !(s === a && e === b)).sort((x, y) => x[0] - y[0]);
   function changeShift(who, fn) {
-    const next = copyShift(who === 'week' ? S.schedule.usual : shiftAt(dateOf(who)));
+    const wd = who.startsWith('wd') ? Number(who.slice(2)) : null;
+    const next = copyShift(who === 'week' ? S.schedule.usual : wd !== null ? shiftOf(wd) : shiftAt(dateOf(who)));
     fn(next);
-    const [a, b] = next.hours;   // перерывы, которые вышли за новые часы, обрезаем
-    next.breaks = next.breaks.map(([s, e]) => [Math.max(s, a), Math.min(e, b)]).filter(([s, e]) => e > s && !(s === a && e === b)).sort((x, y) => x[0] - y[0]);
+    next.breaks = clipBreaks(next.breaks, next.hours);
+    if (wd !== null) return changeWeek((w) => { w.days[wd] = next; });
     if (who !== 'week') return changeDay(who, next);
-    changeWeek((w) => {   // день недели со своим временем остаётся со своим
-      w.days = w.days.map((p) => (p && sameShift(p, w.usual) ? copyShift(next) : p));
+    return changeWeek((w) => {   // у дня недели со своим временем часы остаются, а общий перерыв меняется и у него
+      const shared = (p) => String(p.breaks) === String(clipBreaks(w.usual.breaks, p.hours));
+      w.days = w.days.map((p) => p && (sameShift(p, w.usual) ? copyShift(next) : shared(p) ? { hours: p.hours, breaks: clipBreaks(next.breaks, p.hours) } : p));
       w.usual = next;
     });
   }
@@ -1322,32 +1356,27 @@
     return changeDay(day, null);
   }
 
-  function pickDate(day) {
-    haptic.select();
-    S.schedDay = day;
-    drawSchedule();
-    $('#day-panel').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }
-
   async function openDaySheet(day) {
     haptic.tap();
     if (!S.schedule) {
       try { await loadSchedule(); } catch (e) { return handleError(e); }
     }
-    S.daySheet = openSheet({ title: t('Часы работы'), body: dayPanel(dateOf(day)), foot: `<button class="btn primary" data-act="close-sheet">${t('Готово')}</button>`,
-      onClose: () => { if (S.tab === 'home' && S.daysStale) refreshTab('home'); } });
-    S.daySheet.draw = () => dayPanel(dateOf(day));
+    every = null;
+    S.daySheet = openSheet({ title: dayLong(day), body: dayPanel(day), foot: `<button class="btn primary" data-act="close-sheet">${t('Готово')}</button>`,
+      onClose: () => { every = null; if (S.tab === 'home' && S.daysStale) refreshTab('home'); } });
+    S.daySheet.draw = () => dayPanel(day);
   }
   function openWeekSheet() {
     haptic.tap();
-    S.daySheet = openSheet({ title: t('Обычная неделя'), body: weekPanel(), foot: `<button class="btn primary" data-act="close-sheet">${t('Готово')}</button>` });
+    ownWd.clear();
+    S.daySheet = openSheet({ title: t('Обычно работаю'), body: weekPanel(), foot: `<button class="btn primary" data-act="close-sheet">${t('Готово')}</button>` });
     S.daySheet.draw = weekPanel;
   }
 
   function drawSchedule() {
     if (stack.includes(S.daySheet)) morph($('.sheet-body', S.daySheet.el), S.daySheet.draw());
     if (S.tab !== 'schedule') return;
-    if ($('#day-panel')) morph($('#view'), viewSchedule()); else render();
+    if ($('.cal')) morph($('#view'), viewSchedule()); else render();
   }
 
   // Нажатие видно сразу, сервер догоняет: правки уходят по одной, из нескольких подряд про один день — последняя.
@@ -2643,7 +2672,7 @@
   async function reopen() {
     while (stack.length) closeSheet();
     W = null;
-    Object.assign(S, { day: null, days: [], daysStale: true, pending: null, allRequests: false, clients: null, query: '', schedule: null, schedDay: null, cancelled: null, my: null, nb: null });
+    Object.assign(S, { day: null, days: [], daysStale: true, pending: null, allRequests: false, clients: null, query: '', schedule: null, cancelled: null, my: null, nb: null });
     S.bookings.clear();
     Object.assign(C, { step: 'services', services: new Set(), slots: null, day: null, start: null });
     try { await loadBoot(); } catch (e) { return handleError(e); }
@@ -3565,21 +3594,17 @@
       try { if (!S.schedule) await loadSchedule(); await switchDay(el.dataset.day, true); } catch (e) { el.classList.remove('loading'); handleError(e); }
     },
     'week-edit': () => openWeekSheet(),
-    'wk-day': (el) => { if (!twice(el)) changeWeek((w) => { const wd = Number(el.dataset.wd); w.days[wd] = w.days[wd] ? null : copyShift(w.usual); }); },
-    'wd-usual': (el) => changeWeek((w) => { w.days[el.dataset.wd] = copyShift(w.usual); }),
+    'wk-day': (el) => { if (!twice(el)) changeWeek((w) => { const wd = Number(el.dataset.wd); ownWd.delete(wd); w.days[wd] = w.days[wd] ? null : copyShift(w.usual); }); },
+    'wd-usual': (el) => changeWeek((w) => { ownWd.delete(Number(el.dataset.wd)); w.days[el.dataset.wd] = copyShift(w.usual); }),
     'brk-add': (el) => { if (!twice(el)) changeShift(el.dataset.who, (p) => { p.breaks.push(freeBreak(p)); }); },
     'brk-del': (el) => changeShift(el.dataset.who, (p) => { p.breaks.splice(Number(el.dataset.i), 1); }),
-    'cal-day': (el) => pickDate(el.dataset.day),
+    'cal-day': (el) => openDaySheet(el.dataset.day),
+    'day-set': (el) => { const { day, on } = el.dataset; if (!!on !== !!dateOf(day).hours) switchDay(day, !!on); },
+    'day-once': (el) => repeatDay(el.dataset.day, !el.dataset.on),
     'cal-more': () => {
       haptic.select();
       S.monthOpen = !S.monthOpen;
-      if (!S.monthOpen && S.schedule.days.findIndex((d) => d.day === S.schedDay) >= S.boot.booking_days) S.schedDay = null;
       drawSchedule();
-    },
-    'day-every': (el) => {
-      const { day } = el.dataset, p = copyShift(shiftAt(dateOf(day)));
-      changeWeek((w) => { w.days[weekday(day)] = copyShift(p); });
-      changeDay(day, p);
     },
     'sched-reset': async () => {
       if (!(await confirmDialog(t('Вернуть исходный график? Ваши изменения в демо-копии пропадут.')))) return;
@@ -3599,7 +3624,7 @@
     'wiz-close': (el) => { W.f.close = Number(el.value); render(); },
     'wiz-tz': (el) => { W.f.tz = el.value; },
     'set-tz': (el) => { if (el.value) saveSettings({ tz: el.value }); },
-    'day-on': (el) => switchDay(el.dataset.day, el.checked),
+    'wd-own': (el) => { if (!el.value) return; ownWd.add(Number(el.value)); el.value = ''; haptic.select(); drawSchedule(); },
   };
 
   // телефон иногда присылает одно касание дважды: день включился бы и тут же выключился

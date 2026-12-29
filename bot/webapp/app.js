@@ -1492,6 +1492,87 @@
     return send();
   }
 
+  // ── клавиатура ────────────────────────────────────────────────────────
+  // Telegram на айфоне сообщает новую высоту сразу, а страницу сжимает только через 0,4 с, и если поле к этому
+  // времени закрыто клавиатурой, дёргает всю страницу. Поэтому не ждём: сами поднимаем окно вместе с клавиатурой.
+  // line — докуда страница видна (ниже — клавиатура). Все размеры в app.css считаются от --page и --kb так, что
+  // место на экране зависит только от line: когда страница сожмётся, ничего не сдвинется.
+  const kb = { line: 0, to: 0, full: 0, width: 0, run: 0, at: 0 };
+  const typingIn = () => {
+    const el = document.activeElement;
+    return el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|range|button|color|file)$/.test(el.type))) ? el : null;
+  };
+  const onIphone = () => /^ios/.test((tg && tg.platform) || '');
+
+  function seenLine(inner) {
+    const vv = window.visualViewport, byPhone = vv ? vv.offsetTop + vv.height : inner;
+    if (!onIphone()) return Math.min(inner, byPhone);
+    const line = Math.min(inner, tg.viewportStableHeight || inner);
+    // visualViewport на айфоне опаздывает на полсекунды; нужен, только если Telegram о клавиатуре не сказал
+    return line > kb.full - 100 && typingIn() && Date.now() - kb.at > 700 && byPhone < line - 100 ? byPhone : line;
+  }
+
+  function drawLine(y) {
+    const inner = window.innerHeight, style = document.documentElement.style;
+    kb.line = Math.min(y, inner);
+    style.setProperty('--page', `${inner}px`);
+    style.setProperty('--kb', `${inner - kb.line}px`);
+  }
+
+  function moveLine() {
+    const inner = window.innerHeight, low = chat && chatGap(chat);
+    if (kb.width !== window.innerWidth) { kb.width = window.innerWidth; kb.full = 0; kb.line = kb.to = inner; }   // повернули телефон
+    drawLine(kb.line);
+    const to = seenLine(inner);
+    kb.full = Math.max(kb.full, to);
+    const up = kb.full - to > 100;
+    document.body.classList.toggle('typing', up && (!!typingIn() || document.body.classList.contains('typing')));
+    if (Math.abs(to - kb.to) < 1 && (kb.run || Math.abs(to - kb.line) < 1)) return keepSeen(low);
+    kb.to = to;
+    cancelAnimationFrame(kb.run);
+    const from = kb.line, start = performance.now();
+    const step = (now) => {
+      const x = Math.min(1, Math.max(0, now - start) / 280);
+      drawLine(kb.to + (from - kb.to) * (1 - x) ** 3);
+      keepSeen(low);
+      kb.run = x < 1 ? requestAnimationFrame(step) : 0;
+    };
+    if (Math.abs(to - from) < 60 || document.hidden) { kb.run = 0; drawLine(to); keepSeen(low); } else kb.run = requestAnimationFrame(step);
+  }
+
+  // пока окно двигается: переписка стоит на том же сообщении, а поле, куда пишут, остаётся на виду
+  function keepSeen(low) {
+    if (chat && low != null) chat.body.scrollTop = chat.body.scrollHeight - chat.body.clientHeight - low;
+    const el = document.body.classList.contains('typing') && typingIn();
+    if (!el) return;
+    const box = (el.closest('.note, .fr, .price, .search label') || el).getBoundingClientRect(), body = el.closest('.sheet-body');
+    if (el.closest('.composer')) return;
+    if (body) {
+      const seen = body.getBoundingClientRect(), under = box.bottom + 12 - seen.bottom, over = seen.top + 8 - box.top;
+      if (under > 0) body.scrollTop += Math.min(under, -over > 0 ? -over : 0); else if (over > 0) body.scrollTop -= over;
+    } else if (!el.closest('.sheet')) {
+      const bar = $('.cta-bar.show'), edge = bar ? Math.min(kb.line, bar.getBoundingClientRect().top) : kb.line;
+      const under = box.bottom + 16 - edge;
+      if (under > 0) window.scrollBy(0, Math.min(under, Math.max(0, box.top - 8)));
+    }
+  }
+
+  function watchKeyboard() {
+    kb.line = kb.to = kb.full = window.innerHeight;
+    kb.width = window.innerWidth;
+    moveLine();
+    window.addEventListener('resize', moveLine);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', moveLine);
+    if (tg) tg.onEvent('viewportChanged', moveLine);
+    document.addEventListener('focusin', () => {
+      if (!typingIn()) return;
+      kb.at = Date.now();
+      requestAnimationFrame(() => keepSeen(null));   // клавиатура уже открыта, перешли в соседнее поле
+      setTimeout(moveLine, 750);
+    });
+    document.addEventListener('input', () => keepSeen(null));   // поле выросло на строку
+  }
+
   // ── нижние листы ──────────────────────────────────────────────────────
 
   const stack = [];
@@ -1513,7 +1594,6 @@
       set(part, html) { $(`.sheet-${part}`, el).innerHTML = html; },
       close: () => closeSheet(sheet),
     };
-    if (stack.length) stack[stack.length - 1].el.classList.add('behind');
     stack.push(sheet);
     backdrop.addEventListener('click', () => closeSheet(sheet));
     enableDrag(sheet);
@@ -1530,7 +1610,6 @@
     sheet.el.classList.remove('open');
     sheet.backdrop.classList.remove('open');
     setTimeout(() => { sheet.el.remove(); sheet.backdrop.remove(); }, 420);
-    if (stack.length) stack[stack.length - 1].el.classList.remove('behind');
     if (!stack.length) document.body.classList.remove('sheet-open');
     syncBackButton();
     if (sheet.onClose) sheet.onClose();
@@ -1770,10 +1849,7 @@
       `<button class="nav-btn round sheet-close chat-more" data-act="chat-menu" aria-label="${t('Настройки чата')}">${icon('dots')}</button>`);
     c.body.addEventListener('scroll', () => { if (c.body.scrollTop < 80) chatOlder(c); }, { passive: true });
     chat = c;
-    c.fit = () => chatFit(c);
-    if (window.visualViewport) ['resize', 'scroll'].forEach((x) => window.visualViewport.addEventListener(x, c.fit));
     c.timer = setInterval(() => { if (onScreen()) chatPull(c); }, 2500);
-    c.fit();
     paintChat(c);
     chatPull(c);
   }
@@ -1781,24 +1857,13 @@
   function shutChat(c) {
     chat = null;
     clearInterval(c.timer);
-    if (window.visualViewport) ['resize', 'scroll'].forEach((x) => window.visualViewport.removeEventListener(x, c.fit));
     if (S.mode === 'master') {
       if (S.clients) loadClients().then(() => { renderTabbar(); if (S.tab === 'clients' && !stack.length) render(); }).catch(() => {});
     } else checkUnread();
   }
 
-  // окно занимает всё видимое место, а с открытой клавиатурой стоит прямо над ней
-  function chatFit(c) {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const low = chatIsLow(c), hidden = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-    const full = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tg-viewport-stable-height')) || window.innerHeight;
-    c.sheet.el.style.height = `${Math.round(Math.min(full, vv.height) - 16)}px`;
-    c.sheet.el.style.bottom = `${Math.round(hidden)}px`;
-    c.sheet.el.classList.toggle('typing', vv.height < full - 100);
-    if (low) c.body.scrollTop = c.body.scrollHeight;
-  }
-  const chatIsLow = (c) => c.body.scrollHeight - c.body.scrollTop - c.body.clientHeight < 90;
+  const chatGap = (c) => c.body.scrollHeight - c.body.scrollTop - c.body.clientHeight;   // сколько до последнего сообщения
+  const chatIsLow = (c) => chatGap(c) < 90;
 
   async function chatPull(c) {
     if (c.busy) return;
@@ -4031,6 +4096,7 @@
     enableTabDrag();
     enablePalette();
     enableRipple();
+    watchKeyboard();
     if (!tg || !tg.initData) return fatal(t('Откройте приложение из Telegram'));
     tg.ready();
     tg.expand();

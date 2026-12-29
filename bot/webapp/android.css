@@ -58,7 +58,7 @@
 [data-ui="android"] .btn.sm { height: 42px; font-size: 14px; }
 [data-ui="android"] .btn.soft { background: var(--tonal); color: var(--on-tonal); }
 [data-ui="android"] .btn.cta { height: 56px; border-radius: 18px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24), 0 4px 10px rgba(0, 0, 0, 0.14); }
-[data-ui="android"] .cta-bar { bottom: calc(var(--bar-space) + 14px); }
+[data-ui="android"] .cta-bar:not(.wiz-cta) { bottom: calc(var(--kb, 0px) + var(--bar-space) + 14px); }
 [data-ui="android"] .cbtn { border-radius: 20px; background: var(--tonal) !important; color: var(--on-tonal); }
 [data-ui="android"] .time { border-radius: 14px; }
 
@@ -85,7 +85,6 @@
 /* окна снизу: заголовок слева, закрыть — справа, без кружка */
 [data-ui="android"] .sheet { --line: var(--bg); border-radius: 28px 28px 0 0; }
 [data-ui="android"][data-scheme="dark"] .sheet { --line: var(--card); }
-[data-ui="android"] .sheet.open.behind { transform: none; filter: brightness(0.85); }
 [data-ui="android"] .sheet-grab { padding-top: 10px; }
 [data-ui="android"] .sheet-grab i { width: 32px; height: 4px; opacity: 0.8; }
 [data-ui="android"] .sheet-head { display: flex; gap: 4px; padding: 6px 12px 12px 20px; }
@@ -99,7 +98,7 @@
   top: auto; bottom: calc(var(--bar-space) + 14px); padding: 13px 18px; border-radius: 10px; background: #303033; color: #f2f0f4; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
   font-weight: 400; text-align: left; transform: translate(-50%, 90px);
 }
-[data-ui="android"] body.sheet-open .toast { bottom: calc(var(--safe-bottom) + 92px); }
+[data-ui="android"] body.sheet-open .toast { bottom: calc(var(--kb, 0px) + var(--safe-bottom) + 92px); }
 [data-ui="android"] .toast.show { transform: translate(-50%, 0); }
 [data-ui="android"] .toast.error { color: #ffb4ab; }
 [data-ui="android"][data-scheme="dark"] .toast { background: #e3e3e6; color: #1f1f1f; }

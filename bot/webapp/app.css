@@ -89,8 +89,8 @@ button, input, select { font: inherit; color: inherit; letter-spacing: inherit; 
 /* видно, куда сейчас печатаешь: палочка яркая, поле подсвечено, серая подсказка уступает ей место */
 input, textarea { caret-color: var(--accent); }
 :is(input, textarea)::placeholder { transition: opacity 0.15s; }
-:is(input, textarea):focus::placeholder { opacity: 0.45; }
-:is(.search, .fr, .composer) :is(input, textarea):focus::placeholder { opacity: 0; }
+:is(input, textarea):focus::placeholder { opacity: 0.45; text-indent: 3px; }   /* палочка не встаёт на первую букву */
+:is(.search, .fr, .composer, .pay, .note:not(.import)) :is(input, textarea):focus::placeholder { opacity: 0; }
 .search label, .note, .composer textarea, .price { transition: box-shadow 0.15s; }
 .search label:focus-within, .note:focus-within, .composer textarea:focus, .price:focus-within { box-shadow: 0 0 0 2px var(--accent); }
 .fr, .field { transition: background-color 0.15s; }
@@ -107,7 +107,7 @@ h1, h2, h3, p { margin: 0; }
 .accent { color: var(--accent) !important; }
 .red { color: var(--red-text) !important; }
 
-.view { min-height: 100vh; }
+.view { min-height: 100vh; padding-bottom: var(--kb, 0px); }
 .page { max-width: 640px; margin: 0 auto; padding: 8px var(--gutter) calc(var(--bar-space) + 32px); }
 .view[data-enter] .page { animation: appear 0.22s ease-out; }
 @keyframes appear { from { opacity: 0; } }
@@ -642,7 +642,7 @@ span.btn { pointer-events: none; }
 .fields .field + .field { background: linear-gradient(var(--sep), var(--sep)) 16px 0 / calc(100% - 32px) 0.5px no-repeat; }
 
 .cta-bar {
-  position: fixed; left: 0; right: 0; z-index: 15; bottom: calc(var(--bar-space) + 10px);
+  position: fixed; left: 0; right: 0; z-index: 15; bottom: calc(var(--kb, 0px) + var(--bar-space) + 10px);
   padding: 0 max(var(--gutter), calc(50% - 200px));
   opacity: 0; transform: translateY(16px); pointer-events: none; transition: transform 0.35s var(--ease), opacity 0.2s;
 }
@@ -674,22 +674,22 @@ span.btn { pointer-events: none; }
 
 /* ── окна снизу ───────────────────────────────────────────────────────── */
 
-.sheet-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.28); opacity: 0; transition: opacity 0.35s; }
+/* слой один на всех: второе окно и его затемнение ложатся поверх первого */
+.sheet-backdrop { position: fixed; inset: 0; z-index: 41; background: rgba(0, 0, 0, 0.28); opacity: 0; transition: opacity 0.35s; }
 [data-scheme="dark"] .sheet-backdrop { background: rgba(0, 0, 0, 0.5); }
 .sheet-backdrop.open { opacity: 1; }
 .sheet {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; max-width: 640px; margin: 0 auto;
-  max-height: calc(100vh - 16px); max-height: calc(var(--tg-viewport-stable-height, 100vh) - 16px);
+  max-height: calc(var(--page, 100vh) - 16px); padding-bottom: var(--kb, 0px);   /* хвост окна — за клавиатурой */
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--bg); border-radius: 34px 34px 0 0;
-  transform: translateY(102%); transition: transform 0.42s var(--ease), filter 0.35s;
+  transform: translateY(102%); transition: transform 0.42s var(--ease);
 }
 /* в тёмной теме окно на ступень светлее страницы, как в iOS */
 [data-scheme="dark"] .sheet { background: var(--card); }
 [data-scheme="dark"] .sheet :is(.group, .keybox, .cbtn, .time, .muted-box, .wdays button:not(.on)) { background: var(--card-2); }
 [data-scheme="dark"] .sheet .time.sel { background: var(--tint); }
 .sheet.open { transform: none; }
-.sheet.open.behind { transform: translateY(-8px) scale(0.94); filter: brightness(0.9); }
 .sheet.dragging { transition: none; }
 .sheet-grab { padding: 6px 0 0; display: grid; place-items: center; touch-action: none; }
 .sheet-grab i { width: 36px; height: 5px; border-radius: 3px; background: var(--hint-2); }
@@ -699,6 +699,10 @@ span.btn { pointer-events: none; }
 .sheet-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 0 var(--gutter) 24px; }
 .sheet-foot { padding: 8px var(--gutter) max(16px, var(--safe-bottom)); }
 .sheet-foot:empty { padding: 0 0 var(--safe-bottom); }
+.typing .sheet-foot:not(:empty) { padding-bottom: 8px; }
+.sheet-foot { transition: padding-bottom 0.28s var(--ease); }
+/* печатаем на самой странице: вкладки прячем, а большая кнопка стоит над клавиатурой */
+.typing .tabbar, .typing .view::after { visibility: hidden; }
 
 /* ── темы и настройки ─────────────────────────────────────────────────── */
 
@@ -1067,7 +1071,9 @@ button.cw-text:active { opacity: 0.6; }
 
 .view .wiz { padding-bottom: calc(var(--safe-bottom) + 110px); }
 .wiz .nav { justify-content: flex-start; }
-.wiz-cta { bottom: max(16px, var(--safe-bottom)); }
+.wiz-cta { bottom: calc(var(--kb, 0px) + max(16px, var(--safe-bottom))); }
+.typing .cta-bar.show { transform: translateY(var(--bar-space)); }
+.typing .cta-bar.wiz-cta { transform: translateY(6px); }
 .wiz-cta .btn { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16); }
 .wiz-cta .btn.soft { background: var(--card); }
 .crafts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
@@ -1151,13 +1157,12 @@ button.cw-text:active { opacity: 0.6; }
 .role-ic.red { color: var(--red-text); }
 .profile-sub button { color: var(--accent); }
 
-.sheet.chat { max-height: none; height: calc(var(--tg-viewport-stable-height, 100vh) - 16px); }
+.sheet.chat { height: calc(var(--page, 100vh) - 16px); }
 .sheet.chat .sheet-head { padding-bottom: 10px; border-bottom: 0.5px solid var(--sep); }
 .sheet.chat .sheet-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-close.chat-more { grid-column: 1; }
 .sheet.chat .sheet-body { padding-bottom: 10px; }
 .sheet.chat .sheet-foot { padding-top: 8px; }
-.sheet.chat.typing .sheet-foot { padding-bottom: 8px; }
 .sheet.chat .sheet-foot .fine { margin: 0 0 12px; }
 .msgs { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; }
 .msg-day { align-self: center; margin: 16px 0 8px; font-size: 13px; line-height: 18px; color: var(--hint); }

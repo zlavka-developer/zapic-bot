@@ -637,6 +637,15 @@ def test_android_look_touches_only_android():
             assert one.strip().startswith(('[data-ui="android"]', ".wave")), one.strip()
 
 
+def test_windows_follow_the_keyboard():
+    """Telegram на айфоне меняет свою высоту на полсекунды раньше, чем сжимает страницу: если считать размер окна
+    от неё, окно проваливается за клавиатуру. Поэтому высоту считает только watchKeyboard — --page и --kb."""
+    css, android, js = ((WEBAPP_DIR / f).read_text() for f in ("app.css", "android.css", "app.js"))
+    assert "--tg-viewport" not in css + android
+    assert "max-height: calc(var(--page, 100vh) - 16px); padding-bottom: var(--kb, 0px);" in css
+    assert js.count("visualViewport") == 4, "видимую высоту узнаёт только seenLine"
+
+
 def test_call_button_reaches_the_phone():
     """На айфоне Telegram отдаёт номер телефону, только если ссылка открывается в новом окне; на Android — наоборот."""
     js = (WEBAPP_DIR / "app.js").read_text()

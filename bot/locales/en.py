@@ -420,8 +420,6 @@ MESSAGES: dict[str, str] = {
     "Это время уже занято — выберите другое": "This time is already taken — choose another",
     "Рабочий день — минимум 1 час, начало раньше конца":
         "A working day is at least 1 hour, and the start must be before the end",
-    "Этот час вне рабочего времени": "This hour is outside working hours",
-    "Это время — перерыв по графику": "This time is a regular break",
     "Сбросить можно только демо-копию графика": "Only the demo copy of the schedule can be reset",
 
     # ── demo studio data ──

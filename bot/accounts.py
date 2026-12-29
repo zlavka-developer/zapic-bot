@@ -210,6 +210,16 @@ def make_code(name: str) -> str:
     return base + "-" + "".join(secrets.choice(_CODE_CHARS) for _i in range(5))
 
 
+CATS = ("white", "mono")
+
+
+async def set_cat(db: Database, user_id: int, salon_id: int, cat: str) -> None:
+    """Кошка кабинета, её видят и клиенты. Чёрный кот — это и чёрное оформление, белая кошка — цветное."""
+    await db.set_salon_look(salon_id, "mono" if cat == "mono" else "")
+    if cat == "mono" or (await db.get_look(user_id))[1] == "mono":   # свой цвет мастера не должен это перебить
+        await db.set_theme_color(user_id, None)
+
+
 async def register(db: Database, settings: Settings, user_id: int, data: dict) -> Account:
     """Создаёт кабинет мастера и открывает его. AccountError — что-то заполнено не так."""
     if await db.account_of(user_id):
@@ -235,8 +245,10 @@ async def register(db: Database, settings: Settings, user_id: int, data: dict) -
     for wd, hours in week.items():
         await db.set_work_hours(-salon_id, wd, hours)
     await db.set_tz(-salon_id, tz)
-    if data.get("craft") in list(MONO_CRAFTS):   # list: в запросе может быть что угодно, даже словарь
-        await db.set_salon_look(salon_id, "mono")
+    cat = data.get("cat")
+    if cat not in CATS:   # не выбрали: у мужских профессий — чёрный кот. list: в запросе может быть что угодно, даже словарь
+        cat = "mono" if data.get("craft") in list(MONO_CRAFTS) else "white"
+    await set_cat(db, user_id, salon_id, cat)
     await db.set_place(user_id, salon_id)
     await db.set_role(user_id, "master")
     log.info("Новый кабинет мастера: №%s", salon_id)

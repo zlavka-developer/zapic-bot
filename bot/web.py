@@ -35,13 +35,13 @@ from .locale_mw import user_lang
 from .places import place_for
 from .roles import resolve_role, switch_role
 from .salon import Salon
-from .schedule import (Schedule, ScheduleError, is_sandbox, load_schedule, owner_for, schedule_for, set_day,
-                       set_week)
+from .schedule import (Schedule, ScheduleError, is_sandbox, load_schedule, owner_for, parse_shift, schedule_for,
+                       set_day, set_week)
 from .timezones import TIMEZONES, options as tz_options, tz_label, utc_offset_minutes, zone
 from .profile import apply_chat_language
 from .ui import today
-from .utils import (CURRENCIES, clean_name, client_key, currency_sign, free_windows, minutes_of, normalize_phone, now_local, overlaps,
-                    unanswered)
+from .utils import (CURRENCIES, clean_name, client_key, clip_ranges, currency_sign, free_windows, minutes_of, normalize_phone,
+                    now_local, unanswered)
 
 log = logging.getLogger(__name__)
 
@@ -190,22 +190,13 @@ SCHEDULE_DAYS = 35   # на столько дней вперёд можно от
 
 
 def _schedule_day(schedule: Schedule, d: date, bookings: list[Booking]) -> dict:
-    """Один день для редактора графика: часы, закрытые часы и часы с записями."""
-    hours = schedule.day_hours(d)
-    chunks = schedule.hour_chunks(d)
-    day_bookings = [b for b in bookings if b.day == d.isoformat()]
+    """Одна дата для «Графика»: часы (None — выходной), перерывы вместе с закрытыми часами и сколько записей."""
+    hours = schedule.hours(d)
     return {
         "day": d.isoformat(),
-        "weekend": hours is None,
-        "day_off": d.isoformat() in schedule.days_off,
-        "extra": d.isoformat() in schedule.days_on,
         "hours": list(hours) if hours else None,
-        "chunks": chunks,
-        "blocked": sorted(schedule.blocks.get(d.isoformat(), ())),
-        "breaks": [list(x) for x in schedule.day_breaks(d)],
-        "break_chunks": sorted(schedule.break_chunks(d)),
-        "booked": [c for c in chunks if any(overlaps(c, c + 60, b.start_min, b.end_min) for b in day_bookings)],
-        "bookings": len(day_bookings),
+        "breaks": [list(x) for x in clip_ranges([*schedule.day_breaks(d), *schedule.blocked(d)], hours)],
+        "bookings": sum(b.day == d.isoformat() for b in bookings),
     }
 
 
@@ -412,7 +403,7 @@ async def _look(ctx: Ctx) -> dict | None:
 
 
 async def api_settings(request: web.Request) -> web.Response:
-    """Язык, тема и цвет (у каждого свои) и часовой пояс графика (только мастеру; в демо — своя копия)."""
+    """Язык, тема и цвет (у каждого свои), кошка кабинета и часовой пояс графика (только мастеру; в демо — своя копия)."""
     ctx = _ctx(request)
     body = await _body(request)
     lang, tz_id = body.get("lang"), body.get("tz")
@@ -426,8 +417,13 @@ async def api_settings(request: web.Request) -> web.Response:
         if not isinstance(color, str) or (color and not COLOR_RE.fullmatch(color)):   # пусто — вернуть синий
             raise ApiError(400, _("Такого цвета нет"))
         await ctx.db.set_theme_color(ctx.uid, color)
-        if ctx.can_master and ctx.salon.id:   # чёрное оформление мастера видят и его клиенты
-            await ctx.db.set_salon_look(ctx.salon.id, "mono" if color == "mono" else "")
+    cat = body.get("cat")
+    if cat is not None:
+        if not (ctx.can_master and ctx.salon.id):
+            raise ApiError(403, _("Кабинет доступен только мастеру"), "forbidden")
+        if cat not in accounts.CATS:
+            raise ApiError(400, _("Неверный запрос"))
+        await accounts.set_cat(ctx.db, ctx.uid, ctx.salon.id, cat)
     if lang is not None:
         if lang not in LANGS:
             raise ApiError(400, _("Такого языка нет"))
@@ -1073,28 +1069,23 @@ async def api_schedule_week(request: web.Request) -> web.Response:
         await set_week(ctx.db, ctx.owner, body.get("usual"), body.get("days"))
     except ScheduleError as e:
         raise ApiError(400, str(e)) from None
+    log.info("График %s, рабочие дни: %s", ctx.owner, [wd for wd, x in enumerate(body["days"]) if x])
     return _json(await _schedule_json(ctx))
 
 
 async def api_schedule_day(request: web.Request) -> web.Response:
+    """Одна дата: shift — свои часы и перерывы, null — выходной."""
     ctx = _ctx(request)
     body = await _body(request)
     d = _parse_day(body.get("day"), ctx)
-    await set_day(ctx.db, ctx.owner, await load_schedule(ctx.db, ctx.salon, ctx.owner), d, work=not body.get("off"))
-    return _json(await _schedule_json(ctx))
-
-
-async def api_schedule_hour(request: web.Request) -> web.Response:
-    ctx = _ctx(request)
-    body = await _body(request)
-    d = _parse_day(body.get("day"), ctx)
-    start = body.get("start")
-    schedule = await load_schedule(ctx.db, ctx.salon, ctx.owner)
-    if start not in schedule.hour_chunks(d):
-        raise ApiError(400, _("Этот час вне рабочего времени"))
-    if start in schedule.break_chunks(d):
-        raise ApiError(400, _("Это время — перерыв по графику"))
-    await ctx.db.set_blocked_hour(ctx.owner, d.isoformat(), start, bool(body.get("closed")))
+    if "shift" not in body:
+        raise ApiError(400, _("Неверный запрос"))
+    try:
+        shift = parse_shift(body["shift"]) if body["shift"] is not None else None
+    except ScheduleError as e:
+        raise ApiError(400, str(e)) from None
+    await set_day(ctx.db, ctx.owner, await load_schedule(ctx.db, ctx.salon, ctx.owner), d, shift)
+    log.info("График %s, дата %s: %s", ctx.owner, d, shift)
     return _json(await _schedule_json(ctx))
 
 
@@ -1181,7 +1172,6 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_get("/api/schedule", master_only(api_schedule))
     r.add_put("/api/schedule/week", master_only(api_schedule_week))
     r.add_put("/api/schedule/day", master_only(api_schedule_day))
-    r.add_put("/api/schedule/hour", master_only(api_schedule_hour))
     r.add_post("/api/schedule/reset", master_only(api_schedule_reset))
     return app
 

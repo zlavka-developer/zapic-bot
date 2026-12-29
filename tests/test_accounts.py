@@ -75,7 +75,7 @@ async def book_api(api, client_id: int, boot: dict, day: str, start=720, **kw) -
 
 
 async def test_men_crafts_are_black(env, api):
-    """Барбер выбрал профессию — у него и у его клиентов чёрное оформление; цвет мастер меняет в настройках."""
+    """Барберу без выбора — чёрный кот. Кошка у мастера и клиентов одна, цвет каждый меняет только себе."""
     look = lambda boot: boot["salon"]["look"]
     master, client = await api(ANNA), await api(CLIENT)
     await master.post("/signup", form("Максим", craft="barber"))
@@ -83,16 +83,36 @@ async def test_men_crafts_are_black(env, api):
     assert look(boot) == "mono" and boot["look"] is None
     await client.put("/place", {"to": code_of(boot)})
     assert look(await client.get("/bootstrap")) == "mono"
-    # клиент меняет цвет только себе, мастер — себе и клиентам
-    assert (await client.put("/settings", {"color": ""}))["look"] == {"color": ""}
-    assert look(await master.get("/bootstrap")) == "mono"
-    await master.put("/settings", {"color": "#ff9500"})
-    assert look(await client.get("/bootstrap")) == ""
-    assert (await master.put("/settings", {"color": "mono"}))["look"] == {"color": "mono"}
-    assert look(await client.get("/bootstrap")) == "mono"
+    for who, color in ((client, ""), (master, "#ff9500")):
+        assert (await who.put("/settings", {"color": color}))["look"] == {"color": color}
+        assert look(await client.get("/bootstrap")) == look(await master.get("/bootstrap")) == "mono"
 
     vera = await api(VERA)
     await vera.post("/signup", form("Вера", craft=["barber"]))
+    assert look(await vera.get("/bootstrap")) == ""
+
+
+async def test_master_chooses_the_cat(env, api):
+    """Кошку выбирают последним шагом регистрации и потом в настройках; клиенты видят её же."""
+    look = lambda boot: boot["salon"]["look"]
+    master, client = await api(ANNA), await api(CLIENT)
+    await master.put("/settings", {"color": "#ff9500"})
+    await master.post("/signup", form(cat="mono"))
+    boot = await master.get("/bootstrap")
+    assert look(boot) == "mono" and boot["look"] is None, "чёрный кот — и оформление чёрное, прежний цвет не мешает"
+    await client.put("/place", {"to": code_of(boot)})
+    assert look(await client.get("/bootstrap")) == "mono"
+
+    await master.put("/settings", {"color": "#ff9500"})
+    assert (await master.put("/settings", {"cat": "white"}))["look"] == {"color": "#ff9500"}
+    assert look(await client.get("/bootstrap")) == ""
+    await master.put("/settings", {"color": "mono"})
+    assert (await master.put("/settings", {"cat": "white"}))["look"] is None, "белая кошка — цветное оформление"
+    await client.put("/settings", {"cat": "mono"}, status=403)
+    for bad in ("red", ["mono"], 1):
+        await master.put("/settings", {"cat": bad}, status=400)
+    vera = await api(VERA)
+    await vera.post("/signup", form("Вера", craft="barber", cat="white"))
     assert look(await vera.get("/bootstrap")) == ""
 
 
@@ -197,7 +217,7 @@ async def test_masters_are_isolated(env, api):
     assert "улица Анна, 1" in s.texts_to(CLIENT)[-1]
 
     # у каждой свои график и часовой пояс
-    await vera.put("/schedule/day", {"day": day, "off": True})
+    await vera.put("/schedule/day", {"day": day, "shift": None})
     await vera.put("/settings", {"tz": "Asia/Almaty"})
     assert (await anna.get("/bootstrap"))["tz"]["id"] == "Europe/Moscow"
     assert day not in (await place_schedule(env, ANNA)).days_off and day in (await place_schedule(env, VERA)).days_off
@@ -230,7 +250,7 @@ async def test_stale_screen_does_not_change_another_place(env, api):
     anna.headers["X-Place"] = str(boot["place"])
     await anna.get("/schedule")
     await person(env, ANNA).send(f"/start {code_of(vera_boot)}")
-    assert (await anna.put("/schedule/day", {"day": "2030-01-01", "off": True}, status=409))["code"] == "moved"
+    assert (await anna.put("/schedule/day", {"day": "2030-01-01", "shift": None}, status=409))["code"] == "moved"
 
 
 async def test_places_switch(env, api):

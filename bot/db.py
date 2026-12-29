@@ -160,10 +160,13 @@ CREATE TABLE IF NOT EXISTS days_off (
     day      TEXT NOT NULL,
     PRIMARY KEY (owner_id, day)
 );
--- рабочая дата, хотя по дням недели это выходной
-CREATE TABLE IF NOT EXISTS days_on (
-    owner_id INTEGER NOT NULL,
-    day      TEXT NOT NULL,
+-- дата со своими часами и перерывами («780-840,960-990»)
+CREATE TABLE IF NOT EXISTS day_shifts (
+    owner_id  INTEGER NOT NULL,
+    day       TEXT NOT NULL,
+    start_min INTEGER NOT NULL,
+    end_min   INTEGER NOT NULL,
+    breaks    TEXT NOT NULL,
     PRIMARY KEY (owner_id, day)
 );
 CREATE TABLE IF NOT EXISTS blocked_hours (
@@ -224,10 +227,10 @@ CREATE TABLE IF NOT EXISTS paw_cards (
     since    TEXT NOT NULL,                 -- визиты считаем с этого дня
     active   INTEGER NOT NULL DEFAULT 1
 );
--- оформление, которое выбрал мастер: его видят и клиенты без своего цвета (пусто — обычное)
+-- кошка, которую выбрал мастер: её видят и клиенты (пусто — белая)
 CREATE TABLE IF NOT EXISTS salon_looks (
     salon_id INTEGER PRIMARY KEY,
-    look     TEXT NOT NULL                  -- mono — чёрное
+    look     TEXT NOT NULL                  -- mono — чёрный кот и чёрное оформление
 );
 -- картинка для сторис: что мастер поменял в её виде (JSON, bot/accounts.py: parse_story_style)
 CREATE TABLE IF NOT EXISTS story_styles (
@@ -432,6 +435,15 @@ class SlotTaken(Exception):
     pass
 
 
+def _write_ranges(ranges) -> str:
+    """[(780, 840), (960, 990)] -> '780-840,960-990'."""
+    return ",".join(f"{a}-{b}" for a, b in ranges)
+
+
+def _read_ranges(text: str) -> list[tuple[int, int]]:
+    return [(int(a), int(b)) for a, b in (part.split("-") for part in text.split(",") if part)]
+
+
 class Database:
     def __init__(self, path: str) -> None:
         self.path = path
@@ -617,7 +629,7 @@ class Database:
             (user_id, mode, utc_now_iso()),
         )
 
-    async def set_theme_color(self, user_id: int, color: str) -> None:
+    async def set_theme_color(self, user_id: int, color: str | None) -> None:
         await self.conn.execute(
             """INSERT INTO users(user_id, theme_color, created_at) VALUES (?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET theme_color=excluded.theme_color""",
@@ -1327,26 +1339,30 @@ class Database:
         )
 
     async def days_off(self, owner_id: int) -> set[str]:
-        return await self._dates("days_off", owner_id)
-
-    async def set_day_off(self, owner_id: int, day: str, off: bool) -> None:
-        await self._set_date("days_off", owner_id, day, off)
-
-    async def days_on(self, owner_id: int) -> set[str]:
-        return await self._dates("days_on", owner_id)
-
-    async def set_day_on(self, owner_id: int, day: str, on: bool) -> None:
-        await self._set_date("days_on", owner_id, day, on)
-
-    async def _dates(self, table: str, owner_id: int) -> set[str]:
-        async with self.conn.execute(f"SELECT day FROM {table} WHERE owner_id=?", (owner_id,)) as cur:
+        async with self.conn.execute("SELECT day FROM days_off WHERE owner_id=?", (owner_id,)) as cur:
             return {r[0] for r in await cur.fetchall()}
 
-    async def _set_date(self, table: str, owner_id: int, day: str, there: bool) -> None:
-        if there:
-            await self.conn.execute(f"INSERT OR IGNORE INTO {table}(owner_id, day) VALUES (?, ?)", (owner_id, day))
+    async def set_day_off(self, owner_id: int, day: str, off: bool) -> None:
+        if off:
+            await self.conn.execute("INSERT OR IGNORE INTO days_off(owner_id, day) VALUES (?, ?)", (owner_id, day))
         else:
-            await self.conn.execute(f"DELETE FROM {table} WHERE owner_id=? AND day=?", (owner_id, day))
+            await self.conn.execute("DELETE FROM days_off WHERE owner_id=? AND day=?", (owner_id, day))
+
+    async def day_shifts(self, owner_id: int) -> dict[str, tuple]:
+        """Даты со своим временем: день -> ((с, до), перерывы)."""
+        async with self.conn.execute(
+            "SELECT day, start_min, end_min, breaks FROM day_shifts WHERE owner_id=?", (owner_id,)
+        ) as cur:
+            return {day: ((start, end), tuple(_read_ranges(text))) for day, start, end, text in await cur.fetchall()}
+
+    async def set_day_shift(self, owner_id: int, day: str, shift: tuple | None) -> None:
+        await self.conn.execute("DELETE FROM day_shifts WHERE owner_id=? AND day=?", (owner_id, day))
+        if shift:
+            (start, end), breaks = shift
+            await self.conn.execute(
+                "INSERT INTO day_shifts(owner_id, day, start_min, end_min, breaks) VALUES (?, ?, ?, ?, ?)",
+                (owner_id, day, start, end, _write_ranges(breaks)),
+            )
 
     async def blocked_hours(self, owner_id: int) -> dict[str, set[int]]:
         result: dict[str, set[int]] = {}
@@ -1369,39 +1385,23 @@ class Database:
         )
         return True
 
-    async def set_blocked_hour(self, owner_id: int, day: str, start_min: int, blocked: bool) -> None:
-        if blocked:
-            await self.conn.execute(
-                "INSERT OR IGNORE INTO blocked_hours(owner_id, day, start_min) VALUES (?, ?, ?)",
-                (owner_id, day, start_min),
-            )
-        else:
-            await self.conn.execute(
-                "DELETE FROM blocked_hours WHERE owner_id=? AND day=? AND start_min=?", (owner_id, day, start_min)
-            )
+    async def open_hours(self, owner_id: int, day: str) -> None:
+        await self.conn.execute("DELETE FROM blocked_hours WHERE owner_id=? AND day=?", (owner_id, day))
 
     async def weekly_breaks(self, owner_id: int) -> dict[int, list[tuple[int, int]]]:
         """Перерывы по дням недели. Есть ключ — этот слой задаёт перерывы дня (возможно, пустые)."""
-        result: dict[int, list[tuple[int, int]]] = {}
         async with self.conn.execute(
             "SELECT weekday, breaks FROM weekly_breaks WHERE owner_id=?", (owner_id,)
         ) as cur:
-            for wd, text in await cur.fetchall():
-                ranges = []
-                for part in filter(None, text.split(",")):
-                    a, b = part.split("-")
-                    ranges.append((int(a), int(b)))
-                result[wd] = ranges
-        return result
+            return {wd: _read_ranges(text) for wd, text in await cur.fetchall()}
 
     async def set_weekly_breaks(self, owner_id: int, weekday: int, breaks: list[tuple[int, int]]) -> None:
-        text = ",".join(f"{a}-{b}" for a, b in breaks)
         await self.conn.execute(
             """INSERT INTO weekly_breaks(owner_id, weekday, breaks) VALUES (?, ?, ?)
                ON CONFLICT(owner_id, weekday) DO UPDATE SET breaks=excluded.breaks""",
-            (owner_id, weekday, text),
+            (owner_id, weekday, _write_ranges(breaks)),
         )
 
     async def reset_schedule(self, owner_id: int) -> None:
-        for table in ("work_hours", "days_off", "days_on", "blocked_hours", "weekly_breaks"):
+        for table in ("work_hours", "days_off", "day_shifts", "blocked_hours", "weekly_breaks"):
             await self.conn.execute(f"DELETE FROM {table} WHERE owner_id=?", (owner_id,))

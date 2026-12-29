@@ -576,26 +576,31 @@ span.btn { pointer-events: none; }
 .cal-cell.on::before { opacity: 0.14; }
 [data-scheme="dark"] .cal-cell.on::before { opacity: 0.26; }
 .cal-cell.today { box-shadow: inset 0 0 0 1.5px var(--tint); }
+.cal-cell.sel { color: var(--on-accent); font-weight: 600; }
+.cal-cell.sel::before { background: var(--hint); opacity: 1 !important; }
+.cal-cell.sel.on::before { background: var(--tint); }
 .cal-cell span { position: relative; }
+.cal-cell.own::after { content: ""; position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--tint); }
+.cal-cell.own:not(.on)::after { background: var(--hint-2); }
+.cal-cell.sel::after { background: currentColor !important; }
 .cal-cell:active { opacity: 0.5; }
 .cal-cell.blank { pointer-events: none; }
 .cal-cell .cal-month { position: absolute; top: 1px; font-size: 10px; line-height: 12px; font-weight: 500; color: var(--hint); }
+.cal-cell.sel .cal-month { color: inherit; }
+#day-panel { margin-top: 12px; scroll-margin: 12px 0 calc(110px + env(safe-area-inset-bottom)); }
+.day-box .row:first-child .row-title { font-weight: 600; }
 .cal-more { display: grid; place-items: center; width: 100%; height: 30px; margin: 4px 0 -8px; color: var(--hint-2); }
 .cal-more .ic { transform: rotate(90deg); }
 .cal-more.up .ic { transform: rotate(-90deg); }
 .group.after { margin-top: 16px; }
 
-.hours-grid, .times { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.hour, .time {
+.times { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.time {
   position: relative; height: 44px; border-radius: 14px; background: var(--card);
   display: flex; align-items: center; justify-content: center; transition: background 0.15s, color 0.15s;
 }
-.hour:active, .time:active { opacity: 0.55; }
+.time:active { opacity: 0.55; }
 .time.sel { background: var(--tint); color: var(--on-accent); font-weight: 600; }
-.hour.closed { background: var(--fill); color: var(--red-text); text-decoration: line-through; }
-.hour.brk-hour { background: var(--fill); color: var(--hint-2); }
-.booked-dot { position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
-.dot-note i { display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
 
 /* ── запись ───────────────────────────────────────────────────────────── */
 
@@ -660,8 +665,7 @@ span.btn { pointer-events: none; }
 }
 /* в тёмной теме окно на ступень светлее страницы, как в iOS */
 [data-scheme="dark"] .sheet { background: var(--card); }
-[data-scheme="dark"] .sheet :is(.group, .keybox, .cbtn, .hour, .time, .muted-box, .wdays button:not(.on)) { background: var(--card-2); }
-[data-scheme="dark"] .sheet :is(.hour.closed, .hour.brk-hour) { background: var(--fill); }
+[data-scheme="dark"] .sheet :is(.group, .keybox, .cbtn, .time, .muted-box, .wdays button:not(.on)) { background: var(--card-2); }
 [data-scheme="dark"] .sheet .time.sel { background: var(--tint); }
 .sheet.open { transform: none; }
 .sheet.open.behind { transform: translateY(-8px) scale(0.94); filter: brightness(0.9); }
@@ -677,6 +681,17 @@ span.btn { pointer-events: none; }
 
 /* ── темы и настройки ─────────────────────────────────────────────────── */
 
+.cats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.cat-pick { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 10px 14px; border-radius: 24px; background: var(--card); }
+[data-scheme="dark"] .sheet .cat-pick { background: var(--card-2); }
+.cat-pic { display: block; width: 100%; padding: 8px 6px 4px; border-radius: 16px; background: linear-gradient(#a9d3f7, #dff0fd); overflow: hidden; }
+.cat-pic.mono { background: linear-gradient(#77777e, #3f3f45); }
+.cat-pic .cat { display: block; width: 100%; }
+.cat-pic .c-lids { opacity: 0; }
+.cat-pick.on { outline: 2.5px solid var(--tint); outline-offset: -2.5px; }
+.cat-pick .th-name { margin: 0; padding: 3px 14px; border-radius: 13px; }
+.cat-pick.on .th-name { background: var(--tint); color: var(--on-accent); font-weight: 600; }
+.cat-pick:active { opacity: 0.7; }
 .themes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 16px; }
 .th { text-align: center; }
 .th-pic {
@@ -975,7 +990,17 @@ button.cw-text:active { opacity: 0.6; }
 .pass > .pass-paw { position: absolute; right: 26px; top: -16px; width: 88px; height: 88px; fill: #fff; opacity: 0.17; transform: rotate(18deg); }
 .pass-top { display: flex; align-items: center; gap: 10px; }
 .pass-face { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, 0.3); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55); }
-.cat-face { width: 34px; display: block; margin-top: -1px; }
+.cat-face { width: 34px; display: block; margin-top: -1px; overflow: visible; }
+.cat-face g { transform-box: fill-box; }
+.f-open { transform-origin: 50% 60%; }
+.f-wink { opacity: 0; }
+/* нажали на мордочку: выросла, наклонила голову, подмигнула и вернулась */
+.wink .cat-face { animation: face-pose 1.9s ease-in-out; }
+.wink .f-open { animation: face-shut 1.9s linear; }
+.wink .f-wink { animation: face-wink 1.9s linear; }
+@keyframes face-pose { 0%, 100% { transform: none; } 14% { transform: scale(1.3) rotate(-4deg); } 26%, 66% { transform: scale(1.3) rotate(9deg); } 82% { transform: scale(1.22) rotate(0); } }
+@keyframes face-shut { 0%, 20%, 72%, 100% { transform: none; opacity: 1; } 25% { transform: scaleY(0.1); opacity: 1; } 25.5%, 67% { transform: scaleY(0.1); opacity: 0; } 67.5% { transform: scaleY(0.1); opacity: 1; } }
+@keyframes face-wink { 0%, 24.5% { opacity: 0; } 25.5%, 67% { opacity: 1; } 68%, 100% { opacity: 0; } }
 .pass-main { flex: 1; min-width: 0; }
 .pass-name { font-size: 17px; line-height: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pass-url { display: block; width: 100%; font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1027,7 +1052,6 @@ button.cw-text:active { opacity: 0.6; }
 .svc-x:active { opacity: 0.4; }
 .wdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 16px; }
 .wdays button { height: 46px; border-radius: 16px; background: var(--card); color: var(--hint); font-size: 15px; text-align: center; transition: background 0.15s, color 0.15s; }
-.wdays button.off { opacity: 0.45; }
 .wdays button.on { background: var(--tint); color: var(--on-accent); font-weight: 600; }
 .wdays button:active { opacity: 0.6; }
 .done.big { padding-top: 72px; }

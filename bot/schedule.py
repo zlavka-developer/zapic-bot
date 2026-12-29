@@ -1,4 +1,4 @@
-"""График мастера: часы и перерывы по дням недели, закрытые и открытые даты, закрытые часы.
+"""График мастера: обычная неделя, даты со своими часами и перерывами, закрытые дни и часы.
 
 Слои (верхний важнее; у аккаунта мастера из мини-приложения слой один — его собственный):
   1. график из bot/salon.py — по умолчанию;
@@ -37,7 +37,7 @@ class Schedule:
     days_off: set[str] = field(default_factory=set)
     blocks: dict[str, set[int]] = field(default_factory=dict)  # день -> начала закрытых часов
     breaks: dict[int, list[tuple[int, int]]] = field(default_factory=dict)  # день недели -> перерывы
-    days_on: set[str] = field(default_factory=set)  # даты, в которые мастер работает, хотя день недели выходной
+    own: dict[str, Shift] = field(default_factory=dict)  # даты со своим временем: оно важнее дня недели
     usual: Shift | None = None
 
     def usual_day(self) -> Shift:
@@ -49,14 +49,12 @@ class Schedule:
 
     def day_hours(self, d: date) -> tuple[int, int] | None:
         """Часы даты по графику, даже если сама дата закрыта."""
-        if hours := self.weekly.get(d.weekday()):
-            return hours
-        return self.usual_day()[0] if d.isoformat() in self.days_on else None
+        own = self.own.get(d.isoformat())
+        return own[0] if own else self.weekly.get(d.weekday())
 
     def day_breaks(self, d: date) -> list[tuple[int, int]]:
-        if self.weekly.get(d.weekday()):
-            return self.weekday_breaks(d.weekday())
-        return list(self.usual_day()[1]) if d.isoformat() in self.days_on else []
+        own = self.own.get(d.isoformat())
+        return list(own[1]) if own else self.weekday_breaks(d.weekday())
 
     def hours(self, d: date) -> tuple[int, int] | None:
         """Рабочие часы конкретной даты (None — выходной или день закрыт)."""
@@ -98,8 +96,8 @@ class Schedule:
 
     @property
     def longest_day(self) -> int:
-        """Сколько услуг подряд вообще влезет. Все дни выходные — мерим по обычному: рабочие даты будут такими же."""
-        return max(h[1] - h[0] for h in [*self.weekly.values(), self.usual_day()[0]] if h)
+        """Сколько услуг подряд вообще влезет. Все дни выходные — мерим по обычному."""
+        return max(h[1] - h[0] for h in [*self.weekly.values(), self.usual_day()[0], *(own[0] for own in self.own.values())] if h)
 
     def lines(self) -> list[str]:
         return schedule_lines(self.weekly, self.all_breaks())
@@ -138,14 +136,14 @@ async def load_schedule(db: Database, salon: Salon, owner_id: int = MASTER) -> S
         breaks.update(await db.weekly_breaks(owner))
     hours, pauses = weekly.pop(USUAL, None), breaks.pop(USUAL, [])
     days_off: set[str] = set()
-    days_on: set[str] = set()
+    own: dict[str, Shift] = {}
     blocks: dict[str, set[int]] = {}
     for owner in owners:
         days_off |= await db.days_off(owner)
-        days_on |= await db.days_on(owner)
+        own.update(await db.day_shifts(owner))
         for day, starts in (await db.blocked_hours(owner)).items():
             blocks.setdefault(day, set()).update(starts)
-    return Schedule(weekly=weekly, days_off=days_off, blocks=blocks, breaks=breaks, days_on=days_on,
+    return Schedule(weekly=weekly, days_off=days_off, blocks=blocks, breaks=breaks, own=own,
                     usual=(hours, tuple(clip_ranges(pauses, hours))) if hours else None)
 
 
@@ -186,13 +184,18 @@ async def set_week(db: Database, owner: int, usual: object, days: object) -> Non
     for wd, shift in week.items():
         await db.set_work_hours(owner, wd, shift[0] if shift else None)
         await db.set_weekly_breaks(owner, wd, list(shift[1]) if shift else [])
+    for day in await db.days_off(owner):   # день недели и так выходной — отдельная отметка больше не нужна
+        if week[date.fromisoformat(day).weekday()] is None:
+            await db.set_day_off(owner, day, False)
 
 
-async def set_day(db: Database, owner: int, schedule: Schedule, d: date, work: bool) -> None:
-    """Одна дата: рабочая или выходная, каким бы ни был этот день недели."""
-    by_week = bool(schedule.weekly.get(d.weekday()))
-    await db.set_day_off(owner, d.isoformat(), not work and by_week)
-    await db.set_day_on(owner, d.isoformat(), work and not by_week)
+async def set_day(db: Database, owner: int, schedule: Schedule, d: date, shift: Shift | None) -> None:
+    """Одна дата: свои часы и перерывы или выходной (None). Всё как у дня недели — отдельно не храним."""
+    day, hours = d.isoformat(), schedule.weekly.get(d.weekday())
+    same = bool(hours) and shift == (hours, tuple(schedule.weekday_breaks(d.weekday())))
+    await db.set_day_shift(owner, day, None if same else shift)
+    await db.set_day_off(owner, day, shift is None and bool(hours))
+    await db.open_hours(owner, day)   # часы, закрытые в чате, приложение показывает перерывами — они уже в shift
 
 
 async def set_hours(db: Database, owner: int, schedule: Schedule, wd: int, hours: tuple[int, int] | None) -> None:

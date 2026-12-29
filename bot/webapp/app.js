@@ -2506,11 +2506,11 @@
       sheet.set('body', `<div class="group"><div class="row"><div class="row-main"><div class="row-title">${t('Просить предоплату')}</div></div>
             <label class="switch"><input type="checkbox" id="pp-on" ${f.active ? 'checked' : ''}><span></span></label></div>
           ${f.active ? field(t('Сумма, {sign}', { sign: esc(S.boot.salon.currency) }), 'pp-sum', f.amount, 'inputmode="numeric" maxlength="7" placeholder="0"')
-            + pick(t('С кого'), 'pp-who', options(['all', 'new', 'risky'], f.who, (x) => ({ all: t('Со всех'), new: t('Кто впервые'), risky: t('Кто подвёл') }[x]))) : ''}</div>
+            + pick(t('С кого'), 'pp-who', options(['all', 'new'], f.who, (x) => ({ all: t('Со всех'), new: t('Кто впервые') }[x]))) : ''}</div>
         ${f.active ? `<div class="sec-title">${t('Куда переводить')}</div><label class="group note import pay"><textarea id="pp-to" rows="2" maxlength="200" placeholder="${t('Номер карты, телефон или ссылка')}">${esc(f.details)}</textarea></label>
           <div id="pp-view">${preview()}</div>` : ''}
         <p class="fine">${t('Клиент переводит деньги сразу вам, Zabook их не видит и ничего не берёт. Деньги пришли — нажмите «Деньги пришли», и запись подтвердится.')}</p>
-        ${f.active && f.who !== 'all' ? `<p class="fine">${f.who === 'new' ? t('Попросим у тех, кто записывается к вам в первый раз или в прошлый раз не пришёл.') : t('Попросим только у тех, кто в прошлый раз записался и не пришёл. Отметить «Не пришёл» можно в самой записи.')}</p>` : ''}`);
+        ${f.active && f.who !== 'all' ? `<p class="fine">${t('Попросим у тех, кто записывается к вам в первый раз или в прошлый раз не пришёл.')}</p>` : ''}`);
       sheet.set('foot', f.active ? `<button class="btn primary" data-act="prepay-save">${t('Сохранить')}</button>` : '');
     };
     sheet.el.addEventListener('change', (e) => {
@@ -2535,7 +2535,7 @@
     openSheet({
       title: t('Отмечено'),
       body: `<p class="lead">${t('Хотите, чтобы в следующий раз бот попросил у этого клиента предоплату? Деньги придут сразу вам.')}</p>`,
-      foot: `<button class="btn primary" data-act="prepay" data-who="risky">${t('Включить предоплату')}</button><button class="btn soft" data-act="close-sheet">${t('Не сейчас')}</button>`,
+      foot: `<button class="btn primary" data-act="prepay" data-who="new">${t('Включить предоплату')}</button><button class="btn soft" data-act="close-sheet">${t('Не сейчас')}</button>`,
     });
   }
 

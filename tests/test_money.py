@@ -77,24 +77,35 @@ async def test_master_can_skip_or_refuse_prepayment(env, api):
 
 
 async def test_who_is_asked_to_prepay(env, api):
-    master, boot, _day = await prepaid(env, api, who="risky")
+    """«Кто впервые» — это новые клиенты и те, кто в прошлый раз не пришёл."""
+    master, boot, _day = await prepaid(env, api, who="new")
     db, salon = env["db"], boot["place"]
     place, _salon = await open_account(db, env["settings"], await db.account(salon))
     ask = lambda user, phone="", price=25: prepay.amount_for(db, place, user, phone, price)
-    assert await ask(CLIENT) == 0                                   # новый клиент: просим только у тех, кто не приходил
+    assert await ask(CLIENT) == 10 and await ask(CLIENT, price=7) == 7
     b_id = await visit(env, salon, 3)
-    assert await ask(CLIENT) == 0
+    assert await ask(CLIENT) == 0 and await ask(CLIENT + 1) == 10
     await master.post(f"/bookings/{b_id}/no-show")
-    assert await ask(CLIENT) == 10 and await ask(0, "+35799000000") == 10 and await ask(CLIENT, price=7) == 7
+    assert await ask(CLIENT) == 10 and await ask(0, "+35799000000") == 10
     await visit(env, salon, 1)                                      # снова пришёл — доверие вернулось
     assert await ask(CLIENT) == 0
 
-    await master.put("/account/prepay", {**TERMS, "who": "new"})
-    assert await ask(CLIENT) == 0 and await ask(CLIENT + 1) == 10
     await db.add_known_client(salon, "p35799777777", "Ира", "+35799777777")      # из заметок мастера — не новая
     assert await ask(CLIENT + 1, "+35799777777") == 0
+    await master.put("/account/prepay", {**TERMS, "who": "all"})
+    assert await ask(CLIENT) == 10
     await master.put("/account/prepay", {**TERMS, "active": False})
     assert await ask(CLIENT + 1) == 0
+
+
+async def test_removed_choice_becomes_first_timers(env, api):
+    """Раньше был вариант «Кто подвёл»: у кого он стоял, теперь «Кто впервые»."""
+    master, boot, _day = await prepaid(env, api)
+    await master.put("/account/prepay", {**TERMS, "who": "risky"}, status=400)
+    db = env["db"]
+    await db.conn.execute("UPDATE prepay SET who='risky'")
+    await db._migrate()
+    assert (await master.get("/bootstrap"))["account"]["prepay"] == {**TERMS, "who": "new"}
 
 
 @pytest.mark.parametrize("change, text", [

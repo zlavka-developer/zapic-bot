@@ -14,7 +14,7 @@ from .i18n import _
 from .paws import now_key
 from .utils import client_key
 
-WHO = ("all", "new", "risky")
+WHO = ("all", "new")                # new — кто записывается впервые или в прошлый раз не пришёл
 MAX_AMOUNT = 1_000_000
 OPEN = ("asked", "sent")            # перевод ещё не подтверждён
 NUDGE_AFTER_HOURS = 3               # клиент не отметил перевод — один раз напоминаем
@@ -27,14 +27,13 @@ async def active(db: Database, settings: Settings) -> Prepay | None:
     return found if found and found.active else None
 
 
-async def trust(db: Database, settings: Settings, user_id: int, phone: str) -> str:
-    """good — уже приходил, new — ещё не был, risky — в последний раз не пришёл."""
+async def trusted(db: Database, settings: Settings, user_id: int, phone: str) -> bool:
+    """Уже был у мастера, и в последний раз пришёл."""
     now = now_key(settings)
     past = [b for b in await db.visits_of(settings.salon_id, user_id, phone) if (b.day, b.start_min) <= now]
     if past:
-        return "risky" if past[0].no_show else "good"
-    known = phone and client_key("", phone) in await db.known_clients(settings.salon_id)
-    return "good" if known else "new"
+        return not past[0].no_show
+    return bool(phone) and client_key("", phone) in await db.known_clients(settings.salon_id)
 
 
 async def amount_for(db: Database, settings: Settings, user_id: int, phone: str, price: int) -> int:
@@ -42,10 +41,8 @@ async def amount_for(db: Database, settings: Settings, user_id: int, phone: str,
     terms = await active(db, settings)
     if terms is None or price <= 0:
         return 0
-    if terms.who != "all":
-        who = await trust(db, settings, user_id, phone)
-        if who == "good" or (terms.who == "risky" and who != "risky"):
-            return 0
+    if terms.who != "all" and await trusted(db, settings, user_id, phone):
+        return 0
     return min(terms.amount, price)
 
 

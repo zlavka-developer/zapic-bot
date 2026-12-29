@@ -284,7 +284,7 @@ CREATE INDEX IF NOT EXISTS ix_return_calls ON return_calls(salon_id, user_id);
 -- предоплата: сколько просить, с кого и куда переводить; деньги идут мастеру напрямую (bot/prepay.py)
 CREATE TABLE IF NOT EXISTS prepay (
     salon_id INTEGER PRIMARY KEY,
-    who      TEXT NOT NULL,                 -- all — со всех, new — с новых, risky — с тех, кто не пришёл
+    who      TEXT NOT NULL,                 -- all — со всех, new — кто впервые или в прошлый раз не пришёл
     amount   INTEGER NOT NULL,
     details  TEXT NOT NULL,                 -- карта, телефон или ссылка
     active   INTEGER NOT NULL DEFAULT 1
@@ -610,6 +610,7 @@ class Database:
         await self._allow_many_cabinets()
         await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_masters_key ON masters(key)")
         await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_masters_user ON masters(user_id)")
+        await self.conn.execute("UPDATE prepay SET who='new' WHERE who='risky'")   # вариант «кто подвёл» убран
         if "role" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN role TEXT")
         if "lang" not in columns:

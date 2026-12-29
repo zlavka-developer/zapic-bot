@@ -60,13 +60,14 @@ def pick_times(starts: list[int]) -> list[int]:
 
 
 async def plan(db: Database, settings: Settings, salon: Salon, d: date) -> Plan:
-    now, muted = now_key(settings), await db.muted()
+    now, muted, blocked = now_key(settings), await db.muted(), await db.blocked_clients(settings.salon_id)
     since = (today(settings) - timedelta(days=FORGOTTEN_DAYS)).isoformat()
     asked = await db.last_calls(settings.salon_id)
     quiet_after = utc_ago_iso(QUIET)
     visits: dict[int, list[Booking]] = {}
     for b in await db.telegram_visits(settings.salon_id, since):   # последние сверху
-        visits.setdefault(b.user_id, []).append(b)
+        if b.user_id not in blocked:
+            visits.setdefault(b.user_id, []).append(b)
     invites, others = [], 0
     schedule = await schedule_for(db, settings, salon, 0)
     for user_id, rows in visits.items():

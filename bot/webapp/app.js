@@ -1921,7 +1921,7 @@
       const mark = !m.mine ? '' : m.fail ? `<span class="msg-fail">!</span>` : icon(!m.id ? 'clock' : m.id <= c.read ? 'seen2' : 'seen1', 'ic-xs');
       return `${head}<div class="msg ${m.mine ? 'mine' : ''} ${next ? 'next' : ''}" ${m.fail ? `data-act="chat-retry" data-n="${m.n}"` : ''}>${chatText(m.text)}<span class="msg-at">${m.fail ? t('Не отправлено') : localTime(m.at)}${mark}</span></div>`;
     }).join('');
-    const html = rows || (c.ready ? `<div class="chat-empty">${emptyState('cat', c.path === '/client/chat' ? t('Напишите мастеру') : t('Напишите клиенту'),
+    const html = rows || (c.ready && !c.block && !c.refused ? `<div class="chat-empty">${emptyState('cat', c.path === '/client/chat' ? t('Напишите мастеру') : t('Напишите клиенту'),
       c.path === '/client/chat' ? t('Можно спросить о времени, цене или услуге.') : t('Клиент получит сообщение от бота и ответит здесь.'))}</div>` : '');
     if (html !== c.html) {
       const low = chatIsLow(c);
@@ -2025,7 +2025,7 @@
     const c = chat;
     if (!c) return;
     if (!c.block && !await confirmDialog(c.path === '/client/chat' ? t('Заблокировать? Мастер не сможет вам писать. Напоминания о записях придут как обычно.')
-      : t('Заблокировать? Клиент не сможет вам писать. Его записи останутся.'))) return;
+      : t('Заблокировать? Клиент не сможет ни писать вам, ни записаться. Записи, которые уже есть, останутся.'))) return;
     if (await chatPut(c, { block: !c.block }) && c.menu) c.menu.close();
   }
   async function chatDelete() {
@@ -2206,11 +2206,11 @@
     return C.step === 'time' && C.services.size ? viewBookTime() : viewBookServices();
   }
 
-  // подписка мастера закончилась: записаться нельзя, но связаться можно
+  // подписка мастера закончилась: записаться нельзя, но связаться можно. Заблокированному контакты здесь не предлагаем
   function viewBookClosed() {
-    const buttons = salonContacts();
+    const refused = S.boot.salon.refused, buttons = refused ? '' : salonContacts();
     return `<section class="page"><header class="hero">${heroTop(esc(S.boot.salon.name))}<h1 class="hero-title">${t('Запись')}</h1></header>
-        ${catCard({ sleep: true, top: t('Онлайн-запись'), big: t('Сейчас закрыта'), sub: buttons ? t('Свяжитесь с мастером напрямую.') : t('Загляните сюда позже.') })}${buttons}
+        ${catCard({ sleep: true, top: t('Онлайн-запись'), big: refused ? t('Недоступна') : t('Сейчас закрыта'), sub: refused ? t('Мастер не принимает ваши записи.') : buttons ? t('Свяжитесь с мастером напрямую.') : t('Загляните сюда позже.') })}${buttons}
       </section>`;
   }
 
@@ -2433,6 +2433,7 @@
       handleError(e);
       if (e.code === 'slot_taken') { closeSheet(); refreshTab('book'); }
       if (e.code === 'too_many') { closeSheet(); switchTab('my'); }
+      if (e.code === 'closed') reopen();
     }
   }
 

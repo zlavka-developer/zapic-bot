@@ -330,7 +330,8 @@ async def api_bootstrap(request: web.Request) -> web.Response:
             "name": _(salon.name), "master": _(salon.master), "tagline": _(salon.tagline),
             "address": _(salon.address), "directions": _(salon.directions) if salon.directions else "",
             "phone": salon.phone, "telegram": salon.telegram, "instagram": salon.instagram,
-            "currency": currency_sign(salon.currency), "open": salon.is_open,
+            "currency": currency_sign(salon.currency), "open": salon.can_book,
+            "refused": salon.refused,          # мастер заблокировал этого человека
             "lat": salon.latitude, "lon": salon.longitude, "schedule": schedule.lines(),
             "schedule_rows": schedule.rows(),
             "look": await ctx.db.salon_look(salon.id) if salon.id else "",
@@ -873,7 +874,7 @@ async def api_client_book(request: web.Request) -> web.Response:
         raise ApiError(409, _("У вас уже {n} активные записи — это максимум. Отмените одну, чтобы записаться снова.",
                               n=limit), "too_many") from None
     except actions.Closed:
-        raise ApiError(409, _("Сейчас мастер не принимает онлайн-запись"), "closed") from None
+        raise ApiError(409, T.closed_alert(ctx.salon), "closed") from None
     except SlotTaken:
         raise ApiError(409, _("Это время только что заняли — выберите другое"), "slot_taken") from None
     return _json({"booking": await _client_booking(ctx, booking)})

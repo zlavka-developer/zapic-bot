@@ -37,7 +37,7 @@ class CannotWait(Exception):
 
 async def join(db: Database, settings: Settings, salon: Salon, *, user_id: int, username: str | None,
                combo: Combo, d: date, name: str, phone: str) -> None:
-    if not salon.is_open:
+    if not salon.can_book:
         raise CannotWait("closed")
     if await available_starts(db, settings, salon, combo, d, user_id):
         raise CannotWait("free")

@@ -47,7 +47,7 @@ def welcome(salon: Salon, first_name: str, demo: bool) -> str:
         intro = f"{E.home} <b>{esc(_(salon.name))}</b>"
         if salon.tagline:
             intro += f"\n{esc(_(salon.tagline))}"
-        if not salon.is_open:
+        if not salon.can_book:
             return hello(first_name) + f"\n\n{intro}\n\n" + booking_closed(salon)
         intro += "\n\n" + _("Здесь можно записаться онлайн за минуту, без переписки в директе.")
         return hello(first_name) + f"\n\n{intro}\n\n" + _welcome_steps()
@@ -75,7 +75,7 @@ def invite(salon: Salon, first_name: str = "", demo: bool = False) -> str:
     text += f"{E.home} <b>{esc(_(salon.name))}</b>"
     if salon.tagline:
         text += f"\n{esc(_(salon.tagline))}"
-    if not salon.is_open:
+    if not salon.can_book:
         return f"{text}\n\n" + booking_closed(salon)
     return f"{text}\n\n" + _("Нажмите на кнопку, выберите услугу и время.") + _demo_hint(demo)
 
@@ -88,8 +88,15 @@ def _welcome_steps() -> str:
     )
 
 
+def closed_alert(salon: Salon) -> str:
+    """Почему сейчас не записаться — одной строкой."""
+    return _("Мастер не принимает ваши записи") if salon.refused else _("Сейчас мастер не принимает онлайн-запись")
+
+
 def booking_closed(salon: Salon) -> str:
-    """Подписка мастера закончилась: записаться нельзя, но связаться можно."""
+    """Подписка мастера закончилась: записаться нельзя, но связаться можно. Заблокированному — только коротко."""
+    if salon.refused:
+        return f"{E.pending} " + closed_alert(salon)
     text = f"{E.pending} " + _("Сейчас мастер не принимает онлайн-запись. Свяжитесь с мастером напрямую.")
     if salon.phone:
         text += f"\n{E.phone} {esc(salon.phone)}"

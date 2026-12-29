@@ -64,6 +64,11 @@ async def _open_default(db: Database, settings: Settings, salon: Salon, user_id:
     return replace(place, tz=await resolve_tz(db, base, owner_for(base, user_id))), SALON if salon.id else salon
 
 
+async def _for_client(db: Database, settings: Settings, salon: Salon, user_id: int) -> Salon:
+    """Тот же салон глазами этого человека: если мастер его заблокировал, записаться нельзя."""
+    return replace(salon, refused=not settings.is_admin(user_id) and await db.is_blocked(salon.id, user_id))
+
+
 async def place_for(db: Database, settings: Settings, salon: Salon, user_id: int) -> tuple[Settings, Salon]:
     """Настройки и салон, которые сейчас открыты у этого человека."""
     base = settings.root
@@ -75,7 +80,8 @@ async def place_for(db: Database, settings: Settings, salon: Salon, user_id: int
     if salon_id:
         account = own if own_id == salon_id else await db.account(salon_id)
         if account is not None:
-            return await open_account(db, settings, account, account.id if account.user_id == user_id else own_id)
+            place, opened = await open_account(db, settings, account, account.id if account.user_id == user_id else own_id)
+            return place, await _for_client(db, place, opened, user_id)
     return await _open_default(db, settings, salon, user_id, own_id)
 
 
@@ -102,4 +108,5 @@ async def follow(db: Database, settings: Settings, salon: Salon, booking: Bookin
     """Клиент нажал кнопку под сообщением о записи: открываем того мастера, к которому эта запись."""
     if booking.salon_id != settings.salon_id:
         await db.set_place(booking.user_id, booking.salon_id)
-    return await place_of(db, settings, salon, booking)
+    place, opened = await place_of(db, settings, salon, booking)
+    return place, await _for_client(db, place, opened, booking.user_id)

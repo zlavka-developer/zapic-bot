@@ -63,7 +63,7 @@ async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salo
     confirm_in_chat — ответить клиенту и в чат с ботом (когда записались из мини-приложения).
     Если мастер выбрал подтверждать записи автоматически, запись сразу подтверждена.
     """
-    if not salon.is_open:
+    if not salon.can_book:   # подписка закончилась или мастер заблокировал этого клиента
         raise Closed
     now = now_local(settings.tz)
     upcoming = await db.user_upcoming(user_id, now.date().isoformat(), minutes_of(now), settings.salon_id)

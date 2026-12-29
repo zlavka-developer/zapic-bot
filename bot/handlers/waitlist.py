@@ -38,7 +38,7 @@ async def on_take(cb: CallbackQuery, callback_data: K.Hot, db: Database, setting
     except TooMany:
         return await cb.answer(T.too_many_alert(settings.max_active_per_user), show_alert=True)
     except Closed:
-        return await cb.answer(_("Сейчас мастер не принимает онлайн-запись"), show_alert=True)
+        return await cb.answer(T.closed_alert(salon), show_alert=True)
     except SlotTaken:
         _combo, left = await options(db, settings, salon, w)
         await show(cb, T.hot_offer(w, combo.title, today(settings)) if left else T.hot_missed(w, today(settings)),

@@ -34,7 +34,7 @@ router = Router(name="booking")
 
 async def show_services(event, state: FSMContext, settings: Settings, salon: Salon) -> None:
     await state.set_state(None)
-    if not salon.is_open:
+    if not salon.can_book:
         return await show(event, T.booking_closed(salon), K.contacts_kb(settings, salon))
     selected = (await state.get_data()).get("service_ids", [])
     combo = salon.combo(selected)
@@ -106,7 +106,7 @@ async def on_rebook_in_app(cb: CallbackQuery, callback_data: K.Rebook, db: Datab
     if mine:
         settings, salon = await follow(db, settings, salon, booking)
     text, markup = client_screen(settings, salon, cb.from_user.id)
-    if mine and salon.is_open:
+    if mine and salon.can_book:
         markup = K.kb([K.book_btn(settings, booking_id=booking.id)])
     await show(cb, text, markup)
     await cb.answer()
@@ -179,7 +179,7 @@ async def on_rebook(cb: CallbackQuery, callback_data: K.Rebook, state: FSMContex
         booking = None
     else:
         settings, salon = await follow(db, settings, salon, booking)
-    combo = salon.combo(booking.service_id.split(",")) if booking and salon.is_open else None
+    combo = salon.combo(booking.service_id.split(",")) if booking and salon.can_book else None
     await state.clear()
     if combo is None:
         await show_services(cb, state, settings, salon)

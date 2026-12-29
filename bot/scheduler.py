@@ -171,7 +171,7 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
             if repeat and now < due:
                 continue
             if (not repeat or now - due > RETURN_TOO_LATE or await db.no_return(b.user_id)
-                    or await db.has_booking_after(b)):
+                    or await db.is_blocked(b.salon_id, b.user_id) or await db.has_booking_after(b)):
                 await db.mark(b.id, "return_asked")
                 continue
             if not _awake(now.astimezone(tz)):

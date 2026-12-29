@@ -8,11 +8,15 @@ import pytest
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import DeleteMessage, EditMessageText, SendMessage
 
-from bot import chats
+from bot import chats, fill
 from bot.db import Database
-from bot.utils import utc_ago_iso
+from bot.salon import SALON
+from bot.scheduler import check_waitlist, send_after_visit
+from bot.ui import today
+from bot.utils import start_dt, utc_ago_iso
 from bot.web import CHATS
 from tests.test_accounts import ANNA, CLIENT, VERA, api, book_api, code_of, person, signup  # noqa: F401
+from tests.test_extras import enter, offers, tiny_day, wait_for
 from tests.test_web import working_day
 
 
@@ -275,3 +279,91 @@ async def test_old_database_gets_the_new_columns(tmp_path):
     con = sqlite3.connect(path)
     assert "auto" in {r[1] for r in con.execute("PRAGMA table_info(masters)")}
     assert con.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0] == 1
+
+
+# ── заблокированный клиент не может и записаться ─────────────────────────
+
+
+async def block(master, booking, on=True) -> int:
+    """Мастер открывает чат из карточки клиента и блокирует его (или снимает блокировку)."""
+    chat = (await master.post("/chats", {"booking": booking["id"]}))["id"]
+    await master.put(f"/chats/{chat}", {"block": on})
+    return chat
+
+
+async def test_blocked_client_cannot_book(env, api):
+    master, client, boot, booking, live = await pair(env, api)
+    service, day = boot["services"][0]["id"], working_day(env["settings"], 3).isoformat()
+    order = {"services": [service], "day": day, "start": 720, "name": "Лена", "phone": "+357 99 000000"}
+    await block(master, booking)
+
+    salon = (await client.get("/bootstrap"))["salon"]
+    assert not salon["open"] and salon["refused"]
+    error = await client.post("/client/bookings", order, status=409)
+    assert error["code"] == "closed" and "не принимает ваши записи" in error["error"]
+    assert [b["id"] for b in (await client.get("/client/bookings"))["upcoming"]] == [booking["id"]], "прежняя запись осталась"
+
+    # в чате с ботом — то же самое: ни по ссылке мастера, ни из меню
+    chat = person(env, CLIENT)
+    await chat.send(f"/start {code_of(boot)}")
+    assert "не принимает ваши записи" in env["session"].texts_to(CLIENT)[-1]
+    assert not [b for b in chat.buttons() if b.text == "Записаться"]
+
+    # остальные клиенты и сам мастер блокировки не замечают
+    other = await book_api(api, CLIENT + 1, boot, day)
+    assert other["id"] and (await master.get("/bootstrap"))["salon"]["open"]
+    by_hand = await master.post("/bookings", {**order, "start": 840})
+    assert by_hand["booking"]["name"] == "Лена", "мастер может записать кого угодно сам"
+
+    # у другого мастера этот человек записывается как обычно
+    _, vera = await signup(api, VERA, "Вера")
+    assert (await book_api(api, CLIENT, vera, day))["id"]
+
+    await block(master, booking, on=False)
+    await client.put("/place", {"to": code_of(boot)})
+    assert (await client.get("/bootstrap"))["salon"] | {"open": True, "refused": False} == (await client.get("/bootstrap"))["salon"]
+    assert (await client.post("/client/bookings", {**order, "start": 960}))["booking"]
+
+
+async def test_blocked_client_is_not_invited(env, api, monkeypatch):
+    """Лист ожидания, «Заполнить окошки» и «Пора снова» не зовут заблокированного; старая кнопка не записывает."""
+    monkeypatch.setattr(fill, "AWAKE", range(24))
+    master, boot, day, booking = await tiny_day(env, api)
+    db = env["db"]
+    for n in (1, 2, 3):
+        await wait_for(api, CLIENT + n, boot, day)
+    await db.conn.execute("UPDATE master_services SET repeat_days=30")
+    for n in (1, 2, 3):   # были у мастера 32 дня назад: из этих записей он и открывает чат
+        await db.conn.execute(
+            """INSERT INTO bookings(user_id, client_name, phone, service_id, service_title, price, duration, day,
+                 start_min, end_min, status, created_at, salon_id)
+               SELECT ?, ?, phone, service_id, service_title, price, duration, ?, start_min, end_min, 'confirmed', created_at, salon_id
+               FROM bookings WHERE id=?""",
+            (CLIENT + n, f"Оля {n}", (today(env["settings"]) - timedelta(days=32)).isoformat(), booking["id"]))
+    old = {b.user_id: b for b in await db.telegram_visits(boot["place"], "2000-01-01") if b.day < day}
+    blocked = await block(master, {"id": old[CLIENT + 1].id})
+    assert {d["day"]: d for d in (await master.get("/days"))["days"]}[day]["waiting"] == ["Оля", "Оля"]
+
+    # отменил тот, кого заблокировали: место всё равно сразу предлагаем остальным
+    await block(master, booking)
+    await (await enter(api, CLIENT, boot)).post(f"/client/bookings/{booking['id']}/cancel")
+    assert [len(offers(env, CLIENT + n)) for n in (1, 2, 3)] == [0, 1, 1]
+    assert await check_waitlist(env["bot"], db, env["settings"], SALON) == 0
+
+    # окошко предложили, а потом заблокировали: кнопка уже не записывает
+    await block(master, {"id": old[CLIENT + 3].id})
+    late = person(env, CLIENT + 3)
+    await late.press("10:00")
+    assert not [b for b in await db.telegram_visits(boot["place"], day) if b.user_id == CLIENT + 3]
+
+    # зовём только того, кто не заблокирован
+    found = await master.get(f"/account/fill?day={day}")
+    assert [c["name"] for c in found["clients"]] == ["Оля 2"] and found["others"] == 0
+    noon = start_dt(today(env["settings"]).isoformat(), 720, env["settings"].tz)
+    await db.conn.execute("UPDATE bookings SET review_asked=1")
+    await send_after_visit(env["bot"], db, env["settings"], SALON, noon)
+    assert [sum("Пора снова" in t for t in env["session"].texts_to(CLIENT + n)) for n in (1, 2, 3)] == [0, 1, 0]
+
+    # разблокировали — человек снова в очереди и получает сообщение
+    await master.put(f"/chats/{blocked}", {"block": False})
+    assert await check_waitlist(env["bot"], db, env["settings"], SALON) == 1 and len(offers(env, CLIENT + 1)) == 1

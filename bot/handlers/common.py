@@ -37,7 +37,7 @@ def _first_name(event: Message | CallbackQuery) -> str:
 
 def client_screen(settings: Settings, salon: Salon, uid: int, first_name: str = "") -> tuple[str, InlineKeyboardMarkup]:
     """Первый экран клиента. first_name — поздороваться."""
-    menu = K.client_menu(settings, uid, salon.is_open)
+    menu = K.client_menu(settings, uid, salon.can_book)
     if settings.webapp_url:
         return T.invite(salon, first_name, settings.demo_mode), menu
     return T.welcome(salon, first_name, settings.demo_mode) if first_name else T.menu(salon), menu

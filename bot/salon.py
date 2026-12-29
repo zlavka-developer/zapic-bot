@@ -40,6 +40,12 @@ class Salon:
     id: int = 0               # 0 — этот файл, иначе аккаунт мастера (masters.id)
     currency: str = "RUB"
     is_open: bool = True      # False — подписка закончилась, новые записи не принимаются
+    refused: bool = False     # мастер заблокировал того, кто открыл бота: этому человеку записаться нельзя
+
+    @property
+    def can_book(self) -> bool:
+        """Может ли записаться тот, кто сейчас открыл бота."""
+        return self.is_open and not self.refused
 
     def service(self, service_id: str) -> Service | None:
         return next((s for s in self.services if s.id == service_id), None)

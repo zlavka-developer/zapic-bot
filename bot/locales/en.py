@@ -776,5 +776,6 @@ MESSAGES: dict[str, str] = {
     'Переписка не найдена': 'Conversation not found',
     'Слишком много сообщений подряд. Подождите минуту.': 'Too many messages in a row. Wait a minute.',
     'Этот клиент записан без Telegram — написать ему здесь нельзя': "This client was booked without Telegram, so you can't message them here",
+    'Мастер не принимает ваши записи': "You can't book with this specialist",
     'Этот человек не принимает ваши сообщения': "This person isn't accepting your messages",
 }

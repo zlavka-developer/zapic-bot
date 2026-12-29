@@ -1426,6 +1426,16 @@ class Database:
         )
         return await self.chat_with(salon_id, user_id)
 
+    async def is_blocked(self, salon_id: int, user_id: int) -> bool:
+        """Мастер заблокировал этого клиента: он не может ни писать, ни записываться."""
+        async with self.conn.execute(
+                "SELECT 1 FROM chats WHERE salon_id=? AND user_id=? AND master_block=1", (salon_id, user_id)) as cur:
+            return await cur.fetchone() is not None
+
+    async def blocked_clients(self, salon_id: int) -> set[int]:
+        async with self.conn.execute("SELECT user_id FROM chats WHERE salon_id=? AND master_block=1", (salon_id,)) as cur:
+            return {row[0] async for row in cur}
+
     async def set_chat(self, chat_id: int, **fields: int | None) -> None:
         if not fields or any(f.partition("_")[0] not in ("client", "master")
                              or f.partition("_")[2] not in ("read", "gone", "block", "mute", "note") for f in fields):
@@ -1498,15 +1508,19 @@ class Database:
     async def wait(self, wait_id: int) -> Wait | None:
         return next(iter(await self._waits("id=?", (wait_id,))), None)
 
+    # заблокированных не зовём и мастеру не показываем; разблокирует — снова ждут
+    _WELCOME = ("NOT EXISTS (SELECT 1 FROM chats c WHERE c.salon_id=waitlist.salon_id AND c.user_id=waitlist.user_id"
+                " AND c.master_block=1)")
+
     async def waits_of_salon(self, salon_id: int, day_from: str, day_to: str) -> list[Wait]:
-        return await self._waits("salon_id=? AND day BETWEEN ? AND ?", (salon_id, day_from, day_to))
+        return await self._waits(f"salon_id=? AND day BETWEEN ? AND ? AND {self._WELCOME}", (salon_id, day_from, day_to))
 
     async def waits_of_user(self, user_id: int, salon_id: int, day_from: str) -> list[Wait]:
         return await self._waits("user_id=? AND salon_id=? AND day>=?", (user_id, salon_id, day_from))
 
     async def all_waits(self) -> list[Wait]:
         """Все, кто ждёт, у всех мастеров — только для фоновой проверки."""
-        return await self._waits("1=1", ())
+        return await self._waits(self._WELCOME, ())
 
     async def add_wait(self, *, salon_id: int, user_id: int, username: str | None, name: str, phone: str,
                        day: str, services: str) -> None:

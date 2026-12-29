@@ -613,6 +613,13 @@ async def test_color_is_personal(env, web):
     assert (await anna.put("/settings", {"color": ""}))["look"] == {"mode": "dark", "color": ""}
 
 
+def test_call_button_reaches_the_phone():
+    """На айфоне Telegram отдаёт номер телефону, только если ссылка открывается в новом окне; на Android — наоборот."""
+    js = (WEBAPP_DIR / "app.js").read_text()
+    assert re.search(r"""const phoneHref = .*href="tel:.*onAndroid\(\) \? '' : ' target="_blank"'""", js)
+    assert js.count("tel:") == 1 and js.count("phoneHref(") == 2, "номер всегда открываем через phoneHref"
+
+
 def test_mini_app_files_agree():
     """Тема одна, светлая и тёмная; у каждого пейзажа есть краски, а у каждого текста — перевод."""
     css, js, i18n = ((WEBAPP_DIR / f).read_text() for f in ("app.css", "app.js", "i18n.js"))

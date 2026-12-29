@@ -83,7 +83,10 @@
   const whenShort = (iso, start) => `${relDay(iso) || dm(iso)}, ${hm(start)}`;
   // со строчной буквы посреди фразы («чт, 4 дек»); в английском дни недели и месяцы пишутся с заглавной
   const lc = (s) => (LANG === 'en' ? s.replace(/^(Today|Tomorrow|Yesterday)\b/, (w) => w.toLowerCase()) : s.toLowerCase());
-  const phoneHref = (p) => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
+  // Звонок. На айфоне Telegram пропускает номер в телефон, только если ссылка открывается «в новом окне», и айфон сам
+  // спрашивает «Позвонить …?». На Android обычная ссылка открывает набор с готовым номером, а «новое окно» — пустую страницу
+  const onAndroid = () => (tg && tg.platform && tg.platform !== 'unknown' ? /^android/.test(tg.platform) : /Android/.test(navigator.userAgent));
+  const phoneHref = (p) => `href="tel:${String(p || '').replace(/[^\d+]/g, '')}"${onAndroid() ? '' : ' target="_blank"'}`;
   const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const avatar = (name, cls = '') => `<div class="avatar ${cls}">${esc(initials(name))}</div>`;
 
@@ -1507,7 +1510,7 @@
   function contactButtons(c) {
     const tgLink = c.username ? `https://t.me/${c.username}` : '';
     return `<div class="contacts">
-      <a class="cbtn ${c.phone ? '' : 'disabled'}" href="${c.phone ? phoneHref(c.phone) : '#'}">${icon('phone')}${t('Позвонить')}</a>
+      <a class="cbtn ${c.phone ? '' : 'disabled'}" ${c.phone ? phoneHref(c.phone) : ''}>${icon('phone')}${t('Позвонить')}</a>
       <button class="cbtn ${tgLink ? '' : 'disabled'}" data-act="open-tg" data-url="${esc(tgLink)}">${icon('send')}${t('Написать')}</button>
       <button class="cbtn ${c.phone ? '' : 'disabled'}" data-act="copy" data-text="${esc(c.phone)}">${icon('copy')}${t('Номер')}</button>
     </div>`;
@@ -2351,7 +2354,7 @@
   function salonContacts() {
     const s = S.boot.salon;
     const buttons = [
-      s.phone ? `<a class="cbtn" href="${phoneHref(s.phone)}">${icon('phone')}${t('Позвонить')}</a>` : '',
+      s.phone ? `<a class="cbtn" ${phoneHref(s.phone)}>${icon('phone')}${t('Позвонить')}</a>` : '',
       hasRoute() ? `<button class="cbtn" data-act="cl-route">${icon('route')}${t('Маршрут')}</button>` : '',
       s.telegram ? `<button class="cbtn" data-act="open-tg" data-url="https://t.me/${esc(s.telegram)}">${icon('send')}${t('Написать')}</button>` : '',
     ].join('');

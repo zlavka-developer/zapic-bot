@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 from .db import Account, Booking, Copy, Review, Wait
 from .emoji import E, by_name
@@ -14,6 +14,7 @@ from .utils import (
     esc,
     fmt_date,
     fmt_date_long,
+    fmt_date_short,
     fmt_duration,
     fmt_price,
     hm,
@@ -30,6 +31,8 @@ def status_line(b: Booking, missed: bool = False) -> str:
         return f"{E.trash} " + _("Отменена клиентом")
     if b.status == "cancelled" and b.cancelled_by == "master":
         return f"{E.trash} " + _("Отменена мастером")
+    if b.status == "cancelled" and b.cancelled_by == "unpaid":
+        return f"{E.trash} " + _("Отменена: нет предоплаты")
     return {
         "pending": f"{E.pending} " + _("Ожидает подтверждения мастера"),
         "confirmed": f"{E.verified} " + _("Подтверждена"),
@@ -331,7 +334,7 @@ def booking_sent(b: Booking, today: date, pay_to: str = "") -> str:
     """pay_to — куда переводить предоплату, если мастер её просит."""
     return (
         f"{E.clap} <b>" + _("Заявка отправлена!") + f"</b>\n\n{details_of(b, today)}\n\n"
-        + (prepay_ask(b, pay_to) if b.prepay_state == "asked" else
+        + (prepay_ask(b, today, pay_to) if b.prepay_state == "asked" else
            f"{E.pending} " + _("Мастер подтвердит запись в ближайшее время — я сразу пришлю уведомление."))
     )
 
@@ -348,17 +351,36 @@ def pay_details(pay_to: str) -> str:
     return esc(before) + (f"<code>{esc(number)}</code>" if number else "") + esc(after)
 
 
-def prepay_ask(b: Booking, pay_to: str) -> str:
+def pay_until(b: Booking, today: date) -> str:
+    """До какого времени ждём перевод: «18:30» или «12:00 (завтра)». Пусто — срока нет."""
+    if not b.pay_until:
+        return ""
+    day, time = b.pay_until.split("T")
+    if day == today.isoformat():
+        return time
+    return f"{time} ({_('завтра') if day == (today + timedelta(days=1)).isoformat() else fmt_date_short(day)})"
+
+
+def prepay_wait(b: Booking, today: date) -> str:
+    """Перевода ещё нет: одной строкой, со сроком."""
+    if b.pay_until:
+        return "💳 " + _("Предоплата {money}: ждём перевод до {until}", money=prepay_money(b), until=pay_until(b, today))
+    return "💳 " + _("Предоплата {money}: ждём перевод", money=prepay_money(b))
+
+
+def prepay_ask(b: Booking, today: date, pay_to: str) -> str:
     return (
         "💳 <b>" + _("Переведите мастеру предоплату {money}", money=prepay_money(b)) + "</b>\n"
         + pay_details(pay_to) + "\n\n"
         + _("Деньги идут сразу мастеру. Перевели — нажмите кнопку ниже: мастер проверит и подтвердит запись.")
+        + (f"\n\n{E.clock} <b>" + _("Успейте до {until}, иначе запись отменится.", until=pay_until(b, today)) + "</b>"
+           if b.pay_until else "")
     )
 
 
 def prepay_nudge(b: Booking, today: date, pay_to: str) -> str:
     return (
-        f"{E.pending} <b>" + _("Запись ждёт предоплату") + "</b>\n\n" + when_line(b, today) + "\n\n" + prepay_ask(b, pay_to)
+        f"{E.pending} <b>" + _("Запись ждёт предоплату") + "</b>\n\n" + when_line(b, today) + "\n\n" + prepay_ask(b, today, pay_to)
         + "\n\n" + _("Передумали — отмените запись в «Моих записях».")
     )
 
@@ -389,10 +411,10 @@ def refund_line(b: Booking, salon: Salon) -> str:
         f" {contact}" if contact else "")
 
 
-def master_prepay_line(b: Booking) -> str:
+def master_prepay_line(b: Booking, today: date) -> str:
     money = prepay_money(b)
     return {
-        "asked": "💳 " + _("Предоплата {money}: ждём перевод", money=money) + "\n",
+        "asked": prepay_wait(b, today) + "\n",
         "sent": "💳 <b>" + _("Клиент перевёл {money}: проверьте, пришли ли деньги", money=money) + "</b>\n",
         "got": "💳 " + _("Предоплата {money} получена", money=money) + "\n",
     }.get(b.prepay_state or "", "")
@@ -435,7 +457,7 @@ def my_bookings(bookings: list[Booking], today: date, pay_to: str = "") -> str:
             f"<b>{fmt_date(b.day, today)}, {hm(b.start_min)}</b>\n"
             f"{E.tag} {esc(tr_title(b.service_title))} · {fmt_price(b.price, b.currency)}\n"
             f"{status_line(b)}"
-            + ("\n💳 " + _("Предоплата {money}: ждём перевод", money=prepay_money(b)) + "\n" + pay_details(pay_to)
+            + ("\n" + prepay_wait(b, today) + "\n" + pay_details(pay_to)
                if b.prepay_state == "asked" and b.status == "pending" else "")
         )
     return "\n\n".join(parts)
@@ -525,6 +547,16 @@ def client_cancelled_by_master(b: Booking, today: date, salon: Salon) -> str:
         f"{E.cross} <b>" + _("Мастер отменил вашу запись") + "</b>\n\n"
         + when_line(b, today) + "\n\n"
         + _("Извините за неудобство! Выберите, пожалуйста, другое время.") + refund_line(b, salon)
+    )
+
+
+def client_unpaid(b: Booking, today: date, salon: Salon) -> str:
+    contact = f"@{esc(salon.telegram)}" if salon.telegram else esc(salon.phone)
+    return (
+        f"{E.cross} <b>" + _("Запись отменена: не дождались предоплаты") + "</b>\n\n"
+        + when_line(b, today) + "\n\n"
+        + _("Всё ещё хотите прийти? Запишитесь снова.") + "\n"
+        + _("Если вы уже перевели деньги, напишите мастеру.") + (f" {contact}" if contact else "")
     )
 
 
@@ -724,16 +756,17 @@ def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool =
         + ("📣 " + _("Из приглашения на свободное время") + "\n" if b.source == "fill" else "")
         + (f"{E.warning} " + _("Раньше не пришёл: {times}", times=plural(no_shows, "раз", "раза", "раз")) + "\n"
            if no_shows and (fresh or b.status == "pending") else "")
-        + master_prepay_line(b)
+        + master_prepay_line(b, today)
         + f"\n{status_line(b, missed)}"
     )
     return (demo_card_note() + text) if demo_copy and b.status == "pending" and not missed else text
 
 
 def master_client_cancelled(b: Booking, today: date, told: int = 0) -> str:
-    """told — скольким из листа ожидания уже написали."""
+    """Отменил сам или не перевёл предоплату вовремя. told — скольким из листа ожидания уже написали."""
     return (
-        f"{E.trash} <b>" + _("Клиент отменил запись #{id}", id=b.id) + "</b>\n\n"
+        f"{E.trash} <b>" + (_("Запись #{id} отменена: клиент не перевёл предоплату", id=b.id) if b.cancelled_by == "unpaid"
+                            else _("Клиент отменил запись #{id}", id=b.id)) + "</b>\n\n"
         + f"{fmt_date(b.day, today)}, {hm(b.start_min)}–{hm(b.end_min)} · {esc(tr_title(b.service_title))}\n"
         + f"{E.person_circle} {client_link(b)}\n\n"
         + _("Время снова доступно для записи.")

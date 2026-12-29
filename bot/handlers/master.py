@@ -189,7 +189,7 @@ async def render_pending(cb: CallbackQuery, db: Database, settings: Settings, pr
             parts.append(
                 f"<b>#{b.id} · {fmt_date(b.day, d0)}, {hm(b.start_min)}–{hm(b.end_min)}</b>\n"
                 f"{E.brush} {esc(tr_title(b.service_title))} · {fmt_price(b.price, b.currency)}\n"
-                f"{E.person_circle} {T.client_link(b)} · {esc(b.phone)}\n" + T.master_prepay_line(b)
+                f"{E.person_circle} {T.client_link(b)} · {esc(b.phone)}\n" + T.master_prepay_line(b, d0)
             )
         text = "\n\n".join(p.rstrip() for p in parts)
     if prefix:

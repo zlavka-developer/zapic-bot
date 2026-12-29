@@ -2,6 +2,7 @@
 
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -10,14 +11,14 @@ from bot.db import Database
 from bot.i18n import use_lang
 from bot.places import open_account
 from bot.salon import SALON, Salon, Service
-from bot.scheduler import send_after_visit, send_prepay_nudges, send_subscription_notices
+from bot.scheduler import check_prepay, send_after_visit, send_subscription_notices
 from bot.ui import today
 from tests.test_accounts import ANNA, CLIENT, VERA, api, book_api, person, signup  # noqa: F401
 from tests.test_extras import enter, visit
 from tests.test_web import working_day
 
 CARD = "Revolut 4149 4999 1234 5678\nАнна П."
-TERMS = {"active": True, "who": "all", "amount": 10, "details": CARD}
+TERMS = {"active": True, "who": "all", "amount": 10, "details": CARD, "hours": 6}
 
 
 async def prepaid(env, api, **over):
@@ -33,7 +34,7 @@ async def prepaid(env, api, **over):
 async def test_prepayment_from_booking_to_visit(env, api):
     master, boot, day = await prepaid(env, api)
     s = env["session"]
-    assert (await master.get("/bootstrap"))["account"]["prepay"] == TERMS
+    assert (await master.get("/bootstrap"))["account"]["prepay"] == {**TERMS, "hours_options": [3, 6, 12, 24, 0]}
     client = await enter(api, CLIENT, boot)
     assert (await client.get("/bootstrap"))["prepay"] == 10          # до записи виден только размер, без реквизитов
     assert "4149" not in str(await client.get("/bootstrap"))
@@ -105,11 +106,12 @@ async def test_removed_choice_becomes_first_timers(env, api):
     db = env["db"]
     await db.conn.execute("UPDATE prepay SET who='risky'")
     await db._migrate()
-    assert (await master.get("/bootstrap"))["account"]["prepay"] == {**TERMS, "who": "new"}
+    assert (await master.get("/bootstrap"))["account"]["prepay"]["who"] == "new"
 
 
 @pytest.mark.parametrize("change, text", [
     ({"amount": 0}, "сумму"), ({"amount": "10"}, "сумму"), ({"details": "  "}, "куда переводить"), ({"who": "me"}, "с кого"),
+    ({"hours": 5}, "сколько ждать"), ({"hours": True}, "сколько ждать"),
 ])
 async def test_prepayment_settings_are_checked(env, api, change, text):
     master, _boot = await signup(api, ANNA, "Анна")
@@ -125,14 +127,101 @@ def test_card_number_is_found():
         assert found == number and before + found + after == text
 
 
+MOSCOW = ZoneInfo("Europe/Moscow")
+
+
+@pytest.mark.parametrize("now, visit, hours, until", [
+    ("2026-12-29 12:30", "2026-12-31 15:00", 6, "2026-12-29T18:30"),
+    ("2026-12-29 12:31", "2026-12-31 15:00", 6, "2026-12-29T18:35"),       # до пяти минут, в пользу клиента
+    ("2026-12-29 17:00", "2026-12-31 15:00", 6, "2026-12-30T12:00"),       # 23:00 — ночь: ждём до обеда
+    ("2026-12-29 02:00", "2026-12-31 15:00", 6, "2026-12-29T12:00"),
+    ("2026-12-29 14:59", "2026-12-31 15:00", 6, "2026-12-30T12:00"),       # округлили до 21:00 — уже поздно
+    ("2026-12-29 12:00", "2026-12-29 16:00", 6, "2026-12-29T15:00"),       # визит раньше срока: за час до него
+    ("2026-12-29 17:00", "2026-12-30 10:00", 6, "2026-12-29T20:00"),       # визит утром: вечером накануне
+    ("2026-12-29 19:30", "2026-12-30 10:00", 6, None),                     # времени почти нет: решает мастер
+    ("2026-12-29 12:00", "2026-12-29 13:30", 6, None),
+    ("2026-12-29 12:00", "2027-01-15 15:00", 24, "2026-12-30T12:00"),
+    ("2026-12-29 12:00", "2027-01-15 15:00", 0, None),
+])
+def test_deadline_for_prepayment(now, visit, hours, until):
+    at = lambda s: datetime.strptime(s, "%Y-%m-%d %H:%M").replace(tzinfo=MOSCOW)
+    assert prepay.deadline(at(now), at(visit), hours) == until
+
+
+async def unpaid(env, api, until: datetime, **ago):
+    """Запись без перевода со сроком until, созданная столько-то времени назад."""
+    master, boot, day = await prepaid(env, api)
+    booking = await book_api(api, CLIENT, boot, day, start=960)
+    db, tz = env["db"], env["settings"].tz
+    created = (until - timedelta(**ago)).astimezone(timezone.utc).isoformat(timespec="seconds")
+    await db.conn.execute("UPDATE bookings SET created_at=?, pay_until=? WHERE id=?",
+                          (created, until.astimezone(tz).strftime("%Y-%m-%dT%H:%M"), booking["id"]))
+    run = lambda now: check_prepay(env["bot"], db, env["settings"], SALON, now)
+    return master, boot, booking, run
+
+
+async def test_unpaid_booking_is_cancelled(env, api):
+    until = datetime.now(env["settings"].tz).replace(hour=18, minute=30, second=0, microsecond=0)
+    master, boot, booking, run = await unpaid(env, api, until, hours=6)
+    client, s = await enter(api, CLIENT, boot), env["session"]
+    assert "ждём перевод" in texts(env, ANNA)[-1]
+    assert await run(until - timedelta(hours=3)) == 0
+    assert await run(until - timedelta(hours=2)) == 1 and await run(until - timedelta(hours=1)) == 0   # предупредили один раз
+    text = texts(env, CLIENT)[-1]
+    assert "Запись ждёт предоплату" in text and "Успейте до 18:30" in text and "4149" in text
+    mine = (await client.get("/client/bookings"))["upcoming"][0]
+    assert mine["status"] == "pending" and mine["pay_until"] == until.strftime("%Y-%m-%dT18:30")
+
+    sent = len(s.sent_to(ANNA))
+    assert await run(until) == 1 and await run(until + timedelta(minutes=1)) == 0
+    text = texts(env, CLIENT)[-1]
+    assert "не дождались предоплаты" in text and "напишите мастеру" in text
+    assert "клиент не перевёл предоплату" in texts(env, ANNA)[-1] and len(s.sent_to(ANNA)) > sent
+    b = await env["db"].get_booking(booking["id"])
+    assert (b.status, b.cancelled_by) == ("cancelled", "unpaid")
+    assert (await master.get("/bootstrap"))["stats"] and (await master.get("/pending"))["bookings"] == []
+    await client.post(f"/client/bookings/{booking['id']}/paid", status=409)
+    assert (await book_api(api, CLIENT + 1, boot, booking["day"], start=960))["id"], "время снова свободно"
+
+
+async def test_paid_in_time_is_not_cancelled(env, api):
+    until = datetime.now(env["settings"].tz).replace(hour=18, minute=30, second=0, microsecond=0)
+    master, boot, booking, run = await unpaid(env, api, until, hours=6)
+    await run(until - timedelta(hours=1))
+    await person(env, CLIENT).press("Перевод сделан")
+    assert await run(until + timedelta(minutes=5)) == 0
+    assert (await env["db"].get_booking(booking["id"])).status == "pending", "деньги проверяет мастер"
+    assert not await env["db"].cancel_unpaid(booking["id"])
+
+
+async def test_no_cancel_without_a_warning(env, api):
+    """Бот был выключен и не предупредил: сначала предупреждаем и даём ещё час."""
+    until = datetime.now(env["settings"].tz).replace(hour=14, minute=0, second=0, microsecond=0)
+    master, boot, booking, run = await unpaid(env, api, until, hours=6)
+    assert await run(until + timedelta(hours=1)) == 1
+    assert "Успейте до 16:00" in texts(env, CLIENT)[-1]
+    assert await run(until + timedelta(hours=1, minutes=30)) == 0
+    assert await run(until + timedelta(hours=2)) == 1
+    assert (await env["db"].get_booking(booking["id"])).cancelled_by == "unpaid"
+
+
+async def test_waiting_time_is_up_to_the_master(env, api):
+    master, boot, day = await prepaid(env, api, hours=0)
+    booking = await book_api(api, CLIENT, boot, day, start=960)
+    assert booking["pay_until"] is None and "отменится" not in texts(env, CLIENT)[-1]
+    await master.put("/account/prepay", {**TERMS, "hours": 24})
+    assert (await master.get("/bootstrap"))["account"]["prepay"]["hours"] == 24
+    assert (await env["db"].get_booking(booking["id"])).pay_until is None, "срок у прежних записей не меняется"
+
+
 async def test_prepayment_is_reminded_once(env, api):
-    _master, boot, day = await prepaid(env, api)
+    _master, boot, day = await prepaid(env, api, hours=0)
     booking = await book_api(api, CLIENT, boot, day)
     db, settings, s = env["db"], env["settings"], env["session"]
     noon = datetime.now(settings.tz).replace(hour=12, minute=0)
     created = lambda **ago: db.conn.execute("UPDATE bookings SET created_at=?", (
         (noon - timedelta(**ago)).astimezone(timezone.utc).isoformat(timespec="seconds"),))
-    nudge = lambda now=noon: send_prepay_nudges(env["bot"], db, settings, SALON, now)
+    nudge = lambda now=noon: check_prepay(env["bot"], db, settings, SALON, now)
     await created(hours=1)
     assert await nudge() == 0
     await created(hours=4)

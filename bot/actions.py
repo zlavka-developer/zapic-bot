@@ -76,12 +76,13 @@ async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salo
     ask = await prepay.amount_for(db, settings, user_id, phone, price)
     # с предоплатой запись ждёт мастера в любом случае: только он видит, пришли ли деньги
     sure = not ask and await confirms_itself(db, settings)
+    until = prepay.deadline(now, start_dt(d, start, settings.tz), (await db.prepay(settings.salon_id)).hours) if ask else None
     booking_id = await db.create_booking(
         user_id=user_id, username=username, client_name=name, phone=phone, service_id=combo.id,
         service_title=combo.title, price=price, duration=combo.duration,
         day=d.isoformat(), start_min=start, salon_id=settings.salon_id, currency=combo.currency,
         discount=percent, source=await source_of(db, settings, user_id, source),
-        prepay=ask, status="confirmed" if sure else "pending",
+        prepay=ask, pay_until=until, status="confirmed" if sure else "pending",
     )
     await db.drop_wait_for_day(settings.salon_id, user_id, d.isoformat())   # дождался
     booking = await db.get_booking(booking_id)
@@ -99,6 +100,19 @@ async def mark_paid(bot: Bot, db: Database, settings: Settings, booking: Booking
     if changed:
         await refresh_master_cards(bot, db, settings, booking.id)
         await send_master_cards(bot, db, settings, await db.get_booking(booking.id))
+    return changed
+
+
+async def cancel_unpaid(bot: Bot, db: Database, settings: Settings, salon: Salon, booking: Booking) -> bool:
+    """Срок вышел, а перевод не отмечен: время достаётся другим, клиент и мастер узнают сразу."""
+    changed = await db.cancel_unpaid(booking.id)
+    if changed:
+        await refresh_master_cards(bot, db, settings, booking.id)
+        booking = await db.get_booking(booking.id)
+        async with speaking_to(db, booking.user_id):
+            await safe_send(bot, booking.user_id, T.client_unpaid(booking, today(settings), salon), K.unpaid_kb(settings, booking.id))
+        told = await offer_day(bot, db, settings, salon, booking.day, skip_user=booking.user_id)
+        await notify_masters(bot, db, settings, booking, lambda: T.master_client_cancelled(booking, today(settings), told))
     return changed
 
 

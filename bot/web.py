@@ -165,7 +165,7 @@ def booking_json(b: Booking, ctx: Ctx) -> dict:
         "sample": b.is_demo_sample,
         "manual": b.is_manual,
         "prepay": b.prepay if b.prepay_state in ("asked", "sent", "got") else 0,
-        "prepay_state": b.prepay_state,
+        "prepay_state": b.prepay_state, "pay_until": b.pay_until,
         "no_show": bool(b.no_show),
         "no_shows": ctx.no_shows[_key(b)],
         "can_manage": actions.can_manage(ctx.settings, ctx.uid, b),
@@ -388,7 +388,8 @@ async def _account_json(ctx: Ctx) -> dict:
                  "percent": card.percent if card else 10,
                  "goals": list(paws.GOALS), "percents": list(paws.PERCENTS)},
         "prepay": {"active": bool(terms and terms.active), "who": terms.who if terms else "all",
-                   "amount": terms.amount if terms else 0, "details": terms.details if terms else ""},
+                   "amount": terms.amount if terms else 0, "details": terms.details if terms else "",
+                   "hours": terms.hours if terms else prepay.USUAL_HOURS, "hours_options": list(prepay.HOURS)},
         "story": await ctx.db.story_style(account.id),
         "subscription": {
             **accounts.subscription(ctx.settings, account),
@@ -824,7 +825,7 @@ async def _client_booking(ctx: Ctx, b: Booking) -> dict:
     return {
         "discount": b.discount,
         "prepay": b.prepay if b.prepay_state in ("asked", "sent", "got") else 0,
-        "prepay_state": b.prepay_state,
+        "prepay_state": b.prepay_state, "pay_until": b.pay_until,
         "pay_to": pay_to, "pay_copy": prepay.to_copy(pay_to), "pay_link": prepay.link_of(pay_to),
         "id": b.id, "day": b.day, "start": b.start_min, "end": b.end_min, "title": tr_title(b.service_title),
         "services": b.service_id.split(","), "price": b.price, "currency": currency_sign(b.currency),

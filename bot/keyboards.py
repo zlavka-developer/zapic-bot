@@ -452,6 +452,11 @@ def declined_kb(settings: Settings, booking_id: int) -> InlineKeyboardMarkup:
     )
 
 
+def unpaid_kb(settings: Settings, booking_id: int) -> InlineKeyboardMarkup:
+    """Запись отменилась без предоплаты."""
+    return kb([book_btn(settings, _("Записаться снова"), booking_id)], [home_btn()])
+
+
 def confirmed_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb(
         [ib(_("Как нас найти"), E.pin, cb=Where(id=booking_id)),

@@ -14,6 +14,7 @@ from aiogram import Bot
 from . import backup, prepay
 from . import keyboards as K
 from . import texts as T
+from .actions import cancel_unpaid
 from .config import Settings
 from .accounts import subscription
 from .db import Booking, Database, SlotTaken, Wait
@@ -188,27 +189,44 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
     return sent
 
 
-async def send_prepay_nudges(bot: Bot, db: Database, settings: Settings, salon: Salon,
-                             now: datetime | None = None) -> int:
-    """Клиент записался, а перевод не отметил: один раз напоминаем, куда перевести предоплату."""
+async def check_prepay(bot: Bot, db: Database, settings: Settings, salon: Salon,
+                       now: datetime | None = None) -> int:
+    """Клиент записался, а перевод не отметил: один раз предупреждаем, а когда выйдет срок — отменяем запись.
+
+    Без предупреждения не отменяем: если бот был выключен и не успел, даём клиенту ещё час.
+    """
     now = now or now_local(settings.tz)
     places = _Places(db, settings, salon)
-    sent = 0
+    done = 0
     for b in await db.prepay_waiting((now.date() - timedelta(days=1)).isoformat()):
-        place = await places.of(b)
-        if place is None or now - datetime.fromisoformat(b.created_at) < timedelta(hours=prepay.NUDGE_AFTER_HOURS):
+        place = await places.opened(b)
+        if place is None:
             continue
-        tz = place[1]
-        if start_dt(b.day, b.start_min, tz) - now < timedelta(hours=1):
+        tz = place[0].tz
+        local, start = now.astimezone(tz), start_dt(b.day, b.start_min, tz)
+        until = datetime.fromisoformat(b.pay_until).replace(tzinfo=tz) if b.pay_until else None
+        if until and b.prepay_asked:
+            if now >= until and local < start and _awake(local):
+                done += await cancel_unpaid(bot, db, *place, b)
+            continue
+        if now < (prepay.warn_at(b, until) if until
+                  else datetime.fromisoformat(b.created_at) + timedelta(hours=prepay.NUDGE_AFTER_HOURS)):
+            continue
+        if start - now < timedelta(hours=1):   # до визита совсем мало: решает мастер
+            await db.set_pay_until(b.id, None)
             await db.mark(b.id, "prepay_asked")
             continue
-        if not _awake(now.astimezone(tz)):
+        if not _awake(local):
             continue
+        if until and until - now < timedelta(minutes=10):
+            later = local + timedelta(hours=1)
+            await db.set_pay_until(b.id, later.strftime("%Y-%m-%dT%H:%M") if later < start and _awake(later) else None)
+            b = await db.get_booking(b.id)
         await db.mark(b.id, "prepay_asked")
         async with speaking_to(db, b.user_id):
-            text = T.prepay_nudge(b, now.astimezone(tz).date(), await prepay.details_of(db, b))
-            sent += await safe_send(bot, b.user_id, text, K.sent_kb(b)) is not None
-    return sent
+            text = T.prepay_nudge(b, local.date(), await prepay.details_of(db, b))
+            done += await safe_send(bot, b.user_id, text, K.sent_kb(b)) is not None
+    return done
 
 
 async def check_waitlist(bot: Bot, db: Database, settings: Settings, salon: Salon,
@@ -303,7 +321,7 @@ async def background_loop(bot: Bot, db: Database, settings: Settings, salon: Sal
             await send_due_reminders(bot, db, settings, salon)
             await send_after_visit(bot, db, settings, salon)
             await check_waitlist(bot, db, settings, salon)
-            await send_prepay_nudges(bot, db, settings, salon)
+            await check_prepay(bot, db, settings, salon)
             await send_subscription_notices(bot, db, settings)
         except asyncio.CancelledError:
             raise

@@ -503,6 +503,7 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 .pay-to span { min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .pay-to .ic { flex: none; color: var(--accent); }
 .paybox .btn + .btn { margin-top: 10px; }
+.paybox > p { margin: 10px 0 0; text-align: center; text-wrap: balance; font-size: 15px; line-height: 20px; color: var(--hint); }
 .paybox.sent { text-align: center; }
 .paybox.sent b { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 17px; line-height: 22px; color: var(--green-text); }
 .paybox.sent p { margin: 3px 0 0; font-size: 15px; line-height: 20px; color: var(--hint); }

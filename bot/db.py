@@ -287,7 +287,8 @@ CREATE TABLE IF NOT EXISTS prepay (
     who      TEXT NOT NULL,                 -- all — со всех, new — кто впервые или в прошлый раз не пришёл
     amount   INTEGER NOT NULL,
     details  TEXT NOT NULL,                 -- карта, телефон или ссылка
-    active   INTEGER NOT NULL DEFAULT 1
+    active   INTEGER NOT NULL DEFAULT 1,
+    hours    INTEGER NOT NULL DEFAULT 6     -- столько ждём перевод, потом бот отменяет запись; 0 — без срока
 );
 -- клиенты из старых заметок мастера, у которых ещё нет ни одной записи (bot/importer.py)
 CREATE TABLE IF NOT EXISTS known_clients (
@@ -336,6 +337,7 @@ class Booking:
     prepay_state: str | None = None
     prepay_asked: int = 0
     no_show: int = 0
+    pay_until: str | None = None    # до какого времени ждём перевод; пусто — срока нет
 
     @property
     def income(self) -> int:
@@ -414,6 +416,7 @@ class Prepay:
     amount: int
     details: str
     active: int
+    hours: int = 6
 
 
 @dataclass(frozen=True)
@@ -590,7 +593,7 @@ class Database:
             await self.conn.execute("ALTER TABLE bookings ADD COLUMN currency TEXT NOT NULL DEFAULT 'RUB'")
         number = "INTEGER NOT NULL DEFAULT 0"
         for column, kind in (("discount", number), ("source", "TEXT"), ("photo_id", "INTEGER"), ("prepay", number),
-                             ("prepay_state", "TEXT"), ("prepay_asked", number), ("no_show", number)):
+                             ("prepay_state", "TEXT"), ("prepay_asked", number), ("no_show", number), ("pay_until", "TEXT")):
             if column not in columns:
                 await self.conn.execute(f"ALTER TABLE bookings ADD COLUMN {column} {kind}")
         await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_bookings_salon ON bookings(salon_id, day, status)")
@@ -611,6 +614,9 @@ class Database:
         await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_masters_key ON masters(key)")
         await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_masters_user ON masters(user_id)")
         await self.conn.execute("UPDATE prepay SET who='new' WHERE who='risky'")   # вариант «кто подвёл» убран
+        async with self.conn.execute("PRAGMA table_info(prepay)") as cur:
+            if "hours" not in {row[1] for row in await cur.fetchall()}:
+                await self.conn.execute("ALTER TABLE prepay ADD COLUMN hours INTEGER NOT NULL DEFAULT 6")
         if "role" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN role TEXT")
         if "lang" not in columns:
@@ -1111,6 +1117,7 @@ class Database:
         discount: int = 0,
         source: str | None = None,
         prepay: int = 0,
+        pay_until: str | None = None,
         past: bool = False,
     ) -> int:
         """Создаёт запись. Если время пересекается с другой активной записью — SlotTaken.
@@ -1129,11 +1136,11 @@ class Database:
                 """INSERT INTO bookings(user_id, username, client_name, phone, service_id, service_title,
                                         price, duration, day, start_min, end_min, status, created_at,
                                         confirmed_at, updated_at, created_by, salon_id, currency,
-                                        discount, source, prepay, prepay_state)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        discount, source, prepay, prepay_state, pay_until)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (user_id, username, client_name, phone, service_id, service_title, price, duration,
                  day, start_min, end_min, status, now, now if status == "confirmed" else None, now, created_by,
-                 salon_id, currency, discount, source, prepay, "asked" if prepay else None),
+                 salon_id, currency, discount, source, prepay, "asked" if prepay else None, pay_until),
             )
             booking_id = cur.lastrowid
         return int(booking_id)
@@ -1165,6 +1172,16 @@ class Database:
             f"UPDATE bookings SET prepay_state=?, updated_at=? WHERE id=? AND prepay_state IN ({marks})",
             (state, utc_now_iso(), booking_id, *from_states),
         )
+        return cur.rowcount > 0
+
+    async def set_pay_until(self, booking_id: int, until: str | None) -> None:
+        await self.conn.execute("UPDATE bookings SET pay_until=? WHERE id=?", (until, booking_id))
+
+    async def cancel_unpaid(self, booking_id: int) -> bool:
+        """Отменяет заявку, если перевод так и не отметили. Одним запросом: клиент мог успеть в последний момент."""
+        cur = await self.conn.execute(
+            "UPDATE bookings SET status='cancelled', cancelled_by='unpaid', updated_at=?"
+            " WHERE id=? AND status='pending' AND prepay_state='asked'", (utc_now_iso(), booking_id))
         return cur.rowcount > 0
 
     async def set_no_show(self, booking_id: int, value: bool) -> bool:
@@ -1336,11 +1353,11 @@ class Database:
             row = await cur.fetchone()
         return Prepay(**dict(row)) if row else None
 
-    async def set_prepay(self, salon_id: int, *, who: str, amount: int, details: str, active: bool) -> None:
+    async def set_prepay(self, salon_id: int, *, who: str, amount: int, details: str, active: bool, hours: int) -> None:
         await self.conn.execute(
-            """INSERT INTO prepay(salon_id, who, amount, details, active) VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO prepay(salon_id, who, amount, details, active, hours) VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT(salon_id) DO UPDATE SET who=excluded.who, amount=excluded.amount, details=excluded.details,
-                   active=excluded.active""", (salon_id, who, amount, details, int(active)),
+                   active=excluded.active, hours=excluded.hours""", (salon_id, who, amount, details, int(active), hours),
         )
 
     async def telegram_visits(self, salon_id: int, since: str) -> list[Booking]:
@@ -1362,8 +1379,9 @@ class Database:
             return [(row[0], row[1]) async for row in cur]
 
     async def prepay_waiting(self, day: str) -> list[Booking]:
-        """Заявки без ответа мастера, где клиент ещё не отметил перевод и о нём не напоминали."""
-        return await self._select("status='pending' AND prepay_state='asked' AND prepay_asked=0 AND user_id>0 AND day>=?",
+        """Заявки без ответа мастера, где клиент ещё не отметил перевод: о нём не напоминали или идёт срок."""
+        return await self._select("status='pending' AND prepay_state='asked' AND user_id>0 AND day>=?"
+                                  " AND (prepay_asked=0 OR pay_until IS NOT NULL)",
                                   (day,))
 
     # ── клиенты из заметок мастера ───────────────────────────────────────

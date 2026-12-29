@@ -4145,7 +4145,8 @@
 
     // ссылка мастера вида t.me/бот?startapp=код открывает приложение сразу у него
     const code = tg.initDataUnsafe && tg.initDataUnsafe.start_param;
-    if (code) await api('/place', { method: 'PUT', body: { to: code } }).catch((e) => handleError(e));
+    const terms = code === 'terms';   // t.me/бот?startapp=terms — сразу условия
+    if (code && !terms) await api('/place', { method: 'PUT', body: { to: code } }).catch((e) => handleError(e));
     const query = new URLSearchParams(location.search);
     // «Записаться снова» в чате: тот же мастер и те же услуги, что в прошлой записи
     const again = query.get('again') && await api(`/client/bookings/${Number(query.get('again'))}/again`, { method: 'POST' }).catch(() => null);
@@ -4174,6 +4175,7 @@
     if (found && S.mode) openChat(S.mode === 'master' ? talk : 0);
     if (query.get('support')) openSupport();   // кнопка «Открыть переписку» под ответом поддержки
     if (query.get('enter') && canSignUp()) openEnter();   // кнопка «Войти по ключу» в чате
+    if (terms) openTerms();
 
     // свежие данные, когда человек возвращается в приложение, и раз в минуту
     const refreshNow = async () => {

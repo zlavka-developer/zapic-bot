@@ -209,6 +209,7 @@ async def test_terms(env, api, web, client):
         page = await (await http.get(f"/terms?lang={lang}")).text()
         assert f'<html lang="{lang}">' in page and page.count("<h2>") == 2 and "{" not in page.split("<body>")[1]
         assert page.count('class="on"') == 1 and f'data-lang="{lang}" class="on"' in page and "<h3>1. " in page and "/static/icon.png" in page
+        assert "railway" not in page.lower(), "хостинг в условиях не называем"
         assert "Telegram.WebApp" in page and 'href="https://t.me/ZabookBot?text=/support"' in page
     shapes = [[(len(points), [type(v) for _h, v in points]) for _t, points in legal.PAGES[lang]] for lang in LANGS]
     assert shapes[0] == shapes[1] == shapes[2], "на всех языках одни и те же разделы"

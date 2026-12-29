@@ -39,8 +39,8 @@ PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
                 "мастер видит имя, телефон, записи и сообщения своих клиентов. Заметки о клиенте видит только он;",
                 "клиенты видят то, что мастер рассказал о себе, и хорошие отзывы с именем автора;",
                 "команда Zabook — когда нужно ответить на вопрос или починить поломку;",
-                "Telegram — через него идут все сообщения. Railway — на его сервере в Нидерландах работает бот. "
-                "Технические журналы сервера могут недолго хранить IP-адреса;",
+                "Telegram — через него идут все сообщения;",
+                "хостинг-компания — бот работает на её сервере в Евросоюзе. Технические журналы сервера могут недолго хранить IP-адреса;",
                 "государственные органы — только если этого требует закон.",
             ]),
             ("Сколько храним", "Пока вы пользуетесь Zabook. Раз в сутки делаем копию базы на случай поломки, она заперта паролем. В старых копиях удалённые данные остаются, пока мы эти копии не сотрём."),
@@ -91,8 +91,8 @@ PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
                 "майстер бачить ім’я, телефон, записи та повідомлення своїх клієнтів. Нотатки про клієнта бачить лише він;",
                 "клієнти бачать те, що майстер розповів про себе, і хороші відгуки з ім’ям автора;",
                 "команда Zabook — коли треба відповісти на питання або полагодити поломку;",
-                "Telegram — через нього йдуть усі повідомлення. Railway — на його сервері в Нідерландах працює бот. "
-                "Технічні журнали сервера можуть недовго зберігати IP-адреси;",
+                "Telegram — через нього йдуть усі повідомлення;",
+                "хостинг-компанія — бот працює на її сервері в Євросоюзі. Технічні журнали сервера можуть недовго зберігати IP-адреси;",
                 "державні органи — лише якщо цього вимагає закон.",
             ]),
             ("Скільки зберігаємо", "Поки ви користуєтеся Zabook. Раз на добу робимо копію бази на випадок поломки, вона замкнена паролем. У старих копіях видалені дані залишаються, поки ми ці копії не зітремо."),
@@ -143,8 +143,8 @@ PAGES: dict[str, list[tuple[str, list[tuple]]]] = {
                 "a specialist sees the names, phone numbers, bookings and messages of their own clients. Only the specialist sees their notes;",
                 "clients see what a specialist says about themselves, and good reviews with the author’s name;",
                 "the Zabook team, when we need to answer a question or fix a problem;",
-                "Telegram, which carries every message, and Railway, whose server in the Netherlands runs the bot. "
-                "The server’s technical logs may keep IP addresses for a short time;",
+                "Telegram, which carries every message;",
+                "our hosting company: the bot runs on its server in the European Union. The server’s technical logs may keep IP addresses for a short time;",
                 "public authorities, only if the law requires it.",
             ]),
             ("How long we keep it", "For as long as you use Zabook. Once a day we make a password-protected copy of the database in case something breaks. Deleted data stays in older copies until we erase them."),

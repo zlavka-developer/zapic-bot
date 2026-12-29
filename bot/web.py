@@ -20,17 +20,17 @@ from pathlib import Path
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import BufferedInputFile
+from aiogram.types import BufferedInputFile, User
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
-from . import accounts, actions, chats, fill, gallery, importer, paws, prepay, reviews, slots, waitlist
+from . import accounts, actions, chats, fill, gallery, importer, legal, paws, prepay, reviews, slots, support, waitlist
 from . import texts as T
 from .config import Settings
 from .db import ACTIVE, Booking, Chat, Database, SlotTaken, Wait
 from .earned import earned, made
 from .emoji import by_name
-from .i18n import LANG_NAMES, LANGS, _, lang_from_code, reset_lang, set_lang, tr_title
+from .i18n import DEFAULT_LANG, LANG_NAMES, LANGS, _, lang_from_code, reset_lang, set_lang, tr_title
 from .locale_mw import user_lang
 from .places import open_account, place_for
 from .roles import resolve_role, switch_role
@@ -338,6 +338,7 @@ async def api_bootstrap(request: web.Request) -> web.Response:
             "auto": await actions.confirms_itself(ctx.db, s),   # новые записи подтверждаются сами
         },
         "unread": await _unread(ctx, "master") if ctx.can_master else 0,
+        "support": await ctx.db.support_unseen(ctx.uid),       # новые ответы поддержки
         "unread_mine": await _unread(ctx, "client"),           # что мастер написал этому человеку как клиенту
         "services": [
             {"id": x.id, "title": _(x.title), "price": x.price, "duration": x.duration,
@@ -1197,10 +1198,25 @@ async def api_chat_start(request: web.Request) -> web.Response:
     return _json({"id": (await ctx.db.open_chat(ctx.salon.id, booking.user_id, booking.client_name)).id})
 
 
+def _pages(request: web.Request) -> tuple[int, int]:
+    """?after= — только новее, ?before= — только старше этого сообщения."""
+    after, before = (int(raw) if (raw := request.query.get(k) or "0").isdecimal() else 0 for k in ("after", "before"))
+    return after, before
+
+
+def _chat_text(raw: object) -> str:
+    text = chats.clean(raw)
+    if not text:
+        raise ApiError(400, _("Напишите сообщение"))
+    if len(text) > chats.MAX_TEXT:
+        raise ApiError(400, _("Слишком длинный текст"))
+    return text
+
+
 async def api_chat(request: web.Request) -> web.Response:
     """Сообщения: последние, новые (?after=) или более старые (?before=). Всё, что показали, считается прочитанным."""
     ctx, side, chat = _ctx(request), _chat_side(request), await _own_chat(request)
-    after, before = (int(request.query.get(k) or 0) if (request.query.get(k) or "0").isdigit() else 0 for k in ("after", "before"))
+    after, before = _pages(request)
     data = await _chat_json(ctx, side, chat, after, before)
     if chat and not before:
         await request.app[CHATS].seen(chat, side, max([chat.of(side, "read"), *(m["id"] for m in data["messages"])]))
@@ -1209,12 +1225,7 @@ async def api_chat(request: web.Request) -> web.Response:
 
 async def api_chat_send(request: web.Request) -> web.Response:
     ctx, side, chat = _ctx(request), _chat_side(request), await _own_chat(request)
-    raw = (await _body(request)).get("text")
-    text = chats.clean(raw)
-    if not text:
-        raise ApiError(400, _("Напишите сообщение"))
-    if len(text) > chats.MAX_TEXT:
-        raise ApiError(400, _("Слишком длинный текст"))
+    text = _chat_text((await _body(request)).get("text"))
     if chat is None:
         profile = await ctx.db.get_user(ctx.uid)
         await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
@@ -1229,6 +1240,44 @@ async def api_chat_send(request: web.Request) -> web.Response:
             "often": _("Слишком много сообщений подряд. Подождите минуту."),
         }[e.reason], e.reason) from None
     return _json({"id": chat.id, "message": {"id": message_id, "mine": True, "text": text, "at": int(time.time())}})
+
+
+async def api_support(request: web.Request) -> web.Response:
+    """Переписка с поддержкой — в том же виде, что и чат с мастером."""
+    ctx = _ctx(request)
+    after, before = _pages(request)
+    found = await ctx.db.support_messages(ctx.uid, after, before, chats.PAGE + 1)
+    if not before:
+        await ctx.db.support_seen(ctx.uid)
+    return _json({
+        "id": 0, "name": _("Поддержка"), "block": False, "refused": False, "muted": False,
+        "messages": [{"id": m.id, "mine": m.side == "user", "text": m.text, "at": _at(m.created_at)} for m in found[-chats.PAGE:]],
+        "more": not after and len(found) > chats.PAGE, "read": await ctx.db.support_read(ctx.uid),
+    })
+
+
+async def api_support_send(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    text = _chat_text((await _body(request)).get("text"))
+    await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
+    user = User(id=ctx.uid, is_bot=False, first_name=ctx.full_name or ctx.first_name, username=ctx.username)
+    try:
+        _ticket, message_id = await support.ask(ctx.bot, ctx.db, ctx.settings, user, text)
+    except support.TooOften:
+        raise ApiError(429, _("Слишком много сообщений подряд. Подождите несколько минут."), "often") from None
+    except support.Nowhere:
+        raise ApiError(503, _("Сейчас отправить не получилось. Попробуйте чуть позже.")) from None
+    return _json({"message": {"id": message_id, "mine": True, "text": text, "at": int(time.time())}})
+
+
+async def api_terms(request: web.Request) -> web.Response:
+    return _json({"html": legal.body(_ctx(request).settings)})
+
+
+async def terms_page(request: web.Request) -> web.Response:
+    """Условия в браузере: ссылка для профиля бота, открывается без Telegram."""
+    lang = request.query.get("lang") or lang_from_code(request.headers.get("Accept-Language"))
+    return web.Response(text=legal.page(request.app[SETTINGS], lang if lang in LANGS else DEFAULT_LANG), content_type="text/html", headers=NO_CACHE)
 
 
 async def api_chat_update(request: web.Request) -> web.Response:
@@ -1338,6 +1387,7 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r = app.router
     r.add_get("/", index)
     r.add_get("/health", health)
+    r.add_get("/terms", terms_page)
     r.add_static("/static", WEBAPP_DIR, append_version=False)
     r.add_get(r"/story/{name:[\w-]+}.jpg", story_file)
     r.add_get("/api/bootstrap", api_bootstrap)
@@ -1386,6 +1436,9 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_put(r"/api/chats/{id:\d+}", master_only(api_chat_update))
     r.add_delete(r"/api/chats/{id:\d+}", master_only(api_chat_delete))
     r.add_post(r"/api/chat-open/{id:\d+}", api_chat_open)
+    r.add_get("/api/support", api_support)
+    r.add_post("/api/support", api_support_send)
+    r.add_get("/api/terms", api_terms)
     # мастер
     r.add_get("/api/days", master_only(api_days))
     r.add_get("/api/week", master_only(api_week))

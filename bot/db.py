@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import aiosqlite
 
-from .utils import overlaps, start_dt, utc_ago_iso, utc_now_iso
+from .utils import client_key, overlaps, start_dt, utc_ago_iso, utc_now_iso
 from .i18n import _
 
 ACTIVE = ("pending", "confirmed")
@@ -261,6 +261,33 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_chat_messages ON chat_messages(chat_id, id);
+-- поддержка (bot/support.py): вопрос с номером, сообщения человека и ответы. Пока answered=0, новые сообщения
+-- этого человека дополняют тот же вопрос
+CREATE TABLE IF NOT EXISTS support_tickets (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    answered   INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_support_tickets ON support_tickets(user_id, answered);
+CREATE TABLE IF NOT EXISTS support_messages (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id  INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,             -- чья это переписка
+    side       TEXT NOT NULL,                -- user — спросил человек, team — ответили мы
+    text       TEXT NOT NULL,
+    seen       INTEGER NOT NULL DEFAULT 0,   -- ответ открывали в приложении
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_support_messages ON support_messages(user_id, id);
+-- сообщения бота, на которые можно ответить: card — вопрос в группе, ask — «напишите ответ», user — ответ у человека
+CREATE TABLE IF NOT EXISTS support_cards (
+    chat_id    INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    ticket_id  INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+);
 -- кошка, которую выбрал мастер: её видят и клиенты (пусто — белая)
 CREATE TABLE IF NOT EXISTS salon_looks (
     salon_id INTEGER PRIMARY KEY,
@@ -502,6 +529,16 @@ class ChatMessage:
     id: int
     side: str
     text: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class Ticket:
+    """Вопрос в поддержку."""
+
+    id: int
+    user_id: int
+    answered: int
     created_at: str
 
 
@@ -1517,6 +1554,144 @@ class Database:
         await self.conn.execute(
             "DELETE FROM chat_messages WHERE chat_id=? AND id<=(SELECT MIN(client_gone, master_gone) FROM chats WHERE id=?)",
             (chat_id, chat_id))
+
+    # ── поддержка ────────────────────────────────────────────────────────
+
+    async def ticket(self, ticket_id: int) -> Ticket | None:
+        async with self.conn.execute("SELECT * FROM support_tickets WHERE id=?", (ticket_id,)) as cur:
+            row = await cur.fetchone()
+        return Ticket(**dict(row)) if row else None
+
+    async def open_ticket(self, user_id: int) -> tuple[Ticket, bool]:
+        """Вопрос, на который ещё не ответили, или новый. Второе значение — новый ли."""
+        cur = await self.conn.execute(
+            "INSERT INTO support_tickets(user_id, created_at) SELECT ?, ?"
+            " WHERE NOT EXISTS (SELECT 1 FROM support_tickets WHERE user_id=? AND answered=0)", (user_id, utc_now_iso(), user_id))
+        if cur.rowcount > 0:
+            return await self.ticket(int(cur.lastrowid)), True
+        async with self.conn.execute("SELECT id FROM support_tickets WHERE user_id=? AND answered=0 ORDER BY id DESC", (user_id,)) as cur:
+            return await self.ticket((await cur.fetchone())[0]), False
+
+    async def set_answered(self, ticket_id: int) -> None:
+        await self.conn.execute("UPDATE support_tickets SET answered=1 WHERE id=?", (ticket_id,))
+
+    async def add_support_message(self, ticket_id: int, user_id: int, side: str, text: str) -> int:
+        cur = await self.conn.execute("INSERT INTO support_messages(ticket_id, user_id, side, text, created_at) VALUES (?, ?, ?, ?, ?)",
+                                      (ticket_id, user_id, side, text, utc_now_iso()))
+        return int(cur.lastrowid)
+
+    async def drop_support_message(self, message_id: int) -> None:
+        """Вопрос никому не дошёл: как будто его не было."""
+        await self.conn.execute("DELETE FROM support_messages WHERE id=?", (message_id,))
+        await self.conn.execute("DELETE FROM support_tickets WHERE id NOT IN (SELECT ticket_id FROM support_messages)")
+
+    async def support_messages(self, user_id: int, after: int = 0, before: int = 0, limit: int = 60) -> list[ChatMessage]:
+        async with self.conn.execute(
+            f"SELECT id, side, text, created_at FROM support_messages WHERE user_id=? AND id>? {'AND id<?' if before else ''}"
+            " ORDER BY id DESC LIMIT ?", (user_id, after, *([before] if before else []), limit)) as cur:
+            rows = await cur.fetchall()
+        return [ChatMessage(*row) for row in reversed(rows)]
+
+    async def support_read(self, user_id: int) -> int:
+        """До какого своего сообщения человеку уже ответили."""
+        async with self.conn.execute(
+            "SELECT MAX(m.id) FROM support_messages m JOIN support_tickets q ON q.id=m.ticket_id"
+            " WHERE m.user_id=? AND m.side='user' AND q.answered=1", (user_id,)) as cur:
+            return (await cur.fetchone())[0] or 0
+
+    async def support_unseen(self, user_id: int) -> int:
+        async with self.conn.execute("SELECT COUNT(*) FROM support_messages WHERE user_id=? AND side='team' AND seen=0", (user_id,)) as cur:
+            return (await cur.fetchone())[0]
+
+    async def support_seen(self, user_id: int) -> None:
+        await self.conn.execute("UPDATE support_messages SET seen=1 WHERE user_id=? AND side='team' AND seen=0", (user_id,))
+
+    async def support_sent_since(self, user_id: int, since: str) -> int:
+        async with self.conn.execute("SELECT COUNT(*) FROM support_messages WHERE user_id=? AND side='user' AND created_at>=?",
+                                     (user_id, since)) as cur:
+            return (await cur.fetchone())[0]
+
+    async def add_support_card(self, chat_id: int, message_id: int, ticket_id: int, kind: str) -> None:
+        await self.conn.execute("INSERT OR REPLACE INTO support_cards(chat_id, message_id, ticket_id, kind) VALUES (?, ?, ?, ?)",
+                                (chat_id, message_id, ticket_id, kind))
+
+    async def support_card(self, chat_id: int, message_id: int) -> tuple[int, str] | None:
+        async with self.conn.execute("SELECT ticket_id, kind FROM support_cards WHERE chat_id=? AND message_id=?", (chat_id, message_id)) as cur:
+            row = await cur.fetchone()
+        return (row[0], row[1]) if row else None
+
+    async def support_cards(self, ticket_id: int, kind: str) -> list[tuple[int, int]]:
+        async with self.conn.execute("SELECT chat_id, message_id FROM support_cards WHERE ticket_id=? AND kind=?", (ticket_id, kind)) as cur:
+            return [(row[0], row[1]) for row in await cur.fetchall()]
+
+    # ── удаление данных по просьбе человека ──────────────────────────────
+
+    async def _cabinets_ever(self, user_id: int) -> list[Account]:
+        """Кабинеты человека вместе с теми, что он убрал: данные убранных тоже лежат в базе."""
+        closed = ("m.user_id=-m.id AND (SELECT k.from_user FROM key_moves k WHERE k.salon_id=m.id ORDER BY k.id DESC LIMIT 1)=?")
+        return await self._accounts(f"WHERE m.user_id=? OR ({closed}) ORDER BY m.id", (user_id, user_id))
+
+    async def person_summary(self, user_id: int) -> dict:
+        """Что есть у человека: visits — его записи как клиента, ahead — из них впереди, cabinets — его кабинеты,
+        clients_ahead — будущие записи клиентов в этих кабинетах."""
+        own, today = await self._cabinets_ever(user_id), utc_now_iso()[:10]
+        marks = ",".join(str(int(a.id)) for a in own) or "-1"
+        live = "status IN ('pending','confirmed') AND day>=?"
+        async with self.conn.execute(
+            f"""SELECT (SELECT COUNT(*) FROM bookings WHERE user_id=?), (SELECT COUNT(*) FROM bookings WHERE user_id=? AND {live}),
+                       (SELECT COUNT(*) FROM bookings WHERE salon_id IN ({marks}) AND {live}),
+                       (SELECT COUNT(*) FROM users WHERE user_id=?) + (SELECT COUNT(*) FROM support_tickets WHERE user_id=?)""",
+            (user_id, user_id, today, today, user_id, user_id)) as cur:
+            visits, ahead, clients_ahead, known = await cur.fetchone()
+        return {"visits": visits, "ahead": ahead, "clients_ahead": clients_ahead, "cabinets": own, "known": bool(known or visits or own)}
+
+    async def forget_person(self, user_id: int) -> None:
+        """Стирает всё о человеке: его кабинеты целиком, а его записи у других мастеров остаются без имени и телефона."""
+        async with self._booking_lock:
+            uid = int(user_id)
+            salons = [a.id for a in await self._cabinets_ever(uid)]
+            async with self.conn.execute("SELECT id, user_id, salon_id, client_name, phone FROM bookings") as cur:
+                rows = await cur.fetchall()
+            own = {(r["salon_id"], client_key(r["client_name"], r["phone"])) for r in rows if r["user_id"] == uid}
+            # те же мастера могли записать его и вручную, на тот же телефон
+            visits = [r["id"] for r in rows if r["user_id"] == uid
+                      or (r["user_id"] == 0 and (r["salon_id"], client_key(r["client_name"], r["phone"])) in own)]
+            async with self.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'") as cur:
+                tables = [row[0] for row in await cur.fetchall()]
+            columns = {}
+            for table in tables:
+                async with self.conn.execute(f"PRAGMA table_info({table})") as cur:
+                    columns[table] = {row[1] for row in await cur.fetchall()}
+
+            def wipe(column: str, values: str, keep: tuple[str, ...] = ()) -> str:
+                return "".join(f"DELETE FROM {name} WHERE {column} IN ({values});" for name in tables
+                               if column in columns[name] and name not in keep)
+
+            script = ""
+            if salons:   # payments не трогаем: сведения об оплате нужны для учёта, имени и телефона там нет
+                ids = ",".join(map(str, salons))
+                script += wipe("booking_id", f"SELECT id FROM bookings WHERE salon_id IN ({ids})")
+                script += f"DELETE FROM chat_messages WHERE chat_id IN (SELECT id FROM chats WHERE salon_id IN ({ids}));"
+                script += f"UPDATE users SET salon_id=0 WHERE salon_id IN ({ids}); DELETE FROM masters WHERE id IN ({ids});"
+                script += wipe("owner_id", ",".join(str(-i) for i in salons)) + wipe("salon_id", ids, keep=("users", "payments"))
+            for salon_id, client in own:
+                key = client.replace("'", "''")
+                script += (f"DELETE FROM client_notes WHERE owner_id={-salon_id} AND client='{key}';"
+                           f"DELETE FROM known_clients WHERE salon_id={salon_id} AND client='{key}';")
+            if visits:   # номер в имени — чтобы у мастера разные люди не слились в одного клиента
+                ids = ",".join(map(str, visits))
+                script += f"""
+                    UPDATE reviews SET user_id=0, client_name='Клиент', text=NULL WHERE booking_id IN ({ids});
+                    UPDATE bookings SET user_id=0, username=NULL, phone='', client_name='Клиент {min(visits)}' WHERE id IN ({ids});
+                """
+            script += f"""
+                DELETE FROM chat_messages WHERE chat_id IN (SELECT id FROM chats WHERE user_id={uid});
+                DELETE FROM support_cards WHERE ticket_id IN (SELECT id FROM support_tickets WHERE user_id={uid});
+                UPDATE key_moves SET from_user=0 WHERE from_user={uid};
+                UPDATE key_moves SET to_user=0 WHERE to_user={uid};
+            """
+            script += wipe("user_id", str(uid), keep=("bookings", "payments", "masters")) + wipe("owner_id", str(uid))
+            await self._script(script)
 
     # ── лист ожидания ────────────────────────────────────────────────────
 

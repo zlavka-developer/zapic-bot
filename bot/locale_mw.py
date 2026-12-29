@@ -39,9 +39,12 @@ async def detect_lang(db: Database, user_id: int, code: str | None = None) -> tu
 class LocaleMiddleware(BaseMiddleware):
     async def __call__(self, handler, event: TelegramObject, data: dict[str, Any]) -> Any:
         user: User | None = data.get("event_from_user")
+        chat = data.get("event_chat")
         lang = None
         changed = False
-        if user is not None:
+        if user is not None and chat is not None and chat.type != "private":   # группа поддержки: о её участниках ничего не запоминаем
+            lang = await user_lang(data["db"], user.id)
+        elif user is not None:
             db: Database = data["db"]
             lang, changed = await detect_lang(db, user.id, user.language_code)
             data["settings"], data["salon"] = await place_for(db, data["settings"], data["salon"], user.id)

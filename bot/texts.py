@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 from .db import Account, Booking, Copy, Review, Wait
 from .emoji import E, by_name
-from .i18n import _, get_lang, plural, tr_title
+from .i18n import DEFAULT_LANG, LANG_NAMES, _, get_lang, plural, tr_title
 from .paws import Paws
 from .prepay import split_number
 from .salon import Combo, Salon, Service
@@ -953,13 +953,122 @@ def restored(info: Copy) -> str:
     return f"{E.check_circle} <b>" + _("Данные вернулись") + f"</b>\n\n" + _copy_line(info)
 
 
-def pay_support() -> str:
+# ── поддержка ────────────────────────────────────────────────────────────
+
+
+def _person_link(user_id: int, name: str) -> str:
+    return f'<a href="tg://user?id={user_id}">{esc(name) or user_id}</a>'
+
+
+def support_start() -> str:
     return (
-        f"{E.wallet} <b>" + _("Вопросы по оплате") + "</b>\n\n"
-        + _("Напишите сюда, что случилось, одним сообщением после команды: /paysupport и текст. "
-            "Владелец бота ответит вам в Telegram.")
+        f"{E.chat_ok} <b>" + _("Поддержка Zabook") + "</b>\n\n"
+        + _("Напишите, что случилось, следующим сообщением. Можно с фото или скриншотом. Ответ придёт сюда.") + "\n\n"
+        + _("Передумали: /cancel")
     )
 
 
-def pay_support_sent() -> str:
-    return f"{E.check_circle} " + _("Сообщение отправлено. Вам ответят в Telegram.")
+def support_sent(ticket_id: int) -> str:
+    return (
+        f"{E.check_circle} " + _("Вопрос №{id} отправлен. Ответ придёт сюда.", id=ticket_id) + "\n\n"
+        + _("Хотите что-то добавить? Ответьте на это сообщение.")
+    )
+
+
+def support_answer(ticket_id: int, answer: str) -> str:
+    """answer — уже готовый HTML; пусто, если следом придёт файл."""
+    return (
+        f"{E.chat_ok} <b>" + _("Ответ поддержки") + "</b> · " + _("вопрос №{id}", id=ticket_id) + "\n\n"
+        + (answer + "\n\n" if answer else "") + "<i>" + _("Есть ещё вопрос? Ответьте на это сообщение.") + "</i>"
+    )
+
+
+def support_cancelled() -> str:
+    return _("Хорошо, ничего не отправляю.")
+
+
+def support_often() -> str:
+    return f"{E.pending} " + _("Слишком много сообщений подряд. Подождите несколько минут.")
+
+
+def support_nowhere() -> str:
+    return f"{E.warning} " + _("Сейчас отправить не получилось. Попробуйте чуть позже.")
+
+
+def support_too_long(limit: int) -> str:
+    return f"{E.warning} " + _("Слишком длинно: в одном сообщении помещается {n} знаков. Разделите на два.", n=limit)
+
+
+def support_card(ticket_id: int, is_new: bool, user, lang: str, own: list[Account], place: Account | None, text: str) -> str:
+    """Вопрос в группе поддержки. own — кабинеты человека, place — мастер, которого он открыл как клиент."""
+    head = _("Вопрос №{id}", id=ticket_id) if is_new else _("Вопрос №{id} — дополнение", id=ticket_id)
+    if own:
+        who = f"{E.briefcase} " + _("Мастер") + ": " + ", ".join(f"{esc(a.name)} (№{a.id})" for a in own)
+    else:
+        who = f"{E.smile} " + _("Клиент") + (" · " + _("открыт мастер {name}", name=esc(place.name)) if place else "")
+    return (
+        f"{E.chat_ok} <b>{head}</b>\n"
+        f"{E.person} {_person_link(user.id, user.full_name)}" + (f" @{esc(user.username)}" if user.username else "")
+        + f" (<code>{user.id}</code>)" + (f" · {LANG_NAMES[lang]}" if lang != DEFAULT_LANG else "") + f"\n{who}\n\n"
+        f"<blockquote>{esc(text)}</blockquote>"
+    )
+
+
+def support_prompt(ticket_id: int, user) -> str:
+    return (
+        f"{E.edit} " + _("{name}, напишите ответ на вопрос №{id} следующим сообщением здесь. Он сразу уйдёт человеку, можно с фото.",
+                         name=_person_link(user.id, user.first_name), id=ticket_id) + "\n"
+        + _("Передумали: /cancel")
+    )
+
+
+def support_answered(ticket_id: int, delivered: bool) -> str:
+    if delivered:
+        return f"{E.check_circle} " + _("Ответ на вопрос №{id} отправлен.", id=ticket_id)
+    return f"{E.warning} " + _("Бот не может написать этому человеку. Ответ на вопрос №{id} он увидит в приложении: «Настройки» → «Поддержка».",
+                               id=ticket_id)
+
+
+def support_connected() -> str:
+    return f"{E.check_circle} " + _("Поддержка подключена. Вопросы из @ZabookBot будут приходить сюда.")
+
+
+def terms_intro() -> str:
+    return (
+        f"{E.book} <b>" + _("Условия и конфиденциальность") + "</b>\n\n"
+        + _("Какие данные хранит Zabook, кто их видит и как их удалить.")
+    )
+
+
+# ── удаление данных по просьбе ───────────────────────────────────────────
+
+
+def forget_usage() -> str:
+    return _("Напишите ID человека, например: /forget 123456789. ID есть в каждом вопросе в поддержку.")
+
+
+def forget_unknown() -> str:
+    return _("О таком человеке в боте ничего нет.")
+
+
+def forget_wait(ahead: int) -> str:
+    return f"{E.warning} " + _("Сначала пусть отменит свои будущие записи: {n}. Иначе мастер будет ждать.", n=ahead)
+
+
+def forget_ask(user_id: int, name: str, info: dict) -> str:
+    lines = [_("Записей: {n}. Они останутся у мастеров без имени и телефона.", n=info["visits"])] if info["visits"] else []
+    if info["cabinets"]:
+        lines.append(_("Кабинеты удалятся целиком: {names}.", names=", ".join(f"{esc(a.name)} (№{a.id})" for a in info["cabinets"])))
+    if info["clients_ahead"]:
+        lines.append(f"{E.warning} " + _("В них ещё есть будущие записи: {n}. Клиентов бот не предупредит.", n=info["clients_ahead"]))
+    return (
+        f"{E.trash} <b>" + _("Удалить всё о человеке?") + f"</b>\n\n{_person_link(user_id, name)} (<code>{user_id}</code>)\n"
+        + "\n".join(lines) + "\n\n" + _("Вернуть будет нельзя, только из ночной копии.")
+    )
+
+
+def forgotten(user_id: int) -> str:
+    return (
+        f"{E.check_circle} " + _("Данные {id} удалены.", id=f"<code>{user_id}</code>") + "\n\n"
+        + _("В старых ночных копиях они ещё есть. Лишние файлы с копиями сотрите в этом чате сами.")
+    )

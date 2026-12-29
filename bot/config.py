@@ -64,6 +64,8 @@ class Settings:
     subscription_stars: int = 0         # оплата в Telegram Stars; 0 — выключена, продлевает владелец бота
     subscription_stars_later: int = 0   # цена после акции: больше нынешней — мастер видит, что сейчас стартовая
     backup_password: str = field(default="", repr=False)   # пароль ночной копии данных; пусто — копий нет
+    support_chat: int = 0               # группа, куда приходят вопросы в поддержку; 0 — в личку владельцу
+    support_topic: int = 0              # тема в этой группе; 0 — общий чат
     # Чья запись открыта. Заполняет bot/places.py: у аккаунта мастера свои настройки, где он — единственный мастер
     salon_id: int = 0                   # 0 — салон из bot/salon.py
     own_salon_id: int = 0               # свой аккаунт человека, который сейчас пользуется ботом
@@ -113,6 +115,14 @@ class Settings:
         if not self.webapp_url or not self.accounts:
             return None
         return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}enter=1"
+
+    def support_link(self) -> str | None:
+        """Адрес мини-приложения сразу на переписке с поддержкой."""
+        return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}support=1" if self.webapp_url else None
+
+    def terms_link(self) -> str | None:
+        """Условия и конфиденциальность: обычная страница, откроется и без Telegram."""
+        return f"{self.webapp_url.split('?')[0].rstrip('/')}/terms" if self.webapp_url else None
 
     def subscription_link(self) -> str | None:
         """Адрес мини-приложения сразу на подписке в своём кабинете."""
@@ -165,4 +175,6 @@ def get_settings() -> Settings:
         subscription_stars=_int("SUBSCRIPTION_STARS", 0),
         subscription_stars_later=_int("SUBSCRIPTION_STARS_LATER", 0),
         backup_password=os.getenv("BACKUP_PASSWORD", "").strip(),
+        support_chat=_int("SUPPORT_CHAT", 0),
+        support_topic=_int("SUPPORT_TOPIC", 0),
     )

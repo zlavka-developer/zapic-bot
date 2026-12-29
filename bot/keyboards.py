@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import (
+    ForceReply,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
@@ -18,7 +19,7 @@ from .config import Settings
 from .db import Booking
 from .emoji import PE, E, by_name, runtime
 from .salon import Salon
-from .i18n import LANG_NAMES, LANGS, _, plural
+from .i18n import LANG_NAMES, LANGS, _, get_lang, plural
 from .utils import cap, day_button_label, fmt_date_short, fmt_price, hm, wd_short
 
 # ── callback-данные ──────────────────────────────────────────────────────
@@ -137,6 +138,18 @@ class Adm(CallbackData, prefix="adm"):
     id: int = 0
 
 
+class Sup(CallbackData, prefix="sup"):
+    """Поддержка: ответить на вопрос."""
+
+    id: int
+
+
+class Forget(CallbackData, prefix="fgt"):
+    """Владелец бота: стереть данные человека по его просьбе."""
+
+    id: int
+
+
 class Cfg(CallbackData, prefix="cfg"):
     """Настройки: язык и часовой пояс."""
 
@@ -252,6 +265,31 @@ def chat_kb(settings: Settings, role: str, chat_id: int) -> InlineKeyboardMarkup
     """Под новым сообщением: приложение сразу на этой переписке."""
     url = settings.chat_link(role, chat_id)
     return kb([ib(_("Ответить"), E.chat_ok, web_app=url, style="primary")]) if url else None
+
+
+def support_card_kb(ticket_id: int, answered: bool = False) -> InlineKeyboardMarkup:
+    """Под вопросом в группе поддержки."""
+    if answered:
+        return kb([ib(_("Отвечено · написать ещё"), E.check, cb=Sup(id=ticket_id))])
+    return kb([ib(_("Ответить"), E.edit, cb=Sup(id=ticket_id), style="primary")])
+
+
+def support_force_reply() -> ForceReply:
+    return ForceReply(selective=True, input_field_placeholder=_("Ваш ответ"))
+
+
+def support_kb(settings: Settings) -> InlineKeyboardMarkup | None:
+    url = settings.root.support_link()
+    return kb([ib(_("Открыть переписку"), E.chat_ok, web_app=url)]) if url else None
+
+
+def terms_kb(settings: Settings) -> InlineKeyboardMarkup | None:
+    url = settings.root.terms_link()
+    return kb([ib(_("Прочитать"), E.book, url=f"{url}?lang={get_lang()}")]) if url else None
+
+
+def forget_kb(user_id: int) -> InlineKeyboardMarkup:
+    return kb([ib(_("Удалить навсегда"), E.trash, cb=Forget(id=user_id), style="danger")])
 
 
 def admin_account_kb(salon_id: int) -> InlineKeyboardMarkup:

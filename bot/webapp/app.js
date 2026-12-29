@@ -689,6 +689,7 @@
       <p class="fine center">${t('Первые {days} бесплатно.', { days: plural(b.trial_days, t('день|дня|дней')) })}</p>
       <button class="quiet" data-act="enter">${icon('key', 'ic-sm')}${t('Уже есть кабинет? Войти по ключу')}</button>
       ${langSwitch()}
+      <p class="fine center"><button data-act="support">${t('Поддержка')}</button> · ${termsLink(t('Условия'))}</p>
     </section>`;
   }
 
@@ -1838,17 +1839,17 @@
     btn.classList.remove('loading');
   }
 
-  function openChat(id = 0, name = '') {
+  function openChat(id = 0, name = '', help = false) {
     if (chat) return;
     haptic.tap();
     const c = {
-      path: id ? `/chats/${id}` : '/client/chat', key: `${S.boot.place}/${id}`,
+      help, path: help ? '/support' : id ? `/chats/${id}` : '/client/chat', key: help ? 'support' : `${S.boot.place}/${id}`,
       name: name || S.boot.salon.name, list: [], out: [], read: 0, foot: '', sending: Promise.resolve(),
     };
     c.sheet = openSheet({ title: '', body: '<div class="msgs" role="log"></div>', onClose: () => shutChat(c) });
     c.body = $('.sheet-body', c.sheet.el);
     c.sheet.el.classList.add('chat');
-    $('.sheet-head', c.sheet.el).insertAdjacentHTML('afterbegin',
+    if (!help) $('.sheet-head', c.sheet.el).insertAdjacentHTML('afterbegin',
       `<button class="nav-btn round sheet-close chat-more" data-act="chat-menu" aria-label="${t('Настройки чата')}">${icon('dots')}</button>`);
     c.body.addEventListener('scroll', () => { if (c.body.scrollTop < 80) chatOlder(c); }, { passive: true });
     chat = c;
@@ -1857,9 +1858,17 @@
     chatPull(c);
   }
 
+  // поддержка — такая же переписка, только без настроек чата: отвечает не мастер, а команда Zabook
+  const openSupport = () => openChat(0, t('Поддержка'), true);
+
   function shutChat(c) {
     chat = null;
     clearInterval(c.timer);
+    if (c.help) {
+      S.boot.support = 0;
+      $$('[data-act="support"] .count').forEach((el) => { el.hidden = true; });
+      return;
+    }
     if (S.mode === 'master') {
       if (S.clients) loadClients().then(() => { renderTabbar(); if (S.tab === 'clients' && !stack.length) render(); }).catch(() => {});
     } else checkUnread();
@@ -1924,8 +1933,10 @@
       const mark = !m.mine ? '' : m.fail ? `<span class="msg-fail">!</span>` : icon(!m.id ? 'clock' : m.id <= c.read ? 'seen2' : 'seen1', 'ic-xs');
       return `${head}<div class="msg ${m.mine ? 'mine' : ''} ${next ? 'next' : ''}" ${m.fail ? `data-act="chat-retry" data-n="${m.n}"` : ''}>${chatText(m.text)}<span class="msg-at">${m.fail ? t('Не отправлено') : localTime(m.at)}${mark}</span></div>`;
     }).join('');
-    const html = rows || (c.ready && !c.block && !c.refused ? `<div class="chat-empty">${emptyState('cat', c.path === '/client/chat' ? t('Напишите мастеру') : t('Напишите клиенту'),
-      c.path === '/client/chat' ? t('Можно спросить о времени, цене или услуге.') : t('Клиент получит сообщение от бота и ответит здесь.'))}</div>` : '');
+    const hint = () => (c.help ? [t('Что случилось?'), t('Ответ придёт сюда и в чат с ботом. Скриншот пришлите боту командой /support.')]
+      : c.path === '/client/chat' ? [t('Напишите мастеру'), t('Можно спросить о времени, цене или услуге.')]
+        : [t('Напишите клиенту'), t('Клиент получит сообщение от бота и ответит здесь.')]);
+    const html = rows || (c.ready && !c.block && !c.refused ? `<div class="chat-empty">${emptyState('cat', ...hint())}</div>` : '');
     if (html !== c.html) {
       const low = chatIsLow(c);
       c.html = html;
@@ -2576,7 +2587,7 @@
     return `<div class="group fields">
         <input class="field" id="cl-name" placeholder="${t('Имя')}" autocomplete="given-name" maxlength="40" value="${esc(p.name || S.boot.user.first_name || '')}">
         <input class="field" id="cl-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" placeholder="${t('Телефон')}" value="${esc(p.phone || '')}">
-      </div>`;
+      </div>${canCall() ? '' : `<p class="fine">${t('Имя и телефон увидит мастер. Записываясь, вы принимаете {terms}.', { terms: termsLink(t('условия')) })}</p>`}`;
   };
   // номер уже знаем: спрашиваем, записать ли на него
   const knownContact = () => `<div class="sec-title">${t('Записать вас на этот номер?')}</div>
@@ -2817,8 +2828,18 @@
           <span class="chev">${icon('chevron', 'ic-sm')}</span></label></div>
         <p class="fine">${t('По этому времени работают график и напоминания клиентам.')}</p>`;
     }
+    html += `<div class="sec-title">${t('Помощь')}</div><div class="group">
+        <button class="row" data-act="support"><div class="row-main"><div class="row-title">${t('Написать в поддержку')}</div></div>${b.support ? `<b class="count">${b.support}</b>` : ''}<span class="chev">${icon('chevron', 'ic-sm')}</span></button>
+        <button class="row" data-act="terms"><div class="row-main"><div class="row-title">${t('Условия и конфиденциальность')}</div></div><span class="chev">${icon('chevron', 'ic-sm')}</span></button></div>`;
     if (S.mode === 'master' && b.account && cabinets().length) html += `<div class="group own"><button class="row" data-act="cabinet-close"><div class="row-title red">${t('Убрать этот кабинет')}</div></button></div>`;
     return html;
+  }
+
+  const termsLink = (text) => `<button data-act="terms">${text}</button>`;
+  async function openTerms() {
+    haptic.tap();
+    const sheet = openSheet({ title: t('Условия'), body: '<div class="legal"></div>' });
+    try { $('.legal', sheet.el).innerHTML = (await api('/terms')).html; } catch (e) { sheet.close(); handleError(e); }
   }
 
   // вид: у кого какой телефон, тому такие меню и кнопки и привычны. Сам включается по телефону
@@ -3804,7 +3825,8 @@
   function wizCat() {
     return `${catPicker()}<p class="fine">${t('Передумаете — поменяйте в настройках.')}</p>
       ${W.more ? `<p class="fine">${t('Подписка одна на все кабинеты, за новый платить не нужно.')}</p>`
-    : `<p class="fine">${t('Первые {days} бесплатно, потом {price} за 30 дней. Сами деньги не спишутся.', { days: plural(W.form.trial_days, t('день|дня|дней')), price: esc(W.form.price) })}</p>${promoNote(W.form.later_price)}`}`;
+    : `<p class="fine">${t('Первые {days} бесплатно, потом {price} за 30 дней. Сами деньги не спишутся.', { days: plural(W.form.trial_days, t('день|дня|дней')), price: esc(W.form.price) })}</p>${promoNote(W.form.later_price)}
+      <p class="fine">${t('Создавая кабинет, вы принимаете {terms}.', { terms: termsLink(t('условия')) })}</p>`}`;
   }
 
   function viewWizardDone() {
@@ -3983,6 +4005,8 @@
     'people': (el) => { haptic.select(); S.people = el.dataset.to; render(); if (S.people === 'chats') refreshTab('clients'); },
     'open-chat': (el) => openChat(Number(el.dataset.id || 0), el.dataset.name),
     'write-client': (el) => writeToClient(el),
+    'support': () => openSupport(),
+    'terms': () => openTerms(),
     'chat-send': () => chatSend(),
     'chat-retry': (el) => chatRetry(Number(el.dataset.n)),
     'chat-link': (el) => openLink(el.dataset.url),
@@ -4141,6 +4165,7 @@
       openCabinet('subscription');
     }
     if (found && S.mode) openChat(S.mode === 'master' ? talk : 0);
+    if (query.get('support')) openSupport();   // кнопка «Открыть переписку» под ответом поддержки
     if (query.get('enter') && canSignUp()) openEnter();   // кнопка «Войти по ключу» в чате
 
     // свежие данные, когда человек возвращается в приложение, и раз в минуту

@@ -50,6 +50,8 @@ def commands() -> list[BotCommand]:
         BotCommand(command="master", description=_("Панель мастера")),
         BotCommand(command="role", description=_("Сменить роль: клиент или мастер")),
         BotCommand(command="settings", description=_("Настройки: язык и часовой пояс")),
+        BotCommand(command="support", description=_("Написать в поддержку")),
+        BotCommand(command="privacy", description=_("Условия и конфиденциальность")),
     ]
 
 

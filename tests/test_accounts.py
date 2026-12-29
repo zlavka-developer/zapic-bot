@@ -546,11 +546,11 @@ async def test_launch_price(env, api):
 
 
 async def test_pay_support(env, client):
+    """Вопрос об оплате уходит в ту же поддержку (tests/test_support.py)."""
     s = env["session"]
-    await client.send("/paysupport")
-    assert "/paysupport" in s.texts_to(42)[-1]
     await client.send("/paysupport списали <b>дважды</b>")
     assert "списали &lt;b&gt;дважды&lt;/b&gt;" in s.texts_to(MASTER_ID)[-1]
+    assert "№1" in s.texts_to(42)[-1]
 
 
 # ── бот только для мастеров (своего салона нет) ──────────────────────────

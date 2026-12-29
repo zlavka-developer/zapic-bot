@@ -20,6 +20,7 @@ from .premium_fallback import PremiumFallbackMiddleware
 from .profile import setup_menu_button, setup_profile
 from .salon import Salon
 from .scheduler import background_loop
+from .support import check as check_support
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +63,7 @@ async def on_startup(bot: Bot, dispatcher: Dispatcher, db: Database, settings: S
     if settings.setup_bot_profile:
         await setup_profile(bot, settings.lobby)
         await setup_menu_button(bot, settings)
+    await check_support(bot, settings)
     dispatcher["bg_task"] = asyncio.create_task(background_loop(bot, db, settings, salon))
 
 

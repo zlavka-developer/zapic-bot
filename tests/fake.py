@@ -10,8 +10,10 @@ from typing import Any, Callable
 from aiogram import Bot, Dispatcher
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import (
+    CopyMessage,
     CreateInvoiceLink,
     EditMessageText,
+    GetChatMember,
     GetMe,
     GetMyDescription,
     GetMyShortDescription,
@@ -24,12 +26,20 @@ from aiogram.types import (
     BotShortDescription,
     CallbackQuery,
     Chat,
+    ChatMemberMember,
+    ChatMemberOwner,
     Contact,
     InlineKeyboardMarkup,
     Message,
+    MessageId,
+    PhotoSize,
     Update,
     User,
 )
+
+
+def chat_of(chat_id: int) -> Chat:
+    return Chat(id=chat_id, type="private") if chat_id > 0 else Chat(id=chat_id, type="supergroup", title="Группа", is_forum=True)
 
 
 class FakeSession(BaseSession):
@@ -38,6 +48,7 @@ class FakeSession(BaseSession):
         self.calls: list[TelegramMethod] = []
         self.chats: dict[int, dict[int, Message]] = defaultdict(dict)  # chat_id -> message_id -> Message
         self._ids = itertools.count(1000)
+        self.group_owners: set[int] = set()   # кто администратор в группах
         self.fail: Callable[[TelegramMethod], Exception | None] | None = None
 
     async def close(self) -> None:  # pragma: no cover
@@ -46,12 +57,14 @@ class FakeSession(BaseSession):
     async def stream_content(self, *a, **kw):  # pragma: no cover
         yield b""
 
-    def _store(self, chat_id: int, message_id: int, text: str | None, markup) -> Message:
+    def _store(self, chat_id: int, message_id: int, text: str | None, markup, thread: int | None = None) -> Message:
         msg = Message(
             message_id=message_id,
             date=datetime.now(),
-            chat=Chat(id=chat_id, type="private"),
+            chat=chat_of(chat_id),
             text=text,
+            message_thread_id=thread,
+            is_topic_message=bool(thread) or None,
             reply_markup=markup if isinstance(markup, InlineKeyboardMarkup) else None,
         )
         self.chats[chat_id][message_id] = msg
@@ -64,7 +77,12 @@ class FakeSession(BaseSession):
                 raise error
         self.calls.append(method)
         if isinstance(method, SendMessage):
-            return self._store(method.chat_id, next(self._ids), method.text, method.reply_markup).as_(bot)
+            return self._store(method.chat_id, next(self._ids), method.text, method.reply_markup, method.message_thread_id).as_(bot)
+        if isinstance(method, CopyMessage):
+            return MessageId(message_id=next(self._ids))
+        if isinstance(method, GetChatMember):
+            member = User(id=method.user_id, is_bot=False, first_name="Кто-то")
+            return ChatMemberOwner(user=member, is_anonymous=False) if method.user_id in self.group_owners else ChatMemberMember(user=member)
         if isinstance(method, EditMessageText):
             return self._store(method.chat_id, method.message_id, method.text, method.reply_markup).as_(bot)
         if isinstance(method, SendVenue):
@@ -107,13 +125,21 @@ class Client:
         self.dp, self.bot, self.session = dp, bot, session
         self.user = User(id=user_id, is_bot=False, first_name=name, username=username, language_code=language_code)
 
-    async def send(self, text: str | None = None, contact_phone: str | None = None) -> None:
+    async def send(self, text: str | None = None, contact_phone: str | None = None, *, chat: int | None = None, thread: int | None = None,
+                   reply_to: Message | None = None, photo: bool = False, album: str | None = None) -> None:
+        """chat и thread — группа и тема (без них — личный чат с ботом); photo — text станет подписью к фото."""
         msg = Message(
             message_id=next(self.session._ids),
             date=datetime.now(),
-            chat=Chat(id=self.user.id, type="private"),
+            chat=chat_of(chat or self.user.id),
             from_user=self.user,
-            text=text,
+            text=None if photo else text,
+            caption=text if photo else None,
+            photo=[PhotoSize(file_id="p", file_unique_id="p", width=9, height=9)] if photo else None,
+            media_group_id=album,
+            message_thread_id=thread,
+            is_topic_message=bool(thread) or None,
+            reply_to_message=reply_to,
             contact=Contact(phone_number=contact_phone, first_name=self.user.first_name, user_id=self.user.id)
             if contact_phone else None,
         )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from aiogram import F, Router
@@ -18,7 +19,6 @@ from ..db import Database
 from ..emoji import E
 from ..i18n import _
 from ..places import open_account
-from ..ui import safe_send, speaking_to
 from ..utils import esc
 
 router = Router(name="accounts")
@@ -106,6 +106,33 @@ async def on_extend(cb: CallbackQuery, callback_data: K.Adm, db: Database, setti
     await cb.answer(f"{account.name}: " + T.subscription_state(A.subscription(place, account)), show_alert=True)
 
 
+@router.message(Command("forget"))
+async def cmd_forget(message: Message, command: CommandObject, db: Database, settings: Settings) -> None:
+    """Человек попросил удалить свои данные: сначала показываем, что пропадёт."""
+    if not settings.root.is_admin(message.from_user.id):
+        return await message.answer(_("Команда доступна только владельцу бота."))
+    raw = (command.args or "").strip()
+    if not re.fullmatch(r"\d{1,15}", raw):
+        return await message.answer(T.forget_usage())
+    info, person = await db.person_summary(int(raw)), await db.get_user(int(raw))
+    if not info["known"]:
+        return await message.answer(T.forget_unknown())
+    if info["ahead"]:
+        return await message.answer(T.forget_wait(info["ahead"]))
+    await message.answer(T.forget_ask(int(raw), person.name or person.full_name or raw if person else raw, info), reply_markup=K.forget_kb(int(raw)))
+
+
+@router.callback_query(K.Forget.filter())
+async def on_forget(cb: CallbackQuery, callback_data: K.Forget, db: Database, settings: Settings) -> None:
+    if not settings.root.is_admin(cb.from_user.id):
+        return await cb.answer(_("Команда доступна только владельцу бота."), show_alert=True)
+    if (await db.person_summary(callback_data.id))["ahead"]:   # успел записаться, пока владелец думал
+        return await cb.answer(_("У человека есть будущие записи."), show_alert=True)
+    await cb.answer()
+    await db.forget_person(callback_data.id)
+    await cb.message.edit_text(T.forgotten(callback_data.id))
+
+
 # ── оплата в Telegram Stars ──────────────────────────────────────────────
 
 
@@ -137,17 +164,3 @@ async def on_paid(message: Message, db: Database, settings: Settings) -> None:
     if await db.add_payment(pay.telegram_payment_charge_id, account.id, message.from_user.id, pay.total_amount,
                             until.isoformat(timespec="seconds")):
         await A.extend(message.bot, db, settings, account, until=until)
-
-
-@router.message(Command("paysupport"))
-async def cmd_pay_support(message: Message, command: CommandObject, db: Database, settings: Settings) -> None:
-    """Вопросы по оплате: Telegram требует эту команду от ботов, которые берут деньги."""
-    text = (command.args or "").strip()[:1000]
-    if not text:
-        return await message.answer(T.pay_support())
-    user = message.from_user
-    who = f'<a href="tg://user?id={user.id}">{esc(user.full_name)}</a>'
-    for admin_id in sorted(settings.root.admin_ids):
-        async with speaking_to(db, admin_id):
-            await safe_send(message.bot, admin_id, "💳 " + _("Вопрос по оплате от {name}", name=who) + f":\n\n{esc(text)}")
-    await message.answer(T.pay_support_sent())

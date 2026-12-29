@@ -1,0 +1,109 @@
+/* Вид «Андроид»: те же экраны, но меню, кнопки, переключатели и окна — как привыкли на андроиде.
+   Включается сам на андроиде, выбрать можно в «Настройках» (data-ui ставит applyTheme в app.js).
+   Краски --nav, --tonal, --on-tonal, --fill, --outline считает droidColors: они чуть окрашены в выбранный цвет. */
+
+[data-ui="android"] {
+  --radius: 20px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --blur: none;
+  --glass: var(--fill);
+  --glass-edge: none;
+  --line: var(--bg);                       /* между строками списка виден фон страницы */
+  --tabbar-h: 68px;
+  --tabbar-gap: 0px;
+  --bar-space: calc(var(--tabbar-h) + var(--safe-bottom));
+}
+[data-ui="android"][data-scheme="light"] { --text: #1f1f1f; --hint: #55575b; --hint-2: rgba(68, 71, 70, 0.45); }
+[data-ui="android"][data-scheme="dark"] { --text: #e3e3e3; --hint: #b4b6ba; }
+[data-ui="android"] body { font-family: Roboto, "Google Sans Text", system-ui, sans-serif; font-size: 16px; }
+
+/* круг от пальца вместо полупрозрачной кнопки */
+.wave { position: fixed; z-index: 90; overflow: hidden; pointer-events: none; transition: opacity 0.3s; }
+.wave.off { opacity: 0; }
+.wave i { position: absolute; border-radius: 50%; background: currentColor; opacity: 0.14; animation: wave 0.45s cubic-bezier(0.2, 0, 0, 1) both; }
+@keyframes wave { from { transform: scale(0.15); } }
+[data-ui="android"] :is(button, a, .cal-cell, .row-main):active { opacity: 1; }
+[data-ui="android"] :is(button.row, .ev, button.req-head, .dchip .dchip-num):active { background: none; }
+[data-ui="android"] .dchip.sel:active .dchip-num { background: var(--tint); }
+
+/* меню внизу — во всю ширину, у открытой вкладки значок в овале */
+[data-ui="android"] .view::after { display: none; }
+[data-ui="android"] .tabbar {
+  left: 0; right: 0; height: var(--bar-space); padding: 0 max(8px, calc(50% - 260px)) var(--safe-bottom); border-radius: 0; background: var(--nav);
+}
+[data-ui="android"] body.sheet-open .tabbar { opacity: 1; transform: none; }
+[data-ui="android"] .lens { display: none; }
+[data-ui="android"] .tab { gap: 3px; color: var(--hint); font-size: 12px; line-height: 16px; }
+[data-ui="android"] .tab .ic { box-sizing: content-box; width: 24px; height: 24px; padding: 4px 18px; border-radius: 16px; transition: background 0.2s, color 0.2s; }
+[data-ui="android"] .tab.active { color: var(--text); }
+[data-ui="android"] .tab.active .ic { background: var(--tonal); color: var(--on-tonal); }
+[data-ui="android"] .tab.active span { font-weight: 700; }
+[data-ui="android"] .tab .badge { top: 7px; left: calc(50% + 4px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; font-size: 11px; line-height: 16px; }
+
+/* шапка и списки */
+[data-ui="android"] .hero-title { font-size: 30px; line-height: 38px; font-weight: 500; }
+[data-ui="android"] .nav-btn, [data-ui="android"] .nav .nav-btn { box-shadow: none; }
+[data-ui="android"] .sec-title { font-size: 14px; font-weight: 500; color: var(--accent); }
+[data-ui="android"] .group > * + .row::before, [data-ui="android"] .timeline > .ev + .ev::before { left: 0; right: 0; border-top: 2px solid var(--line); }
+[data-ui="android"] .fields .field + .field { background-image: linear-gradient(var(--line), var(--line)); background-position: 0 0; background-size: 100% 2px; }
+[data-ui="android"] .row { min-height: 56px; }
+[data-ui="android"] .row-sub, [data-ui="android"] .row-note { font-size: 14px; }
+[data-ui="android"] .chev { opacity: 0.75; }
+[data-ui="android"] .avatar { background: var(--tonal); color: var(--on-tonal); font-weight: 500; }
+[data-ui="android"] .search label { height: 52px; border-radius: 26px; background: var(--fill); box-shadow: none; }
+[data-ui="android"] .search label:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+
+/* кнопки */
+[data-ui="android"] .btn { height: 48px; border-radius: 24px; font-size: 15px; font-weight: 500; }
+[data-ui="android"] .btn.sm { height: 42px; font-size: 14px; }
+[data-ui="android"] .btn.soft { background: var(--tonal); color: var(--on-tonal); }
+[data-ui="android"] .btn.cta { height: 56px; border-radius: 18px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24), 0 4px 10px rgba(0, 0, 0, 0.14); }
+[data-ui="android"] .cta-bar { bottom: calc(var(--bar-space) + 14px); }
+[data-ui="android"] .cbtn { border-radius: 20px; background: var(--tonal) !important; color: var(--on-tonal); }
+[data-ui="android"] .time { border-radius: 14px; }
+
+/* выбор из нескольких: отдельные кнопки вплотную, выбранная — овал */
+[data-ui="android"] .seg { gap: 2px; padding: 0; background: none; }
+[data-ui="android"] .seg button { height: 40px; border-radius: 8px; background: var(--fill); box-shadow: none; transition: border-radius 0.2s, background 0.2s; }
+[data-ui="android"] .seg button:first-child { border-radius: 20px 8px 8px 20px; }
+[data-ui="android"] .seg button:last-child { border-radius: 8px 20px 20px 8px; }
+[data-ui="android"] .seg.big button { height: 46px; }
+[data-ui="android"][data-scheme] .seg button.on { border-radius: 24px; background: var(--tint); color: var(--on-accent); box-shadow: none; font-weight: 500; }
+
+/* переключатель, галочка, календарь */
+[data-ui="android"] .switch { width: 52px; height: 32px; }
+[data-ui="android"] .switch span { border-radius: 16px; background: var(--fill); box-shadow: inset 0 0 0 2px var(--outline); }
+[data-ui="android"] .switch span::after { top: 8px; left: 8px; width: 16px; height: 16px; border-radius: 50%; background: var(--outline); box-shadow: none; transition: all 0.2s var(--ease); }
+[data-ui="android"] .switch input:checked + span { background: var(--tint); box-shadow: none; }
+[data-ui="android"] .switch input:checked + span::after { top: 4px; left: 24px; width: 24px; height: 24px; background: var(--on-accent); transform: none; }
+[data-ui="android"] .svc-check { border-radius: 6px; }
+[data-ui="android"] .cal-cell { width: 100%; max-width: 44px; height: auto; aspect-ratio: 1; margin: 0 auto; border-radius: 50%; }
+@media (max-width: 350px) { [data-ui="android"] .cal-cell .cal-month { top: 0; font-size: 9px; line-height: 10px; } }
+[data-ui="android"] .cal-key span::before { border-radius: 50%; }
+[data-ui="android"] .wdays button { border-radius: 23px; }
+
+/* окна снизу: заголовок слева, закрыть — справа, без кружка */
+[data-ui="android"] .sheet { --line: var(--bg); border-radius: 28px 28px 0 0; }
+[data-ui="android"][data-scheme="dark"] .sheet { --line: var(--card); }
+[data-ui="android"] .sheet.open.behind { transform: none; filter: brightness(0.85); }
+[data-ui="android"] .sheet-grab { padding-top: 10px; }
+[data-ui="android"] .sheet-grab i { width: 32px; height: 4px; opacity: 0.8; }
+[data-ui="android"] .sheet-head { display: flex; gap: 4px; padding: 6px 12px 12px 20px; }
+[data-ui="android"] .sheet-title { flex: 1; min-width: 0; font-size: 21px; line-height: 28px; font-weight: 500; text-align: left; }
+[data-ui="android"] .sheet-close { order: 2; background: none; color: var(--hint); }
+[data-ui="android"] .sheet-close.chat-more { order: 1; }
+[data-ui="android"] .sheet-close .ic { width: 24px; height: 24px; }
+
+/* сообщение об итоге — тёмная плашка внизу */
+[data-ui="android"] .toast {
+  top: auto; bottom: calc(var(--bar-space) + 14px); padding: 13px 18px; border-radius: 10px; background: #303033; color: #f2f0f4; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  font-weight: 400; text-align: left; transform: translate(-50%, 90px);
+}
+[data-ui="android"] body.sheet-open .toast { bottom: calc(var(--safe-bottom) + 92px); }
+[data-ui="android"] .toast.show { transform: translate(-50%, 0); }
+[data-ui="android"] .toast.error { color: #ffb4ab; }
+[data-ui="android"][data-scheme="dark"] .toast { background: #e3e3e6; color: #1f1f1f; }
+[data-ui="android"][data-scheme="dark"] .toast.error { color: #b3261e; }
+
+/* переписка */
+[data-ui="android"] .composer textarea { background: var(--fill) !important; }

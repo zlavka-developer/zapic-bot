@@ -726,6 +726,15 @@ span.btn { pointer-events: none; }
 .th-name { display: block; margin-top: 9px; font-size: 15px; line-height: 20px; color: var(--hint); }
 .th.on .th-name { color: var(--text); font-weight: 600; }
 .th:active { opacity: 0.6; }
+/* вид меню и кнопок: айфон — меню «плавает», андроид — во всю ширину */
+.ui-pic { overflow: hidden; }
+.ui-pic u { position: absolute; display: flex; align-items: center; justify-content: space-around; text-decoration: none; background: var(--card); }
+.ui-pic s { width: 6px; height: 6px; border-radius: 3px; background: var(--hint-2); }
+.ui-pic s:first-child { background: var(--tint); }
+.ui-pic.ios u { left: 9px; right: 9px; bottom: 8px; height: 17px; border-radius: 9px; box-shadow: 0 0 0 0.5px var(--sep), 0 2px 6px rgba(0, 0, 0, 0.12); }
+.ui-pic.android i { border-radius: 3px; margin-bottom: 2px; }
+.ui-pic.android u { left: 0; right: 0; bottom: 0; height: 24px; background: color-mix(in srgb, var(--tint) 14%, var(--card)); }
+.ui-pic.android s:first-child { width: 18px; height: 10px; border-radius: 5px; }
 .cols { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px 0; justify-items: center; padding: 18px 10px 16px; }
 .col { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--c); color: #fff; }
 .col .ic { width: 20px; height: 20px; stroke-width: 3; opacity: 0; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.45)); }
@@ -1005,7 +1014,7 @@ button.cw-text:active { opacity: 0.6; }
 /* карточка со ссылкой: свой цвет, мордочка, лапа; ниже карточки с кошкой. Шаги открывает стрелка */
 .linkbox { margin-top: 16px; }
 .hero + .linkbox { margin-top: 4px; }
-.pass { position: relative; overflow: hidden; padding: 12px; border-radius: var(--radius); background: linear-gradient(115deg, var(--pass)); color: var(--on-accent); }
+.pass { position: relative; overflow: hidden; padding: 12px; border-radius: var(--radius); background: linear-gradient(115deg, var(--pass)); color: var(--on-pass, var(--on-accent)); }
 .pass::before { content: ""; position: absolute; right: -70px; top: -120px; width: 260px; height: 260px; border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 255, 255, 0.36), transparent); }
 .pass > * { position: relative; }
 .pass > .pass-paw { position: absolute; right: 26px; top: -16px; width: 88px; height: 88px; fill: #fff; opacity: 0.17; transform: rotate(18deg); }

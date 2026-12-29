@@ -613,6 +613,30 @@ async def test_color_is_personal(env, web):
     assert (await anna.put("/settings", {"color": ""}))["look"] == {"mode": "dark", "color": ""}
 
 
+async def test_phone_look_is_personal(env, web):
+    """Вид «Айфон» или «Андроид» каждый выбирает себе; пусто — снова по телефону. Тема и цвет при этом не меняются."""
+    token = env["settings"].bot_token
+    http = await web()
+    anna, ira = Api(http, token, 42), Api(http, token, 43)
+    assert (await anna.put("/settings", {"ui": "android"}))["look"] == {"ui": "android"}
+    assert (await anna.put("/settings", {"mode": "dark"}))["look"] == {"mode": "dark", "ui": "android"}
+    assert (await anna.put("/settings", {"ui": "ios"}))["look"] == {"mode": "dark", "ui": "ios"}
+    assert (await ira.get("/bootstrap"))["look"] is None
+    for bad in ("windows", 5, ["ios"], {"ui": "ios"}):
+        await anna.put("/settings", {"ui": bad}, status=400)
+    assert (await anna.put("/settings", {"ui": ""}))["look"] == {"mode": "dark"}
+
+
+def test_android_look_touches_only_android():
+    """Всё в android.css — только для вида «Андроид»: у айфона ничего не меняется."""
+    css = re.sub(r"/\*.*?\*/", "", (WEBAPP_DIR / "android.css").read_text(), flags=re.S)
+    css = re.sub(r"@media \([^)]*\) \{", "", css)
+    css = re.sub(r"@keyframes wave \{.*?\}\s*\}", "", css, flags=re.S)
+    for rule in re.findall(r"([^{}]+)\{", css):
+        for one in re.split(r",(?![^(]*\))", rule):
+            assert one.strip().startswith(('[data-ui="android"]', ".wave")), one.strip()
+
+
 def test_call_button_reaches_the_phone():
     """На айфоне Telegram отдаёт номер телефону, только если ссылка открывается в новом окне; на Android — наоборот."""
     js = (WEBAPP_DIR / "app.js").read_text()

@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS users (
     tg_lang     TEXT,                        -- язык по настройке Telegram: им пишем, пока человек не выбрал сам
     no_return   INTEGER NOT NULL DEFAULT 0,  -- 1: попросил не напоминать «пора снова к мастеру»
     theme_mode  TEXT,                        -- мини-приложение: light / dark (NULL — как в Telegram)
-    theme_color TEXT                         -- мини-приложение: #rrggbb, mono — чёрный, пусто — синий (NULL — как у мастера)
+    theme_color TEXT,                        -- мини-приложение: #rrggbb, mono — чёрный, пусто — синий (NULL — как у мастера)
+    theme_ui    TEXT                         -- мини-приложение: ios / android (NULL или пусто — по телефону)
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
@@ -621,6 +622,8 @@ class Database:
             await self.conn.execute("ALTER TABLE users ADD COLUMN theme_mode TEXT")
         if "theme_color" not in columns:
             await self.conn.execute("ALTER TABLE users ADD COLUMN theme_color TEXT")
+        if "theme_ui" not in columns:
+            await self.conn.execute("ALTER TABLE users ADD COLUMN theme_ui TEXT")
 
     async def _allow_many_cabinets(self) -> None:
         """Раньше кабинет у человека мог быть только один (UNIQUE у user_id). Убрать это SQLite умеет одним способом:
@@ -744,11 +747,12 @@ class Database:
             (user_id, lang, utc_now_iso()),
         )
 
-    async def get_look(self, user_id: int) -> tuple[str | None, str | None]:
-        """Тема мини-приложения (light / dark) и свой цвет (#rrggbb, mono, пусто — синий); None — ещё не выбирал."""
-        async with self.conn.execute("SELECT theme_mode, theme_color FROM users WHERE user_id=?", (user_id,)) as cur:
+    async def get_look(self, user_id: int) -> tuple[str | None, str | None, str | None]:
+        """Тема мини-приложения (light / dark), свой цвет (#rrggbb, mono, пусто — синий) и вид (ios / android, пусто —
+        по телефону); None — ещё не выбирал."""
+        async with self.conn.execute("SELECT theme_mode, theme_color, theme_ui FROM users WHERE user_id=?", (user_id,)) as cur:
             row = await cur.fetchone()
-        return (row[0], row[1]) if row else (None, None)
+        return (row[0], row[1], row[2]) if row else (None, None, None)
 
     async def set_theme_mode(self, user_id: int, mode: str) -> None:
         await self.conn.execute(
@@ -762,6 +766,13 @@ class Database:
             """INSERT INTO users(user_id, theme_color, created_at) VALUES (?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET theme_color=excluded.theme_color""",
             (user_id, color, utc_now_iso()),
+        )
+
+    async def set_theme_ui(self, user_id: int, ui: str) -> None:
+        await self.conn.execute(
+            """INSERT INTO users(user_id, theme_ui, created_at) VALUES (?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET theme_ui=excluded.theme_ui""",
+            (user_id, ui, utc_now_iso()),
         )
 
     async def salon_look(self, salon_id: int) -> str:

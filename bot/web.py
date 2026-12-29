@@ -50,6 +50,7 @@ INIT_DATA_MAX_AGE = 24 * 3600
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ALL_STATUSES = ("pending", "confirmed", "declined", "cancelled")
 THEME_MODES = ("light", "dark")   # тема одна, выбирают светлую или тёмную и цвет
+THEME_UIS = ("ios", "android")    # вид кнопок и меню; пусто — тот, что привычен на этом телефоне
 COLOR_RE = re.compile(r"#[0-9a-f]{6}|mono")
 NOTE_LIMIT = 500
 
@@ -409,18 +410,20 @@ def tz_json(tz) -> dict:
 
 
 async def _look(ctx: Ctx) -> dict | None:
-    """Светлая или тёмная и свой цвет: что человек выбрал себе. None — ещё не выбирал, тогда как в Telegram."""
-    mode, color = await ctx.db.get_look(ctx.uid)
+    """Светлая или тёмная, свой цвет и вид: что человек выбрал себе. None — ещё не выбирал, тогда как в Telegram."""
+    mode, color, ui = await ctx.db.get_look(ctx.uid)
     look = {}
     if mode in THEME_MODES:
         look["mode"] = mode
     if color is not None:
         look["color"] = color
+    if ui in THEME_UIS:
+        look["ui"] = ui
     return look or None
 
 
 async def api_settings(request: web.Request) -> web.Response:
-    """Язык, тема и цвет (у каждого свои), кошка кабинета, подтверждение записей
+    """Язык, тема, цвет и вид (у каждого свои), кошка кабинета, подтверждение записей
     и часовой пояс графика (только мастеру; в демо — своя копия)."""
     ctx = _ctx(request)
     body = await _body(request)
@@ -435,6 +438,11 @@ async def api_settings(request: web.Request) -> web.Response:
         if not isinstance(color, str) or (color and not COLOR_RE.fullmatch(color)):   # пусто — вернуть синий
             raise ApiError(400, _("Такого цвета нет"))
         await ctx.db.set_theme_color(ctx.uid, color)
+    ui = body.get("ui")
+    if ui is not None:
+        if ui not in ("", *THEME_UIS):
+            raise ApiError(400, _("Неверный запрос"))
+        await ctx.db.set_theme_ui(ctx.uid, ui)
     cat = body.get("cat")
     if cat is not None:
         if not (ctx.can_master and ctx.salon.id):
@@ -1304,7 +1312,7 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 def _asset_version() -> str:
     """Меняется при каждом изменении файлов приложения — Telegram не покажет старую версию из кэша."""
     digest = hashlib.sha1()
-    for name in ("app.js", "app.css", "cat.js", "scene.js", "story.js", "i18n.js"):
+    for name in ("app.js", "app.css", "android.css", "cat.js", "scene.js", "story.js", "i18n.js"):
         digest.update((WEBAPP_DIR / name).read_bytes())
     for font in sorted((WEBAPP_DIR / "fonts").glob("*.woff2")):
         digest.update(font.read_bytes())

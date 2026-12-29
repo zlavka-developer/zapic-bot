@@ -192,10 +192,12 @@
   // mode: light или dark, пусто — ещё не выбирали, тогда как в Telegram; color: свой цвет, 'mono' — чёрный, пусто — синий,
   // null — не выбирали, тогда как у мастера. salon — кошка, которую выбрал мастер: white или mono (чёрный кот и чёрное
   // оформление), пусто — ни один мастер не открыт. Кошка у всех своя мастерская, а цвет каждый может поменять себе
-  const LOOK = { mode: '', color: null, salon: '' };
+  // ui — вид кнопок и меню: ios или android (android.css), пусто — тот, к которому привыкли на этом телефоне
+  const LOOK = { mode: '', color: null, salon: '', ui: '' };
   try { keepLook(JSON.parse(localStorage.getItem('look') || '{}')); } catch (e) { /* хранилище закрыто */ }
 
-  function keepLook({ mode, color, salon }) {
+  function keepLook({ mode, color, salon, ui }) {
+    if (ui === '' || ui === 'ios' || ui === 'android') LOOK.ui = ui;
     if (mode === '' || mode === 'light' || mode === 'dark') LOOK.mode = mode;
     if (color === null || color === '' || /^(#[0-9a-f]{6}|mono)$/.test(color)) LOOK.color = color;
     if (salon === '' || salon === 'white' || salon === 'mono') LOOK.salon = salon;
@@ -204,6 +206,8 @@
   const isMono = () => colorNow() === 'mono';
   const isTom = () => (LOOK.salon ? LOOK.salon === 'mono' : isMono());
   const systemScheme = () => (tg && tg.colorScheme) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const phoneUi = () => (onAndroid() ? 'android' : 'ios');
+  const currentUi = () => LOOK.ui || phoneUi();
   const currentScheme = () => LOOK.mode || (isMono() ? 'dark' : systemScheme());
 
   function setLook(look) {
@@ -234,10 +238,26 @@
     return out;
   }
 
+  // Вид «Андроид»: фон, меню и спокойные кнопки чуть окрашены в выбранный цвет; у чёрного оформления — серые.
+  // Числа: насыщенность (не больше) и светлота
+  const DROID_BLUE = '#0b57d0';
+  const DROID = {
+    light: { bg: [0.42, 0.957], nav: [0.42, 0.928], tonal: [0.78, 0.89], 'on-tonal': [0.75, 0.17], fill: [0.34, 0.905], outline: [0.09, 0.46] },
+    dark: { bg: [0.12, 0.066], nav: [0.11, 0.125], card: [0.09, 0.125], 'card-2': [0.09, 0.185], tonal: [0.42, 0.25], 'on-tonal': [0.85, 0.89], fill: [0.1, 0.235], outline: [0.07, 0.58] },
+  };
+  function droidColors(hex, scheme) {
+    const [h, s] = hex === 'mono' ? [0, 0] : hslOf(rgbOf(hex || DROID_BLUE));
+    return Object.entries(DROID[scheme]).map(([name, [most, l]]) => `--${name}: ${hexOf(fromHsl(h, Math.min(s, most), l))};`).join(' ');
+  }
+
   function paintColor(hex) {
     let el = $('#own-color');
     if (!el) { el = document.createElement('style'); el.id = 'own-color'; document.head.appendChild(el); }
-    el.textContent = !hex || hex === 'mono' ? '' :   // для чёрного краски лежат в app.css
+    const droid = currentUi() === 'android';
+    // синий на андроиде спокойнее, а в тёмной теме — светлый с тёмными буквами
+    const blue = { light: `--accent: ${DROID_BLUE}; --tint: ${DROID_BLUE};`, dark: '--accent: #a8c7fa; --tint: #a8c7fa; --on-accent: #062e6f; --on-pass: #fff;' };
+    const calm = droid ? ['light', 'dark'].map((scheme) => `[data-scheme="${scheme}"] { ${droidColors(hex, scheme)} ${hex ? '' : blue[scheme]} }`).join('\n') : '';
+    el.textContent = !hex || hex === 'mono' ? calm :   // для синего и чёрного краски лежат в app.css и android.css
       [['light', [255, 255, 255], -0.02, 4, 1.5], ['dark', [28, 28, 30], 0.02, 4.5, 2]].map(([scheme, card, step, forText, forButton]) => {
       const button = visible(rgbOf(hex), card, step, forButton);
       const label = contrast(button, [255, 255, 255]) >= 2.8 ? '#fff' : hexOf(mix(button, 0, 0.84));
@@ -247,12 +267,13 @@
       const from = visible(button, white, -0.02, need), [h, s, l] = hslOf(from);
       const to = visible(fromHsl((h + (h > 0.09 && h < 0.3 ? 0.95 : 1.08)) % 1, s, l + (1 - l) * (label === '#fff' ? 0.08 : 0.3)), white, -0.02, need);
       return `[data-scheme="${scheme}"] { --accent: ${hexOf(visible(button, card, step, forText))}; --tint: ${hexOf(button)}; --on-accent: ${label}; --pass: ${hexOf(from)}, ${hexOf(to)}; }`;
-    }).join('\n');
+    }).join('\n') + calm;
   }
 
   function applyTheme() {
     const root = document.documentElement;
     root.dataset.scheme = currentScheme();
+    root.dataset.ui = currentUi();
     root.dataset.tone = isMono() ? 'mono' : '';
     window.ZScene.mono(isMono());
     window.ZCat.mono(isTom());
@@ -265,7 +286,7 @@
     const bg = pageColor();
     try {
       if (has('6.1')) tg.setBackgroundColor(bg);
-      if (has('7.10')) tg.setBottomBarColor(bg);
+      if (has('7.10')) tg.setBottomBarColor(currentUi() === 'android' ? getComputedStyle(document.documentElement).getPropertyValue('--nav').trim() : bg);
     } catch (e) { /* старые клиенты Telegram */ }
   }
 
@@ -387,7 +408,7 @@
     S.boot = await api('/bootstrap');
     S.bootAt = Date.now();
     setLang(S.boot.lang || LANG);
-    setLook({ mode: '', color: null, salon: salonCat(), ...S.boot.look });
+    setLook({ mode: '', color: null, ui: '', salon: salonCat(), ...S.boot.look });
     if (!S.day) S.day = S.boot.today;
   }
   async function loadDays() {
@@ -532,6 +553,26 @@
     });
     bar.addEventListener('pointerup', () => stop(true));
     bar.addEventListener('pointercancel', () => stop(false));
+  }
+
+  // Вид «Андроид»: от пальца по кнопке расходится круг. Рисуем поверх страницы, чтобы не трогать саму кнопку
+  function enableRipple() {
+    let wave = null;
+    const drop = () => { const el = wave; wave = null; if (el) { el.classList.add('off'); setTimeout(() => el.remove(), 300); } };
+    document.addEventListener('pointerdown', (e) => {
+      drop();
+      const el = currentUi() === 'android' && e.target.closest('button:not(:disabled), a[href], .group label.row');
+      if (!el || el.closest('.cw, .rail-cat') || el.querySelector('.cat-face')) return;
+      const box = el.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
+      const size = 2 * Math.hypot(Math.max(x, box.width - x), Math.max(y, box.height - y));
+      wave = document.createElement('div');
+      wave.className = 'wave';
+      wave.style.cssText = `left: ${box.left}px; top: ${box.top}px; width: ${box.width}px; height: ${box.height}px; border-radius: ${getComputedStyle(el).borderRadius}; color: ${getComputedStyle(el).color}`;
+      wave.innerHTML = `<i style="left: ${x - size / 2}px; top: ${y - size / 2}px; width: ${size}px; height: ${size}px"></i>`;
+      document.body.append(wave);
+    });
+    for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, drop);
+    window.addEventListener('scroll', drop, { passive: true });
   }
 
   const VIEWS = {
@@ -2688,7 +2729,8 @@
         <span class="set-check">${l.code === LANG ? icon('check', 'ic-sm') : ''}</span></button>`).join('');
     const places = placesBlock();
     const cats = S.mode === 'master' && b.place ? `<div class="sec-title ${places ? '' : 'first'}">${t('Кошка')}</div>${catPicker()}<p class="fine">${t('Такую кошку видят и ваши клиенты.')}</p>` : '';
-    let html = `${places}${cats}<div class="sec-title ${places || cats ? '' : 'first'}">${t('Тема')}</div>${themePicker()}
+    let html = `${places}${cats}<div class="sec-title ${places || cats ? '' : 'first'}">${t('Вид')}</div>${uiPicker()}
+      <div class="sec-title">${t('Тема')}</div>${themePicker()}
       <div class="sec-title">${t('Цвет')}</div>${colorPicker()}
       <div class="sec-title">${t('Язык')}</div><div class="group">${langs}</div>`;
     if (S.mode === 'master' && (b.tz_options || []).length) {
@@ -2706,9 +2748,17 @@
     return html;
   }
 
+  // вид: у кого какой телефон, тому такие меню и кнопки и привычны. Сам включается по телефону
+  function uiPicker() {
+    return `<div class="group themes uis" role="group" aria-label="${t('Вид')}">${[['ios', t('Айфон')], ['android', t('Андроид')]].map(([id, name]) => `
+        <button class="th ${id === currentUi() ? 'on' : ''}" data-act="set-ui" data-id="${id}" aria-pressed="${id === currentUi()}">
+          <span class="th-pic ui-pic ${id}"><b></b><i></i><i></i><u><s></s><s></s><s></s></u></span>
+          <span class="th-name">${name}</span></button>`).join('')}</div>`;
+  }
+
   // тема одна, выбор простой: светлая или тёмная
   function themePicker() {
-    return `<div class="group themes" role="group">${[['light', t('Светлая')], ['dark', t('Тёмная')]].map(([id, name]) => `
+    return `<div class="group themes modes" role="group">${[['light', t('Светлая')], ['dark', t('Тёмная')]].map(([id, name]) => `
         <button class="th ${id === currentScheme() ? 'on' : ''}" data-act="set-mode" data-id="${id}" aria-pressed="${id === currentScheme()}">
           <span class="th-pic" data-scheme="${id}"><b></b><i></i><i></i><em></em></span>
           <span class="th-name">${name}</span></button>`).join('')}</div>`;
@@ -2786,7 +2836,7 @@
     const was = S.catShown;
     setLook(look);
     if (was !== catKey()) render();   // кошка и пейзаж нарисованы своими красками, их рисуем заново
-    for (const [q, html] of [['.cats', catPicker], ['.themes', themePicker], ['.colors', colorPicker]]) { const box = $(q); if (box) box.outerHTML = html(); }
+    for (const [q, html] of [['.cats', catPicker], ['.uis', uiPicker], ['.modes', themePicker], ['.colors', colorPicker]]) { const box = $(q); if (box) box.outerHTML = html(); }
     api('/settings', { method: 'PUT', body }).catch((e) => handleError(e));
   }
 
@@ -3767,6 +3817,7 @@
     'week-day': (el) => { haptic.select(); WEEK.day = el.dataset.day; paintWeek(); },
     'set-cat': (el) => chooseCat(el.dataset.cat),
     'set-mode': (el) => chooseLook({ mode: el.dataset.id }),
+    'set-ui': (el) => chooseLook({ ui: el.dataset.id === phoneUi() ? '' : el.dataset.id }),   // свой вид телефона — «как обычно»
     'set-color': (el) => chooseLook({ color: el.dataset.color }),
     'own-color': () => { haptic.tap(); paletteOpen = !$('#pal'); $('.colors').outerHTML = colorPicker(); },
     // аккаунт мастера
@@ -3979,6 +4030,7 @@
     setLang(LANG);
     enableTabDrag();
     enablePalette();
+    enableRipple();
     if (!tg || !tg.initData) return fatal(t('Откройте приложение из Telegram'));
     tg.ready();
     tg.expand();

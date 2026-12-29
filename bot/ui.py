@@ -87,8 +87,9 @@ async def send_master_cards(bot: Bot, db: Database, settings: Settings, booking:
     cabinet = T.cabinet_line(await db.cabinet_label(booking.salon_id))
     for chat_id, is_demo in master_recipients(settings, booking):
         async with speaking_to(db, chat_id):
-            msg = await safe_send(bot, chat_id, cabinet + T.master_card(booking, d, demo_copy=is_demo, no_shows=missed_before),
-                                  K.master_card_kb(booking))
+            sure = booking.status == "confirmed"   # подтверждается сама: отвечать не нужно
+            msg = await safe_send(bot, chat_id, cabinet + T.master_card(booking, d, demo_copy=is_demo, no_shows=missed_before, fresh=sure),
+                                  None if sure else K.master_card_kb(booking))
         if msg is not None:
             await db.add_master_card(booking.id, chat_id, msg.message_id, is_demo)
     if not settings.admin_ids and not settings.demo_mode:

@@ -8,9 +8,8 @@ from aiogram import Router
 from aiogram.types import CallbackQuery
 
 from .. import keyboards as K
-from .. import prepay
 from .. import texts as T
-from ..actions import Closed, TooMany, book_as_client
+from ..actions import Closed, TooMany, answer_to_client, book_as_client
 from ..config import Settings
 from ..db import Database, SlotTaken
 from ..fill import pick_times
@@ -46,5 +45,5 @@ async def on_take(cb: CallbackQuery, callback_data: K.Fill, db: Database, settin
         await show(cb, T.fill_offer(last, combo.title, salon, d, today(settings)) if left else T.fill_missed(),
                    K.fill_kb(settings, last.id, d, pick_times(left)))
         return await cb.answer(_("Это время уже заняли"), show_alert=True)
-    await show(cb, T.booking_sent(booking, today(settings), await prepay.details_of(db, booking)), K.sent_kb(booking))
+    await show(cb, *await answer_to_client(db, settings, salon, booking))
     await cb.answer()

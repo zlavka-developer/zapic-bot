@@ -15,7 +15,7 @@ import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from aiogram import Bot
@@ -24,10 +24,10 @@ from aiogram.types import BufferedInputFile
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
-from . import accounts, actions, fill, gallery, importer, paws, prepay, reviews, slots, waitlist
+from . import accounts, actions, chats, fill, gallery, importer, paws, prepay, reviews, slots, waitlist
 from . import texts as T
 from .config import Settings
-from .db import ACTIVE, Booking, Database, SlotTaken, Wait
+from .db import ACTIVE, Booking, Chat, Database, SlotTaken, Wait
 from .earned import earned, made
 from .emoji import by_name
 from .i18n import LANG_NAMES, LANGS, _, lang_from_code, reset_lang, set_lang, tr_title
@@ -94,6 +94,7 @@ SETTINGS = web.AppKey("settings", Settings)
 SALON = web.AppKey("salon", Salon)
 ASSET_VERSION = web.AppKey("asset_version", str)
 STORIES = web.AppKey("stories", gallery.Stories)
+CHATS = web.AppKey("chats", chats.Chats)
 CTX = web.RequestKey("ctx", Ctx)
 
 
@@ -159,6 +160,7 @@ def booking_json(b: Booking, ctx: Ctx) -> dict:
         "phone": b.phone,
         "username": b.username,
         "telegram": b.user_id > 0,
+        "chat": b.id if b.user_id > 0 and b.salon_id else 0,
         "sample": b.is_demo_sample,
         "manual": b.is_manual,
         "prepay": b.prepay if b.prepay_state in ("asked", "sent", "got") else 0,
@@ -331,7 +333,10 @@ async def api_bootstrap(request: web.Request) -> web.Response:
             "lat": salon.latitude, "lon": salon.longitude, "schedule": schedule.lines(),
             "schedule_rows": schedule.rows(),
             "look": await ctx.db.salon_look(salon.id) if salon.id else "",
+            "auto": await actions.confirms_itself(ctx.db, s),   # новые записи подтверждаются сами
         },
+        "unread": await _unread(ctx, "master") if ctx.can_master else 0,
+        "unread_mine": await _unread(ctx, "client"),           # что мастер написал этому человеку как клиенту
         "services": [
             {"id": x.id, "title": _(x.title), "price": x.price, "duration": x.duration,
              "description": _(x.description) if x.description else "", "emoji": x.emoji or by_name(x.icon).fb}
@@ -415,7 +420,8 @@ async def _look(ctx: Ctx) -> dict | None:
 
 
 async def api_settings(request: web.Request) -> web.Response:
-    """Язык, тема и цвет (у каждого свои), кошка кабинета и часовой пояс графика (только мастеру; в демо — своя копия)."""
+    """Язык, тема и цвет (у каждого свои), кошка кабинета, подтверждение записей
+    и часовой пояс графика (только мастеру; в демо — своя копия)."""
     ctx = _ctx(request)
     body = await _body(request)
     lang, tz_id = body.get("lang"), body.get("tz")
@@ -436,6 +442,13 @@ async def api_settings(request: web.Request) -> web.Response:
         if cat not in accounts.CATS:
             raise ApiError(400, _("Неверный запрос"))
         await accounts.set_cat(ctx.db, ctx.uid, ctx.salon.id, cat)
+    auto = body.get("auto")
+    if auto is not None:
+        if not (ctx.can_master and ctx.salon.id):
+            raise ApiError(403, _("Кабинет доступен только мастеру"), "forbidden")
+        if not isinstance(auto, bool):
+            raise ApiError(400, _("Неверный запрос"))
+        await ctx.db.set_auto(ctx.salon.id, auto)
     if lang is not None:
         if lang not in LANGS:
             raise ApiError(400, _("Такого языка нет"))
@@ -1051,11 +1064,13 @@ async def api_clients(request: web.Request) -> web.Response:
         key = _key(b)
         c = clients.setdefault(key, {
             "key": key, "name": b.shown_name, "phone": b.phone, "username": b.username,
-            "telegram": False, "visits": 0, "spent": 0, "last": None, "next": None, "sample": b.is_demo_sample,
+            "telegram": False, "chat": 0, "visits": 0, "spent": 0, "last": None, "next": None, "sample": b.is_demo_sample,
             "history": [], "note": ctx.notes.get(key, ""), "no_shows": 0,
         })
         c["username"] = c["username"] or b.username
         c["telegram"] = c["telegram"] or b.user_id > 0
+        if b.user_id > 0 and ctx.salon.id:
+            c["chat"] = c["chat"] or b.id     # по этой записи открываем переписку
         if b.status in ACTIVE:
             visits.setdefault(key, []).append(b)
         if b.no_show:
@@ -1073,7 +1088,8 @@ async def api_clients(request: web.Request) -> web.Response:
             c["history"].append(booking_json(b, ctx))
     for key, (name, phone) in (await ctx.db.known_clients(ctx.salon.id)).items() if ctx.salon.id else ():
         clients.setdefault(key, {   # перенесены из заметок, записей ещё не было
-            "key": key, "name": name, "phone": phone, "username": None, "telegram": False, "visits": 0, "spent": 0,
+            "key": key, "name": name, "phone": phone, "username": None, "telegram": False, "chat": 0,
+            "visits": 0, "spent": 0,
             "last": None, "next": None, "sample": False, "history": [], "note": ctx.notes.get(key, ""), "no_shows": 0,
         })
     if card:
@@ -1094,6 +1110,150 @@ async def api_note(request: web.Request) -> web.Response:
     note = note.strip()[:NOTE_LIMIT]
     await ctx.db.set_note(ctx.owner, client, note)
     return _json({"client": client, "note": note})
+
+
+# ── переписка клиента и мастера ──────────────────────────────────────────
+# /api/chats/… — кабинет мастера, /api/client/chat — клиент и мастер, который у него сейчас открыт
+
+
+async def _unread(ctx: Ctx, side: str) -> int:
+    """Мастеру — в скольких переписках есть новое, клиенту — сколько новых сообщений от этого мастера."""
+    if not ctx.salon.id:
+        return 0
+    if side == "master":
+        return await ctx.db.chats_unread(ctx.salon.id)
+    chat = await ctx.db.chat_with(ctx.salon.id, ctx.uid)
+    return await ctx.db.chat_unread(chat, "client") if chat else 0
+
+
+def _chat_side(request: web.Request) -> str:
+    return "client" if request.path.startswith("/api/client/") else "master"
+
+
+async def _own_chat(request: web.Request) -> Chat | None:
+    """Переписка, которую открыли. У клиента её может ещё не быть."""
+    ctx = _ctx(request)
+    if not ctx.salon.id:   # демо: писать некому
+        raise ApiError(404, _("Переписка не найдена"))
+    if _chat_side(request) == "client":
+        return await ctx.db.chat_with(ctx.salon.id, ctx.uid)
+    chat = await ctx.db.chat(int(request.match_info["id"]))
+    if chat is None or chat.salon_id != ctx.salon.id:
+        raise ApiError(404, _("Переписка не найдена"))
+    return chat
+
+
+def _at(iso: str) -> int:
+    return int(datetime.fromisoformat(iso).timestamp())
+
+
+async def _chat_json(ctx: Ctx, side: str, chat: Chat | None, after: int = 0, before: int = 0) -> dict:
+    title = ctx.salon.name if side == "client" else chat.name
+    if chat is None:
+        return {"id": 0, "name": title, "messages": [], "more": False, "read": 0, "block": False, "refused": False, "muted": False}
+    gone, them = chat.of(side, "gone"), chats.other(side)
+    found = await ctx.db.chat_messages(chat.id, max(after, gone), before, chats.PAGE + 1)
+    return {
+        "id": chat.id, "name": title,
+        "messages": [{"id": m.id, "mine": m.side == side, "text": m.text, "at": _at(m.created_at)} for m in found[-chats.PAGE:]],
+        "more": not after and len(found) > chats.PAGE,
+        "read": chat.of(them, "read"),                       # до какого сообщения прочитал второй человек
+        "block": bool(chat.of(side, "block")), "refused": bool(chat.of(them, "block")), "muted": bool(chat.of(side, "mute")),
+    }
+
+
+async def api_chats(request: web.Request) -> web.Response:
+    ctx = _ctx(request)
+    rows = await ctx.db.chats_of(ctx.salon.id) if ctx.salon.id else []
+    return _json({"chats": [{
+        "id": r["chat"].id, "name": r["chat"].name, "unread": r["unread"], "block": bool(r["chat"].master_block),
+        "muted": bool(r["chat"].master_mute), "text": r["last"].text[:120], "mine": r["last"].side == "master", "at": _at(r["last"].created_at),
+    } for r in rows], "unread": sum(r["unread"] > 0 for r in rows)})
+
+
+async def api_unread(request: web.Request) -> web.Response:
+    return _json({"unread": await _unread(_ctx(request), _chat_side(request))})
+
+
+async def api_chat_start(request: web.Request) -> web.Response:
+    """Мастер нажал «Написать» в карточке клиента или записи."""
+    ctx = _ctx(request)
+    number = (await _body(request)).get("booking")
+    booking = await ctx.db.get_booking(number) if isinstance(number, int) and not isinstance(number, bool) else None
+    if booking is None or not ctx.salon.id or booking.salon_id != ctx.salon.id:
+        raise ApiError(404, _("Запись не найдена"))
+    if booking.user_id <= 0:
+        raise ApiError(400, _("Этот клиент записан без Telegram — написать ему здесь нельзя"))
+    return _json({"id": (await ctx.db.open_chat(ctx.salon.id, booking.user_id, booking.client_name)).id})
+
+
+async def api_chat(request: web.Request) -> web.Response:
+    """Сообщения: последние, новые (?after=) или более старые (?before=). Всё, что показали, считается прочитанным."""
+    ctx, side, chat = _ctx(request), _chat_side(request), await _own_chat(request)
+    after, before = (int(request.query.get(k) or 0) if (request.query.get(k) or "0").isdigit() else 0 for k in ("after", "before"))
+    data = await _chat_json(ctx, side, chat, after, before)
+    if chat and not before:
+        await request.app[CHATS].seen(chat, side, max([chat.of(side, "read"), *(m["id"] for m in data["messages"])]))
+    return _json(data)
+
+
+async def api_chat_send(request: web.Request) -> web.Response:
+    ctx, side, chat = _ctx(request), _chat_side(request), await _own_chat(request)
+    raw = (await _body(request)).get("text")
+    text = chats.clean(raw)
+    if not text:
+        raise ApiError(400, _("Напишите сообщение"))
+    if len(text) > chats.MAX_TEXT:
+        raise ApiError(400, _("Слишком длинный текст"))
+    if chat is None:
+        profile = await ctx.db.get_user(ctx.uid)
+        await ctx.db.upsert_user(ctx.uid, ctx.username, ctx.full_name)
+        chat = await ctx.db.open_chat(ctx.salon.id, ctx.uid, (profile.name if profile else None) or ctx.full_name)
+    try:
+        message_id = await request.app[CHATS].send(ctx.settings, chat, side, text)
+    except chats.Refused as e:
+        raise ApiError(429 if e.reason == "often" else 409, {
+            "blocked": _("Вы заблокировали этого человека. Разблокируйте, чтобы написать."),
+            "refused": _("Этот человек не принимает ваши сообщения"),
+            "away": _("Мастер сейчас не принимает сообщения"),
+            "often": _("Слишком много сообщений подряд. Подождите минуту."),
+        }[e.reason], e.reason) from None
+    return _json({"id": chat.id, "message": {"id": message_id, "mine": True, "text": text, "at": int(time.time())}})
+
+
+async def api_chat_update(request: web.Request) -> web.Response:
+    """Заблокировать или разблокировать, выключить или включить уведомления — только со своей стороны."""
+    ctx, side, chat = _ctx(request), _chat_side(request), await _own_chat(request)
+    body = await _body(request)
+    changes = {f"{side}_{what}": int(body[key]) for key, what in (("block", "block"), ("muted", "mute")) if isinstance(body.get(key), bool)}
+    if not changes:
+        raise ApiError(400, _("Неверный запрос"))
+    if chat is None:
+        chat = await ctx.db.open_chat(ctx.salon.id, ctx.uid, ctx.full_name)
+    await ctx.db.set_chat(chat.id, **changes)
+    return _json({"ok": True})
+
+
+async def api_chat_delete(request: web.Request) -> web.Response:
+    """Удалить переписку у себя: у второго человека она остаётся."""
+    ctx, side, chat = _ctx(request), _chat_side(request), await _own_chat(request)
+    if chat:
+        await request.app[CHATS].seen(chat, side, chat.of(side, "read"))   # убрать уведомление, если висит
+        await ctx.db.forget_chat(chat.id, side)
+    return _json({"ok": True})
+
+
+async def api_chat_open(request: web.Request) -> web.Response:
+    """Кнопка «Ответить» под уведомлением: открываем того мастера или тот кабинет, о котором речь."""
+    ctx = _ctx(request)
+    chat, side = await ctx.db.chat(int(request.match_info["id"])), (await _body(request)).get("side")
+    mine = chat is not None and (chat.user_id == ctx.uid if side == "client"
+                                 else side == "master" and chat.salon_id in {a.id for a in await ctx.db.accounts_of(ctx.uid)})
+    if not mine:
+        raise ApiError(404, _("Переписка не найдена"))
+    await ctx.db.set_place(ctx.uid, chat.salon_id)
+    await ctx.db.set_role(ctx.uid, side)
+    return _json({"ok": True})
 
 
 async def api_schedule(request: web.Request) -> web.Response:
@@ -1164,6 +1324,7 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     app = web.Application(middlewares=[api_middleware], client_max_size=64 * 1024)
     app[BOT], app[DB], app[SETTINGS], app[SALON], app[ASSET_VERSION] = bot, db, settings, salon, _asset_version()
     app[STORIES] = gallery.Stories()
+    app[CHATS] = chats.Chats(bot, db)
     r = app.router
     r.add_get("/", index)
     r.add_get("/health", health)
@@ -1201,6 +1362,20 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_post(r"/api/client/bookings/{id:\d+}/again", api_client_again)
     r.add_post(r"/api/client/bookings/{id:\d+}/paid", api_client_paid)
     r.add_post(r"/api/client/bookings/{id:\d+}/cancel", api_client_cancel)
+    # переписка
+    r.add_get("/api/client/chat", api_chat)
+    r.add_post("/api/client/chat", api_chat_send)
+    r.add_put("/api/client/chat", api_chat_update)
+    r.add_delete("/api/client/chat", api_chat_delete)
+    r.add_get("/api/client/unread", api_unread)
+    r.add_get("/api/chats", master_only(api_chats))
+    r.add_post("/api/chats", master_only(api_chat_start))
+    r.add_get("/api/unread", master_only(api_unread))
+    r.add_get(r"/api/chats/{id:\d+}", master_only(api_chat))
+    r.add_post(r"/api/chats/{id:\d+}", master_only(api_chat_send))
+    r.add_put(r"/api/chats/{id:\d+}", master_only(api_chat_update))
+    r.add_delete(r"/api/chats/{id:\d+}", master_only(api_chat_delete))
+    r.add_post(r"/api/chat-open/{id:\d+}", api_chat_open)
     # мастер
     r.add_get("/api/days", master_only(api_days))
     r.add_get("/api/week", master_only(api_week))

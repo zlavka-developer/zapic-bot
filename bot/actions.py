@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date
 
 from aiogram import Bot
+from aiogram.types import InlineKeyboardMarkup
 
 from . import keyboards as K
 from . import texts as T
@@ -24,6 +25,19 @@ from .slots import available_starts
 from .ui import notify_masters, refresh_master_cards, safe_send, send_master_cards, speaking_to, today
 from .utils import free_starts, minutes_of, now_local, start_dt, unanswered
 from .waitlist import offer_day
+
+
+async def answer_to_client(db: Database, settings: Settings, salon: Salon, booking: Booking) -> tuple[str, InlineKeyboardMarkup]:
+    """Что ответить клиенту сразу после записи: ждём мастера, нужна предоплата или всё уже подтверждено."""
+    if booking.status == "confirmed":
+        return T.client_confirmed(booking, salon, today(settings)), K.confirmed_kb(booking.id)
+    return T.booking_sent(booking, today(settings), await prepay.details_of(db, booking)), K.sent_kb(booking)
+
+
+async def confirms_itself(db: Database, settings: Settings) -> bool:
+    """Мастер выбрал подтверждать новые записи автоматически."""
+    account = await db.account(settings.salon_id) if settings.salon_id else None
+    return bool(account and account.auto)
 
 
 class TooMany(Exception):
@@ -46,7 +60,8 @@ async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salo
                          confirm_in_chat: bool = False, source: str | None = None) -> Booking:
     """Клиент записывается: проверки, заявка в базе, карточка мастеру. SlotTaken / TooMany / Closed — отказ.
 
-    confirm_in_chat — прислать клиенту в чат с ботом «Заявка отправлена» (когда записались из мини-приложения).
+    confirm_in_chat — ответить клиенту и в чат с ботом (когда записались из мини-приложения).
+    Если мастер выбрал подтверждать записи автоматически, запись сразу подтверждена.
     """
     if not salon.is_open:
         raise Closed
@@ -58,18 +73,20 @@ async def book_as_client(bot: Bot, db: Database, settings: Settings, salon: Salo
         raise SlotTaken
     percent = await discount_for(db, settings, user_id)
     price = with_discount(combo.price, percent)
+    ask = await prepay.amount_for(db, settings, user_id, phone, price)
+    # с предоплатой запись ждёт мастера в любом случае: только он видит, пришли ли деньги
+    sure = not ask and await confirms_itself(db, settings)
     booking_id = await db.create_booking(
         user_id=user_id, username=username, client_name=name, phone=phone, service_id=combo.id,
         service_title=combo.title, price=price, duration=combo.duration,
         day=d.isoformat(), start_min=start, salon_id=settings.salon_id, currency=combo.currency,
         discount=percent, source=await source_of(db, settings, user_id, source),
-        prepay=await prepay.amount_for(db, settings, user_id, phone, price),
+        prepay=ask, status="confirmed" if sure else "pending",
     )
     await db.drop_wait_for_day(settings.salon_id, user_id, d.isoformat())   # дождался
     booking = await db.get_booking(booking_id)
     if confirm_in_chat:
-        await safe_send(bot, user_id, T.booking_sent(booking, today(settings), await prepay.details_of(db, booking)),
-                        K.sent_kb(booking))
+        await safe_send(bot, user_id, *await answer_to_client(db, settings, salon, booking))
     await send_master_cards(bot, db, settings, booking)
     return booking
 

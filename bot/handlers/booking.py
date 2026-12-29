@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, Message
 from .. import keyboards as K
 from .. import prepay
 from .. import texts as T
-from ..actions import Closed, TooMany, book_as_client
+from ..actions import Closed, TooMany, answer_to_client, book_as_client
 from ..config import Settings
 from ..db import Database, SlotTaken
 from ..places import follow
@@ -350,7 +350,7 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
         return await cb.answer()
 
     await state.clear()
-    await show(cb, T.booking_sent(booking, today(settings), await prepay.details_of(db, booking)), K.sent_kb(booking))
+    await show(cb, *await answer_to_client(db, settings, salon, booking))
     await cb.answer(_("Заявка отправлена мастеру"))
 
 

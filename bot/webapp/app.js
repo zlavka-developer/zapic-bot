@@ -130,6 +130,13 @@
     briefcase: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 7V5.5A2.5 2.5 0 0 1 10.5 3h3A2.5 2.5 0 0 1 16 5.5V7M3 13h18"/>',
     pin: '<path d="M12 21s-7-6.1-7-11.5a7 7 0 0 1 14 0C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
     back: '<path d="m15 18-6-6 6-6"/>',
+    chat: '<path d="M20.5 11.6a8.4 8.4 0 0 1-12.3 7.5l-4.7 1.4 1.4-4.6A8.4 8.4 0 1 1 20.5 11.6z"/>',
+    dots: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>',
+    up: '<path d="M12 19.5v-15M5.5 11 12 4.5l6.5 6.5"/>',
+    ban: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
+    bin: '<path d="M4 6.5h16M9 6.5V4.2h6v2.3M6 6.5l1 13.3h10l1-13.3M10 10.5v5.5M14 10.5v5.5"/>',
+    seen1: '<path d="m4.5 12.5 4.7 4.7L19.5 7"/>',
+    seen2: '<path d="m1.5 12.5 4.7 4.7L16.5 7M11.5 16.2l1 1L22.8 7"/>',
     repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
     route: '<path d="M3 11 22 2l-9 19-2-8z"/>',
     insta: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5h.01"/>',
@@ -346,6 +353,7 @@
     days: [], daysStale: true,
     pending: null,
     clients: null, query: '',
+    chats: null, people: 'list',   // вкладка «Клиенты»: list — сами клиенты, chats — переписки
     schedule: null,
     bookings: new Map(),   // id -> запись, чтобы открывать карточку откуда угодно
   };
@@ -408,8 +416,10 @@
     if (ids() !== was) refreshTab('home');
   }
   async function loadClients() {
-    const data = await api('/clients');
+    const [data, talks] = await Promise.all([api('/clients'), S.boot.place ? api('/chats') : { chats: [], unread: 0 }]);
     S.clients = data.clients;
+    S.chats = talks.chats;
+    S.boot.unread = talks.unread;
     for (const c of S.clients) remember(c.history);
   }
   // график поменялся — обновляем и строки графика во вкладке «Салон»
@@ -473,6 +483,7 @@
     const badges = {
       home: S.mode === 'master' && S.boot.stats ? [S.boot.stats.pending, ''] : [0],
       my: S.mode === 'client' && S.my ? [S.my.upcoming.length, 'soft'] : [0],
+      clients: [S.boot.unread], salon: [S.boot.unread_mine],   // непрочитанные сообщения
     };
     // кнопки создаём один раз на режим и язык: тогда «линза» плавно перетекает между вкладками
     const key = `${S.mode}-${LANG}-${!!S.boot.account}`;
@@ -627,14 +638,14 @@
         <h1 class="hero-title">${t('Здравствуйте, {name}', { name: esc(b.user.first_name) })}</h1>
       </header>
       ${catCard({ top: t('Онлайн-запись'), big: 'Zabook', sub: t('Клиенты записываются сами') })}
+      <div class="sec-title">${t('Вы клиент?')}</div>
+      <div class="group"><div class="row role"><span class="role-ic">${icon('link')}</span>
+        <div class="row-main"><div class="row-title">${t('Откройте ссылку мастера')}</div><div class="row-sub wrap">${t('Ту, что он дал вам. Запись к нему откроется сразу.')}</div></div></div></div>
       <div class="sec-title">${t('Вы мастер?')}</div>
       <div class="group pad">${steps([t('Создайте кабинет: услуги, цены и часы работы'), t('Отправьте клиентам свою ссылку'), t('Они запишутся сами, а заявка придёт вам')])}
         <button class="btn primary" data-act="wiz-open">${t('Создать кабинет')}</button></div>
       <p class="fine center">${t('Первые {days} бесплатно.', { days: plural(b.trial_days, t('день|дня|дней')) })}</p>
       <button class="quiet" data-act="enter">${icon('key', 'ic-sm')}${t('Уже есть кабинет? Войти по ключу')}</button>
-      <div class="sec-title">${t('Вы клиент?')}</div>
-      <div class="group"><div class="row role"><span class="role-ic">${icon('link')}</span>
-        <div class="row-main"><div class="row-title">${t('Откройте ссылку мастера')}</div><div class="row-sub wrap">${t('Её присылает мастер. По ней сразу откроется запись к нему.')}</div></div></div></div>
       ${langSwitch()}
     </section>`;
   }
@@ -1056,13 +1067,17 @@
     const list = S.clients;
     const head = `<header class="hero">${heroTop(t('Кабинет мастера'))}<h1 class="hero-title">${t('Клиенты')}</h1></header>`;
     if (list == null) return `<section class="page">${head}<div class="sk" style="height:420px"></div></section>`;
+    const talks = S.chats || [];
+    const tabs = !list.length && !talks.length ? '' : `<div class="people-seg">${peek()}<div class="seg" role="group">${[['list', t('Клиенты')], ['chats', t('Чаты')]].map(([id, label]) =>
+      `<button class="${S.people === id ? 'on' : ''}" data-act="people" data-to="${id}">${label}${id === 'chats' && S.boot.unread ? `<b class="badge">${S.boot.unread}</b>` : ''}</button>`).join('')}</div></div>`;
+    if (tabs && S.boot.place && S.people === 'chats') return `<section class="page">${head}${tabs}${chatRows()}</section>`;
     if (!list.length) {
       const a = S.boot.account, link = a && a.subscription.state !== 'over';
-      return `<section class="page">${head}${catCard({ ...noClientsNote(), ...(link ? {} : { sub: '' }) })}${link ? linkCard(a.link) : `<p class="fine center">${t('Здесь появится каждый, кто запишется через бота или кого вы добавите сами.')}</p>`}
+      return `<section class="page">${head}${S.boot.place ? tabs : ''}${catCard({ ...noClientsNote(), ...(link ? {} : { sub: '' }) })}${link ? linkCard(a.link) : `<p class="fine center">${t('Здесь появится каждый, кто запишется через бота или кого вы добавите сами.')}</p>`}
         <button class="btn soft after" data-act="new-booking">${t('Записать клиента')}</button>${importButton()}</section>`;
     }
-    return `<section class="page">${head}
-      <div class="search">${peek()}<label>${icon('search', 'ic-sm')}<input id="q" type="search" placeholder="${t('Имя или телефон')}" value="${esc(S.query)}" autocomplete="off" enterkeyhint="search"></label></div>
+    return `<section class="page">${head}${S.boot.place ? tabs : ''}
+      <div class="search">${S.boot.place && tabs ? '' : peek()}<label>${icon('search', 'ic-sm')}<input id="q" type="search" placeholder="${t('Имя или телефон')}" value="${esc(S.query)}" autocomplete="off" enterkeyhint="search"></label></div>
       <div id="client-list">${clientRows()}</div>
     </section>`;
   }
@@ -1079,6 +1094,15 @@
         <span class="chev">${icon('chevron', 'ic-sm')}</span>
       </button>`).join('')}</div>
       <p class="fine center">${plural(list.length, t('клиент|клиента|клиентов'))}</p>${q ? '' : importButton()}`;
+  }
+
+  function chatRows() {
+    if (!S.chats.length) return emptyState('cat', t('Пока нет сообщений'), t('Написать первым можно из карточки клиента.'));
+    return `<div class="group people">${S.chats.map((c) => `<button class="row" data-act="open-chat" data-id="${c.id}" data-name="${esc(c.name)}">
+        ${avatar(c.name)}
+        <div class="row-main"><div class="chat-top"><span class="row-title">${esc(c.name)}</span><time>${chatWhen(c.at)}</time></div>
+          <div class="chat-top"><span class="row-sub">${c.block ? t('Заблокирован') : (c.mine ? t('Вы: ') : '') + esc(c.text)}</span>${c.unread ? `<b class="count">${c.unread}</b>` : ''}</div></div>
+      </button>`).join('')}</div>`;
   }
 
   // ── перенос клиентов из заметок ───────────────────────────────────────
@@ -1507,13 +1531,15 @@
 
   // ── карточка записи ───────────────────────────────────────────────────
 
+  // чего нет, того и не показываем: клиенту, записанному по телефону, в приложении не написать
   function contactButtons(c) {
-    const tgLink = c.username ? `https://t.me/${c.username}` : '';
-    return `<div class="contacts">
-      <a class="cbtn ${c.phone ? '' : 'disabled'}" ${c.phone ? phoneHref(c.phone) : ''}>${icon('phone')}${t('Позвонить')}</a>
-      <button class="cbtn ${tgLink ? '' : 'disabled'}" data-act="open-tg" data-url="${esc(tgLink)}">${icon('send')}${t('Написать')}</button>
-      <button class="cbtn ${c.phone ? '' : 'disabled'}" data-act="copy" data-text="${esc(c.phone)}">${icon('copy')}${t('Номер')}</button>
-    </div>`;
+    const buttons = [
+      c.phone ? `<a class="cbtn" ${phoneHref(c.phone)}>${icon('phone')}${t('Позвонить')}</a>` : '',
+      c.chat ? `<button class="cbtn" data-act="write-client" data-booking="${c.chat}" data-name="${esc(c.name)}">${icon('chat')}${t('Написать')}</button>`
+        : c.username ? `<button class="cbtn" data-act="open-tg" data-url="https://t.me/${esc(c.username)}">${icon('chat')}${t('Написать')}</button>` : '',
+      c.phone ? `<button class="cbtn" data-act="copy" data-text="${esc(c.phone)}">${icon('copy')}${t('Номер')}</button>` : '',
+    ].join('');
+    return buttons && `<div class="contacts">${buttons}</div>`;
   }
 
   function openBooking(id) {
@@ -1573,7 +1599,7 @@
 
   function profile(c) {
     return `<div class="profile">${avatar(c.name, 'lg')}<div class="profile-name">${esc(c.name)}</div>
-      <div class="profile-sub">${esc(c.phone || t('без телефона'))}${c.username ? ' · @' + esc(c.username) : ''}</div></div>`;
+      <div class="profile-sub">${esc(c.phone || t('без телефона'))}${c.username ? ` · <button data-act="open-tg" data-url="https://t.me/${esc(c.username)}">@${esc(c.username)}</button>` : ''}</div></div>`;
   }
 
   async function bookingAction(id, action, btn) {
@@ -1662,6 +1688,263 @@
       ${history ? `<div class="sec-title">${t('История')}</div><div class="group">${history}</div>` : ''}`;
     const foot = c.sample ? '' : `<button class="btn primary" data-act="rebook" data-key="${esc(c.key)}">${t('Записать снова')}</button>`;
     enableNote(openSheet({ title: t('Клиент'), body, foot }));
+  }
+
+  // ── переписка клиента и мастера ───────────────────────────────────────
+  // у мастера переписок много (/chats/7), у клиента одна — с мастером, который сейчас открыт (/client/chat)
+
+  let chat = null;                 // открытая переписка
+  const chatDrafts = {};           // не отправленное: закрыли окно случайно — текст не пропадёт
+  const onScreen = () => !document.hidden && !(tg && tg.isActive === false);
+  const onDesk = () => !/^(ios|android)/.test((tg && tg.platform) || '');
+  const samePlain = (x, y) => x.replace(/\s+/g, ' ').trim() === y.replace(/\s+/g, ' ').trim();
+  // время — по часам телефона, как в обычной переписке
+  const localDay = (at) => { const d = new Date(at * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+  const localTime = (at) => { const d = new Date(at * 1000); return hm(d.getHours() * 60 + d.getMinutes()); };
+  function chatDay(at) {
+    const day = localDay(at), today = localDay(Date.now() / 1000);
+    return day === today ? t('Сегодня') : day === addDays(today, -1) ? t('Вчера') : dm(day);
+  }
+  const chatWhen = (at) => (localDay(at) === localDay(Date.now() / 1000) ? localTime(at) : chatDay(at));
+
+  async function writeToClient(btn) {
+    btn.classList.add('loading');
+    try {
+      openChat((await api('/chats', { method: 'POST', body: { booking: Number(btn.dataset.booking) } })).id, btn.dataset.name);
+    } catch (e) { handleError(e); }
+    btn.classList.remove('loading');
+  }
+
+  function openChat(id = 0, name = '') {
+    if (chat) return;
+    haptic.tap();
+    const c = {
+      path: id ? `/chats/${id}` : '/client/chat', key: `${S.boot.place}/${id}`,
+      name: name || S.boot.salon.name, list: [], out: [], read: 0, foot: '', sending: Promise.resolve(),
+    };
+    c.sheet = openSheet({ title: '', body: '<div class="msgs" role="log"></div>', onClose: () => shutChat(c) });
+    c.body = $('.sheet-body', c.sheet.el);
+    c.sheet.el.classList.add('chat');
+    $('.sheet-head', c.sheet.el).insertAdjacentHTML('afterbegin',
+      `<button class="nav-btn round sheet-close chat-more" data-act="chat-menu" aria-label="${t('Настройки чата')}">${icon('dots')}</button>`);
+    c.body.addEventListener('scroll', () => { if (c.body.scrollTop < 80) chatOlder(c); }, { passive: true });
+    chat = c;
+    c.fit = () => chatFit(c);
+    if (window.visualViewport) ['resize', 'scroll'].forEach((x) => window.visualViewport.addEventListener(x, c.fit));
+    c.timer = setInterval(() => { if (onScreen()) chatPull(c); }, 2500);
+    c.fit();
+    paintChat(c);
+    chatPull(c);
+  }
+
+  function shutChat(c) {
+    chat = null;
+    clearInterval(c.timer);
+    if (window.visualViewport) ['resize', 'scroll'].forEach((x) => window.visualViewport.removeEventListener(x, c.fit));
+    if (S.mode === 'master') {
+      if (S.clients) loadClients().then(() => { renderTabbar(); if (S.tab === 'clients' && !stack.length) render(); }).catch(() => {});
+    } else checkUnread();
+  }
+
+  // окно занимает всё видимое место, а с открытой клавиатурой стоит прямо над ней
+  function chatFit(c) {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const low = chatIsLow(c), hidden = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    const full = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tg-viewport-stable-height')) || window.innerHeight;
+    c.sheet.el.style.height = `${Math.round(Math.min(full, vv.height) - 16)}px`;
+    c.sheet.el.style.bottom = `${Math.round(hidden)}px`;
+    c.sheet.el.classList.toggle('typing', vv.height < full - 100);
+    if (low) c.body.scrollTop = c.body.scrollHeight;
+  }
+  const chatIsLow = (c) => c.body.scrollHeight - c.body.scrollTop - c.body.clientHeight < 90;
+
+  async function chatPull(c) {
+    if (c.busy) return;
+    c.busy = true;
+    const last = c.list.length ? c.list[c.list.length - 1].id : 0;
+    try {
+      const data = await api(c.path + (last ? `?after=${last}` : ''), { limit: 15000 });
+      if (!last) c.more = data.more;
+      Object.assign(c, { ready: true, name: data.name, read: data.read, block: data.block, refused: data.refused, muted: data.muted });
+      const fresh = chatMerge(c, data.messages);
+      if (last && fresh.some((m) => !m.mine)) haptic.select();
+      paintChat(c);
+    } catch (e) {
+      if (e.status && e.status < 500) { c.sheet.close(); handleError(e); } else if (!c.ready && !c.told) { c.told = true; handleError(e); }
+    }
+    c.busy = false;
+  }
+
+  async function chatOlder(c) {
+    if (!c.more || c.older || !c.list.length) return;
+    c.older = true;
+    try {
+      const data = await api(`${c.path}?before=${c.list[0].id}`);
+      c.more = data.more;
+      const from = c.body.scrollHeight - c.body.scrollTop;
+      chatMerge(c, data.messages);
+      paintChat(c);
+      c.body.scrollTop = c.body.scrollHeight - from;   // то, что читали, остаётся на месте
+    } catch (e) { /* попробуем при следующей прокрутке */ }
+    c.older = false;
+  }
+
+  // сообщения с сервера: каждое один раз. Своё могло дойти, а ответ потеряться — тогда убираем его из неотправленных
+  function chatMerge(c, messages) {
+    const known = new Set(c.list.map((m) => m.id)), fresh = messages.filter((m) => !known.has(m.id));
+    for (const m of fresh) {
+      const i = m.mine ? c.out.findIndex((x) => samePlain(x.text, m.text)) : -1;
+      if (i >= 0) c.out.splice(i, 1);
+    }
+    c.list = [...c.list, ...fresh].sort((x, y) => x.id - y.id);
+    return fresh;
+  }
+
+  const chatText = (s) => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,!?:;)]/g, (url) => `<button data-act="chat-link" data-url="${url}">${url}</button>`);
+
+  function paintChat(c) {
+    if (c !== chat) return;
+    $('.sheet-title', c.sheet.el).textContent = c.name;
+    let day = '', side = null;
+    const rows = [...c.list, ...c.out].map((m) => {
+      const label = chatDay(m.at), head = label === day ? '' : `<div class="msg-day">${label}</div>`;
+      const next = !head && side === m.mine;
+      day = label;
+      side = m.mine;
+      const mark = !m.mine ? '' : m.fail ? `<span class="msg-fail">!</span>` : icon(!m.id ? 'clock' : m.id <= c.read ? 'seen2' : 'seen1', 'ic-xs');
+      return `${head}<div class="msg ${m.mine ? 'mine' : ''} ${next ? 'next' : ''}" ${m.fail ? `data-act="chat-retry" data-n="${m.n}"` : ''}>${chatText(m.text)}<span class="msg-at">${m.fail ? t('Не отправлено') : localTime(m.at)}${mark}</span></div>`;
+    }).join('');
+    const html = rows || (c.ready ? `<div class="chat-empty">${emptyState('cat', c.path === '/client/chat' ? t('Напишите мастеру') : t('Напишите клиенту'),
+      c.path === '/client/chat' ? t('Можно спросить о времени, цене или услуге.') : t('Клиент получит сообщение от бота и ответит здесь.'))}</div>` : '');
+    if (html !== c.html) {
+      const low = chatIsLow(c);
+      c.html = html;
+      $('.msgs', c.sheet.el).innerHTML = html;
+      if (low || c.jump) c.body.scrollTop = c.body.scrollHeight;
+      c.jump = false;
+    }
+    const foot = c.block ? 'block' : c.refused ? 'refused' : 'write';
+    if (foot === c.foot) return;
+    c.foot = foot;
+    c.sheet.set('foot', {
+      block: `<p class="fine center">${t('Вы заблокировали этого человека')}</p><button class="btn soft" data-act="chat-block">${t('Разблокировать')}</button>`,
+      refused: `<p class="fine center">${t('Этот человек не принимает ваши сообщения')}</p>`,
+      write: `<div class="composer"><textarea rows="1" maxlength="1000" placeholder="${t('Сообщение')}" aria-label="${t('Сообщение')}"></textarea>
+        <button class="chat-send" data-act="chat-send" aria-label="${t('Отправить')}" disabled>${icon('up')}</button></div>`,
+    }[foot]);
+    if (foot === 'write') enableComposer(c);
+  }
+
+  function enableComposer(c) {
+    const box = $('textarea', c.sheet.el), btn = $('.chat-send', c.sheet.el);
+    const fit = () => {
+      const low = chatIsLow(c);
+      box.style.height = 'auto';
+      box.style.height = `${Math.min(box.scrollHeight, 132)}px`;
+      btn.disabled = !box.value.trim();
+      chatDrafts[c.key] = box.value;
+      if (low) c.body.scrollTop = c.body.scrollHeight;
+    };
+    box.value = chatDrafts[c.key] || '';
+    box.addEventListener('input', fit);
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && onDesk()) { e.preventDefault(); chatSend(); } });
+    btn.addEventListener('mousedown', (e) => e.preventDefault());   // клавиатура после отправки остаётся открытой
+    fit();
+    c.clear = () => { box.value = ''; fit(); };
+    if (onDesk()) box.focus({ preventScroll: true });
+  }
+
+  let chatN = 0;
+  function chatSend() {
+    const c = chat, box = c && $('.composer textarea', c.sheet.el), text = box ? box.value.trim() : '';
+    if (!text) return;
+    haptic.tap();
+    const m = { n: ++chatN, mine: true, text, at: Math.floor(Date.now() / 1000) };
+    c.out.push(m);
+    c.clear();
+    c.jump = true;
+    paintChat(c);
+    c.sending = c.sending.then(() => chatPost(c, m));   // по очереди, чтобы порядок не перепутался
+  }
+
+  async function chatPost(c, m) {
+    if (!c.out.includes(m)) return;   // уже дошло
+    try {
+      const { message } = await api(c.path, { method: 'POST', body: { text: m.text }, limit: 20000 });
+      c.out = c.out.filter((x) => x !== m);
+      if (!c.list.some((x) => x.id === message.id)) c.list = [...c.list, message].sort((x, y) => x.id - y.id);
+      if (mayWrite === null) askToWrite();   // иначе бот не сможет сообщить об ответе
+    } catch (e) {
+      m.fail = true;
+      handleError(e);
+      if (e.status === 409) chatPull(c);
+    }
+    paintChat(c);
+  }
+
+  async function chatRetry(n) {
+    const c = chat, m = c && c.out.find((x) => x.n === n);
+    if (!m) return;
+    delete m.fail;
+    paintChat(c);
+    await chatPull(c);   // вдруг оно всё-таки дошло
+    c.sending = c.sending.then(() => chatPost(c, m));
+  }
+
+  function openChatMenu() {
+    const c = chat;
+    if (!c || !c.ready) return;
+    haptic.tap();
+    c.menu = openSheet({
+      title: t('Настройки чата'),
+      body: `<div class="group menu">
+          <label class="row"><span class="role-ic">${icon('bell')}</span><div class="row-main"><div class="row-title">${t('Уведомления')}</div></div>
+            <span class="switch"><input type="checkbox" data-change="chat-bell" ${c.muted ? '' : 'checked'}><span></span></span></label>
+          <button class="row" data-act="chat-block"><span class="role-ic red">${icon('ban')}</span><div class="row-main"><div class="row-title red">${c.block ? t('Разблокировать') : t('Заблокировать')}</div></div></button>
+          <button class="row" data-act="chat-delete"><span class="role-ic red">${icon('bin')}</span><div class="row-main"><div class="row-title red">${t('Удалить чат у себя')}</div></div></button>
+        </div>
+        <p class="fine">${t('У второго человека переписка останется.')}</p>`,
+    });
+  }
+
+  async function chatPut(c, body) {
+    try { await api(c.path, { method: 'PUT', body }); } catch (e) { handleError(e); return false; }
+    haptic.ok();
+    Object.assign(c, body);
+    paintChat(c);
+    return true;
+  }
+  async function chatBlock() {
+    const c = chat;
+    if (!c) return;
+    if (!c.block && !await confirmDialog(c.path === '/client/chat' ? t('Заблокировать? Мастер не сможет вам писать. Напоминания о записях придут как обычно.')
+      : t('Заблокировать? Клиент не сможет вам писать. Его записи останутся.'))) return;
+    if (await chatPut(c, { block: !c.block }) && c.menu) c.menu.close();
+  }
+  async function chatDelete() {
+    const c = chat;
+    if (!c || !await confirmDialog(t('Удалить чат? Он пропадёт только у вас.'))) return;
+    try { await api(c.path, { method: 'DELETE' }); } catch (e) { return handleError(e); }
+    delete chatDrafts[c.key];
+    c.menu.close();
+    c.sheet.close();
+    haptic.ok();
+    toast(t('Чат удалён у вас'));
+  }
+
+  // непрочитанное: цифра на вкладке появляется сама
+  async function checkUnread() {
+    if (!onScreen() || chat || W || !S.boot || !S.boot.place || !S.mode) return;
+    const mine = S.mode === 'client', key = mine ? 'unread_mine' : 'unread', place = S.boot.place;
+    const { unread } = await api(mine ? '/client/unread' : '/unread').catch(() => ({}));
+    if (unread == null || S.boot.place !== place) return;
+    const changed = S.boot[key] !== unread;
+    S.boot[key] = unread;
+    if (changed) renderTabbar();
+    if (stack.length || W) return;
+    if (!mine && S.tab === 'clients' && S.people === 'chats') refreshTab('clients');
+    else if (changed && !$('#q:focus')) render();
   }
 
   // ── новая запись ──────────────────────────────────────────────────────
@@ -1986,7 +2269,7 @@
       </div>
       ${ask ? `<p class="fine">${t('Куда перевести предоплату, покажем сразу после записи. Деньги идут мастеру.')}</p>` : ''}
       <div id="cl-who">${canCall() ? knownContact() : `<div class="sec-title">${t('Ваши контакты')}</div>${contactFields()}`}</div>
-      <p class="fine">${t('Когда мастер подтвердит запись, бот пришлёт сообщение. За сутки до визита он напомнит о нём.')}</p>`;
+      <p class="fine">${S.boot.salon.auto && !ask ? t('Запись подтвердится сразу. За сутки до визита бот напомнит о нём.') : t('Когда мастер подтвердит запись, бот пришлёт сообщение. За сутки до визита он напомнит о нём.')}</p>`;
     const sheet = openSheet({
       title: t('Подтверждение'),
       body,
@@ -2015,9 +2298,10 @@
       try { tg.requestWriteAccess((yes) => { mayWrite = !!yes; done(); }); } catch (e) { done(); }
     });
   }
+  let booked = null;   // запись, которую только что сделали
   const writeNote = () => (mayWrite === false && has('6.9')
-    ? `<div id="write-note"><p class="fine">${t('Сейчас бот не может вам написать: вы не узнаете, что ответил мастер.')}</p><button class="btn soft" data-act="cl-write">${t('Разрешить сообщения')}</button></div>`
-    : `<p class="fine" id="write-note">${t('Когда мастер подтвердит запись, бот пришлёт вам сообщение.')}</p>`);
+    ? `<div id="write-note"><p class="fine">${booked.status === 'confirmed' ? t('Сейчас бот не может вам написать и не напомнит о визите.') : t('Сейчас бот не может вам написать: вы не узнаете, что ответил мастер.')}</p><button class="btn soft" data-act="cl-write">${t('Разрешить сообщения')}</button></div>`
+    : `<p class="fine" id="write-note">${booked.status === 'confirmed' ? t('За сутки до визита бот напомнит о нём.') : t('Когда мастер подтвердит запись, бот пришлёт вам сообщение.')}</p>`);
 
   async function clSend(btn) {
     btn.classList.add('loading');
@@ -2047,8 +2331,10 @@
   }
 
   function showBooked(b) {
+    booked = b;
+    const sure = b.status === 'confirmed';
     const body = `
-      ${catCard({ kind: 'party', once: true, b, top: `${icon('check', 'ic-sm')}${t('Заявка отправлена')}`, big: b.prepay_state === 'asked' ? t('Осталась предоплата') : t('Ждём ответа'), sub: whenShort(b.day, b.start) })}
+      ${catCard({ kind: 'party', once: true, b, top: `${icon('check', 'ic-sm')}${sure ? t('Вы записаны') : t('Заявка отправлена')}`, big: sure ? t('Ждём вас!') : b.prepay_state === 'asked' ? t('Осталась предоплата') : t('Ждём ответа'), sub: whenShort(b.day, b.start) })}
       ${payBox(b)}
       <div class="group">
         ${infoRow(t('День'), dayLong(b.day))}
@@ -2327,6 +2613,7 @@
     const details = [
       s.address ? infoRow(t('Адрес'), `${esc(s.address)}${s.directions ? `<div class="row-note">${esc(s.directions)}</div>` : ''}`, true) : '',
       s.phone ? infoRow(t('Телефон'), esc(s.phone)) : '',
+      s.telegram && S.boot.place ? `<button class="row" data-act="open-tg" data-url="https://t.me/${esc(s.telegram)}"><div class="row-title">Telegram</div><div class="row-value accent">@${esc(s.telegram)}</div></button>` : '',
       s.instagram ? `<button class="row" data-act="open-link" data-url="https://instagram.com/${esc(s.instagram)}"><div class="row-title">Instagram</div><div class="row-value accent">@${esc(s.instagram)}</div></button>` : '',
     ].join('');
     const services = S.boot.services.map((x) => `
@@ -2356,7 +2643,8 @@
     const buttons = [
       s.phone ? `<a class="cbtn" ${phoneHref(s.phone)}>${icon('phone')}${t('Позвонить')}</a>` : '',
       hasRoute() ? `<button class="cbtn" data-act="cl-route">${icon('route')}${t('Маршрут')}</button>` : '',
-      s.telegram ? `<button class="cbtn" data-act="open-tg" data-url="https://t.me/${esc(s.telegram)}">${icon('send')}${t('Написать')}</button>` : '',
+      S.boot.place ? `<button class="cbtn" data-act="open-chat">${icon('chat')}${t('Написать')}${S.boot.unread_mine ? `<b class="badge">${S.boot.unread_mine}</b>` : ''}</button>`
+        : s.telegram ? `<button class="cbtn" data-act="open-tg" data-url="https://t.me/${esc(s.telegram)}">${icon('chat')}${t('Написать')}</button>` : '',
     ].join('');
     return buttons && `<div class="contacts">${buttons}</div>`;
   }
@@ -2675,7 +2963,7 @@
   async function reopen() {
     while (stack.length) closeSheet();
     W = null;
-    Object.assign(S, { day: null, days: [], daysStale: true, pending: null, allRequests: false, clients: null, query: '', schedule: null, cancelled: null, my: null, nb: null });
+    Object.assign(S, { day: null, days: [], daysStale: true, pending: null, allRequests: false, clients: null, query: '', schedule: null, cancelled: null, my: null, nb: null, chats: null, people: 'list' });
     S.bookings.clear();
     Object.assign(C, { step: 'services', services: new Set(), slots: null, day: null, start: null });
     try { await loadBoot(); } catch (e) { return handleError(e); }
@@ -2884,6 +3172,9 @@
         <div class="row duo"><button class="row-go" data-act="prepay"><span class="role-ic">${icon('card')}</span>
           <span class="row-main"><span class="row-title">${t('Предоплата')}</span><span class="row-sub">${a.prepay.active ? money(a.prepay.amount) : t('Выключена')}</span></span><span class="chev">${icon('chevron', 'ic-sm')}</span></button>
           <label class="switch"><input type="checkbox" data-change="prepay" aria-label="${t('Просить предоплату')}" ${a.prepay.active ? 'checked' : ''}><span></span></label></div>
+        <label class="row"><span class="role-ic">${icon('check')}</span>
+          <div class="row-main"><div class="row-title">${t('Автоподтверждение')}</div><div class="row-sub wrap">${!S.boot.salon.auto ? t('Вы отвечаете на каждую запись') : a.prepay.active ? t('Записи с предоплатой ждут вас') : t('Новые записи подтверждаются сразу')}</div></div>
+          <span class="switch"><input type="checkbox" data-change="auto" ${S.boot.salon.auto ? 'checked' : ''}><span></span></span></label>
         ${sub.state === 'over' ? '' : row('story', '', 'window', t('Картинка для сторис'))}
         ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'), a.profile.address ? '' : t('Нет адреса'), a.profile.address ? '' : 'red')}
         ${earned() ? row('cabinet', 'data-kind="earned"', 'coin', t('Zabook вернул вам'), earned().sum ? money(earned().sum) : '') : ''}
@@ -2894,6 +3185,14 @@
         ${row('settings', '', 'gear', t('Настройки'))}
       </div>
       <div class="sec-title">${t('Записи и доход')}</div>${weekBox()}</section>`;
+  }
+
+  // подтверждать записи самому или сразу
+  async function switchAuto(on, el) {
+    try { await api('/settings', { method: 'PUT', body: { auto: on } }); } catch (e) { el.checked = !on; return handleError(e); }
+    haptic.select();
+    S.boot.salon.auto = on;
+    render();
   }
 
   function servicesBody() {
@@ -3557,6 +3856,15 @@
     'import-edit': () => { haptic.tap(); importEdit(); },
     'import-save': (el) => importCheck(el, true),
     'close-sheet': () => closeSheet(),
+    'people': (el) => { haptic.select(); S.people = el.dataset.to; render(); if (S.people === 'chats') refreshTab('clients'); },
+    'open-chat': (el) => openChat(Number(el.dataset.id || 0), el.dataset.name),
+    'write-client': (el) => writeToClient(el),
+    'chat-send': () => chatSend(),
+    'chat-retry': (el) => chatRetry(Number(el.dataset.n)),
+    'chat-link': (el) => openLink(el.dataset.url),
+    'chat-menu': () => openChatMenu(),
+    'chat-block': () => chatBlock(),
+    'chat-delete': () => chatDelete(),
     'open-tg': (el) => {
       const url = el.dataset.url;
       if (!url) return;
@@ -3621,6 +3929,8 @@
   const CHANGES = {
     'paws': () => savePaws(),
     'prepay': (el) => switchPrepay(el.checked, el),
+    'auto': (el) => switchAuto(el.checked, el),
+    'chat-bell': async (el) => { if (!await chatPut(chat, { muted: !el.checked })) el.checked = !el.checked; },
     'shift': (el) => shiftPick(el),
     'wiz-currency': (el) => { W.f.currency = el.value; render(); },
     'wiz-open': (el) => { W.f.open = Number(el.value); render(); },
@@ -3682,6 +3992,9 @@
     const query = new URLSearchParams(location.search);
     // «Записаться снова» в чате: тот же мастер и те же услуги, что в прошлой записи
     const again = query.get('again') && await api(`/client/bookings/${Number(query.get('again'))}/again`, { method: 'POST' }).catch(() => null);
+    // «Ответить» под уведомлением: открываем того мастера или тот кабинет, о котором речь
+    const talk = Number(query.get('chat')) || 0;
+    const found = talk && await api(`/chat-open/${talk}`, { method: 'POST', body: { side: query.get('role') } }).catch(() => null);
     try {
       await loadBoot();
     } catch (e) {
@@ -3701,6 +4014,7 @@
       if (S.boot.mine.id !== S.boot.place || S.mode !== 'master') await openPlace('mine');
       openCabinet('subscription');
     }
+    if (found && S.mode) openChat(S.mode === 'master' ? talk : 0);
     if (query.get('enter') && canSignUp()) openEnter();   // кнопка «Войти по ключу» в чате
 
     // свежие данные, когда человек возвращается в приложение, и раз в минуту
@@ -3716,6 +4030,7 @@
     window.addEventListener('scroll', paintHeader, { passive: true });
     setInterval(tickCat, 5000);
     setInterval(checkNews, 15000);
+    setInterval(checkUnread, 15000);
     setInterval(() => { if (!document.hidden && !stack.length && !$('#q:focus')) refreshTab(S.tab); }, 60000);
   }
 

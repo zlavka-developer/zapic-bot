@@ -97,6 +97,11 @@ class Settings:
         link = self.webapp_link("client")
         return f"{link}&again={booking_id}" if link and booking_id else link
 
+    def chat_link(self, role: str, chat_id: int) -> str | None:
+        """Мини-приложение на переписке. role — кто её откроет: client или master."""
+        link = self.webapp_link(role)
+        return f"{link}&chat={chat_id}" if link else None
+
     def signup_link(self) -> str | None:
         """Адрес мини-приложения сразу на создании своего кабинета."""
         if not self.webapp_url or not self.accounts:

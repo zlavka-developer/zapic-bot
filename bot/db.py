@@ -106,7 +106,8 @@ CREATE TABLE IF NOT EXISTS masters (
     paid       INTEGER NOT NULL DEFAULT 0, -- 0 — идёт пробный период, 1 — подписку уже продлевали
     warned     TEXT,                       -- последнее напоминание о подписке: soon / over
     asked_at   TEXT,                       -- когда мастер последний раз просил продлить
-    key        TEXT                        -- ключ: с ним в кабинет входят с другого Telegram; у кабинетов одного мастера он общий
+    key        TEXT,                       -- ключ: с ним в кабинет входят с другого Telegram; у кабинетов одного мастера он общий
+    auto       INTEGER NOT NULL DEFAULT 0  -- 1 — новые записи подтверждаются сами, 0 — мастер отвечает на каждую
 );
 -- входы в кабинеты по ключу: чей кабинет, с какого аккаунта на какой перешёл
 CREATE TABLE IF NOT EXISTS key_moves (
@@ -230,6 +231,35 @@ CREATE TABLE IF NOT EXISTS paw_cards (
     since    TEXT NOT NULL,                 -- визиты считаем с этого дня
     active   INTEGER NOT NULL DEFAULT 1
 );
+-- переписка клиента и мастера (bot/chats.py). У каждой стороны своё: до какого сообщения прочитала (read), до какого
+-- удалила у себя (gone), заблокировала ли собеседника (block), выключила ли уведомления (mute) и номер уведомления
+-- о новых сообщениях в чате с ботом (note)
+CREATE TABLE IF NOT EXISTS chats (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    salon_id     INTEGER NOT NULL,
+    user_id      INTEGER NOT NULL,           -- клиент
+    name         TEXT NOT NULL,              -- как клиента видит мастер
+    created_at   TEXT NOT NULL,
+    client_read  INTEGER NOT NULL DEFAULT 0,
+    client_gone  INTEGER NOT NULL DEFAULT 0,
+    client_block INTEGER NOT NULL DEFAULT 0,
+    client_mute  INTEGER NOT NULL DEFAULT 0,
+    client_note  INTEGER,
+    master_read  INTEGER NOT NULL DEFAULT 0,
+    master_gone  INTEGER NOT NULL DEFAULT 0,
+    master_block INTEGER NOT NULL DEFAULT 0,
+    master_mute  INTEGER NOT NULL DEFAULT 0,
+    master_note  INTEGER,
+    UNIQUE (salon_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id    INTEGER NOT NULL,
+    side       TEXT NOT NULL,                -- client / master: кто написал
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_chat_messages ON chat_messages(chat_id, id);
 -- кошка, которую выбрал мастер: её видят и клиенты (пусто — белая)
 CREATE TABLE IF NOT EXISTS salon_looks (
     salon_id INTEGER PRIMARY KEY,
@@ -416,6 +446,7 @@ class Account:
     warned: str | None
     asked_at: str | None = None
     key: str | None = field(default=None, repr=False)
+    auto: int = 0
 
     @property
     def is_away(self) -> bool:
@@ -436,6 +467,38 @@ class Copy:
 
 class SlotTaken(Exception):
     pass
+
+
+@dataclass
+class Chat:
+    """Переписка клиента с кабинетом мастера; client_* и master_* — своё у каждой стороны (см. таблицу chats)."""
+
+    id: int
+    salon_id: int
+    user_id: int
+    created_at: str
+    name: str
+    client_read: int
+    client_gone: int
+    client_block: int
+    client_mute: int
+    client_note: int | None
+    master_read: int
+    master_gone: int
+    master_block: int
+    master_mute: int
+    master_note: int | None
+
+    def of(self, side: str, what: str) -> int:
+        return getattr(self, f"{side}_{what}") or 0
+
+
+@dataclass
+class ChatMessage:
+    id: int
+    side: str
+    text: str
+    created_at: str
 
 
 class TooManyCabinets(Exception):
@@ -538,8 +601,11 @@ class Database:
             if "kind" not in {row[1] for row in await cur.fetchall()}:
                 await self.conn.execute("ALTER TABLE return_calls ADD COLUMN kind TEXT NOT NULL DEFAULT 'return'")
         async with self.conn.execute("PRAGMA table_info(masters)") as cur:
-            if "key" not in {row[1] for row in await cur.fetchall()}:
-                await self.conn.execute("ALTER TABLE masters ADD COLUMN key TEXT")
+            found = {row[1] for row in await cur.fetchall()}
+        if "key" not in found:
+            await self.conn.execute("ALTER TABLE masters ADD COLUMN key TEXT")
+        if "auto" not in found:
+            await self.conn.execute("ALTER TABLE masters ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
         await self._allow_many_cabinets()
         await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_masters_key ON masters(key)")
         await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_masters_user ON masters(user_id)")
@@ -827,6 +893,7 @@ class Database:
         return f"""
             UPDATE users SET salon_id=0, role=NULL WHERE user_id={user_id} AND salon_id={salon_id};
             DELETE FROM visits WHERE user_id={user_id} AND salon_id={salon_id};
+            UPDATE chats SET master_note=NULL WHERE salon_id={salon_id};
             DELETE FROM master_cards WHERE chat_id={user_id}
                 AND booking_id IN (SELECT id FROM bookings WHERE salon_id={salon_id});
         """
@@ -878,6 +945,10 @@ class Database:
             raise ValueError(f"Неизвестные поля: {list(profile)}")
         sets = ", ".join(f"{f}=?" for f in profile)
         await self.conn.execute(f"UPDATE masters SET {sets} WHERE id=?", (*profile.values(), salon_id))
+
+    async def set_auto(self, salon_id: int, on: bool) -> None:
+        """Подтверждать новые записи сразу или ждать ответа мастера."""
+        await self.conn.execute("UPDATE masters SET auto=? WHERE id=?", (int(on), salon_id))
 
     async def set_paid_until(self, salon_id: int, until: str) -> None:
         """Продлевает подписку на все кабинеты с этим ключом; напоминания о её конце снова понадобятся."""
@@ -1314,6 +1385,98 @@ class Database:
                ON CONFLICT(owner_id, client) DO UPDATE SET note=excluded.note, updated_at=excluded.updated_at""",
             (owner_id, client, note, utc_now_iso()),
         )
+
+    # ── переписка клиента и мастера ──────────────────────────────────────
+
+    # имя — из последней записи клиента: мастер узнаёт его так же, как в списке клиентов
+    _CHATS = """SELECT c.id, c.salon_id, c.user_id, c.created_at,
+                       COALESCE((SELECT b.client_name FROM bookings b WHERE b.salon_id=c.salon_id AND b.user_id=c.user_id
+                                 ORDER BY b.id DESC LIMIT 1), c.name) AS name,
+                       c.client_read, c.client_gone, c.client_block, c.client_mute, c.client_note,
+                       c.master_read, c.master_gone, c.master_block, c.master_mute, c.master_note
+                FROM chats c """
+
+    async def _chat(self, where: str, params: tuple) -> Chat | None:
+        async with self.conn.execute(self._CHATS + where, params) as cur:
+            row = await cur.fetchone()
+        return Chat(**dict(row)) if row else None
+
+    async def chat(self, chat_id: int) -> Chat | None:
+        return await self._chat("WHERE c.id=?", (chat_id,))
+
+    async def chat_with(self, salon_id: int, user_id: int) -> Chat | None:
+        return await self._chat("WHERE c.salon_id=? AND c.user_id=?", (salon_id, user_id))
+
+    async def open_chat(self, salon_id: int, user_id: int, name: str) -> Chat:
+        await self.conn.execute(
+            """INSERT INTO chats(salon_id, user_id, name, created_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(salon_id, user_id) DO UPDATE SET name=excluded.name""",
+            (salon_id, user_id, name, utc_now_iso()),
+        )
+        return await self.chat_with(salon_id, user_id)
+
+    async def set_chat(self, chat_id: int, **fields: int | None) -> None:
+        if not fields or any(f.partition("_")[0] not in ("client", "master")
+                             or f.partition("_")[2] not in ("read", "gone", "block", "mute", "note") for f in fields):
+            raise ValueError(f"Неизвестные поля: {list(fields)}")
+        sets = ", ".join(f"{f}=?" for f in fields)
+        await self.conn.execute(f"UPDATE chats SET {sets} WHERE id=?", (*fields.values(), chat_id))
+
+    async def chats_of(self, salon_id: int) -> list[dict]:
+        """Переписки кабинета, последние сверху: чат, его последнее сообщение и сколько не прочитано мастером."""
+        async with self.conn.execute(
+            self._CHATS + """WHERE c.salon_id=? AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id=c.id AND m.id>c.master_gone)
+                              ORDER BY (SELECT MAX(m.id) FROM chat_messages m WHERE m.chat_id=c.id) DESC""", (salon_id,)) as cur:
+            chats = [Chat(**dict(row)) async for row in cur]
+        return [{"chat": c, "last": (await self.chat_messages(c.id, 0, limit=1))[0], "unread": await self.chat_unread(c, "master")}
+                for c in chats]
+
+    async def chat_messages(self, chat_id: int, after: int, before: int = 0, limit: int = 60) -> list[ChatMessage]:
+        """Сообщения после after (и раньше before), не больше limit последних, по порядку."""
+        async with self.conn.execute(
+            f"SELECT id, side, text, created_at FROM chat_messages WHERE chat_id=? AND id>? {'AND id<?' if before else ''}"
+            " ORDER BY id DESC LIMIT ?", (chat_id, after, *([before] if before else []), limit)) as cur:
+            rows = await cur.fetchall()
+        return [ChatMessage(*row) for row in reversed(rows)]
+
+    async def chat_last(self, chat_id: int) -> int:
+        async with self.conn.execute("SELECT MAX(id) FROM chat_messages WHERE chat_id=?", (chat_id,)) as cur:
+            return (await cur.fetchone())[0] or 0
+
+    async def chat_unread_texts(self, chat: Chat, side: str) -> list[str]:
+        """Что второй человек написал, а эта сторона ещё не прочитала."""
+        async with self.conn.execute(
+            "SELECT text FROM chat_messages WHERE chat_id=? AND side<>? AND id>? ORDER BY id",
+            (chat.id, side, max(chat.of(side, "read"), chat.of(side, "gone")))) as cur:
+            return [row[0] async for row in cur]
+
+    async def chat_unread(self, chat: Chat, side: str) -> int:
+        return len(await self.chat_unread_texts(chat, side))
+
+    async def chats_unread(self, salon_id: int) -> int:
+        """В скольких переписках мастера ждёт непрочитанное."""
+        async with self.conn.execute(
+            """SELECT COUNT(*) FROM chats c WHERE c.salon_id=? AND EXISTS (SELECT 1 FROM chat_messages m
+                 WHERE m.chat_id=c.id AND m.side='client' AND m.id>MAX(c.master_read, c.master_gone))""", (salon_id,)) as cur:
+            return (await cur.fetchone())[0]
+
+    async def chat_sent_since(self, chat_id: int, side: str, since: str) -> int:
+        async with self.conn.execute("SELECT COUNT(*) FROM chat_messages WHERE chat_id=? AND side=? AND created_at>=?",
+                                     (chat_id, side, since)) as cur:
+            return (await cur.fetchone())[0]
+
+    async def add_chat_message(self, chat_id: int, side: str, text: str) -> int:
+        cur = await self.conn.execute("INSERT INTO chat_messages(chat_id, side, text, created_at) VALUES (?, ?, ?, ?)",
+                                      (chat_id, side, text, utc_now_iso()))
+        return int(cur.lastrowid)
+
+    async def forget_chat(self, chat_id: int, side: str) -> None:
+        """Удаляет переписку только у этой стороны. Что удалили обе, стираем совсем."""
+        last = await self.chat_last(chat_id)
+        await self.set_chat(chat_id, **{f"{side}_gone": last, f"{side}_read": last})
+        await self.conn.execute(
+            "DELETE FROM chat_messages WHERE chat_id=? AND id<=(SELECT MIN(client_gone, master_gone) FROM chats WHERE id=?)",
+            (chat_id, chat_id))
 
     # ── лист ожидания ────────────────────────────────────────────────────
 

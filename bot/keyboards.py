@@ -248,6 +248,12 @@ def enter_kb(settings: Settings) -> InlineKeyboardMarkup | None:
     return kb([ib(_("Войти по ключу"), E.lock, web_app=url)]) if url else None
 
 
+def chat_kb(settings: Settings, role: str, chat_id: int) -> InlineKeyboardMarkup | None:
+    """Под новым сообщением: приложение сразу на этой переписке."""
+    url = settings.chat_link(role, chat_id)
+    return kb([ib(_("Ответить"), E.chat_ok, web_app=url, style="primary")]) if url else None
+
+
 def admin_account_kb(salon_id: int) -> InlineKeyboardMarkup:
     return kb([ib(_("Продлить на 30 дней"), E.check, cb=Adm(action="extend", id=salon_id), style="success")])
 

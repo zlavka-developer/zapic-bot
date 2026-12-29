@@ -121,12 +121,12 @@ def lobby(first_name: str, trial_days: int) -> str:
     """Старт без ссылки мастера в боте, где есть только аккаунты мастеров."""
     return (
         hello(first_name) + "\n\n" + _("Это бот онлайн-записи к мастерам.") + "\n\n"
-        + f"{E.briefcase} <b>" + _("Я мастер") + "</b>\n"
+        + f"{E.person} <b>" + _("Вы клиент?") + "</b>\n"
+        + _("Откройте ссылку, которую дал вам мастер, — запись к нему откроется сразу.") + "\n\n"
+        + f"{E.briefcase} <b>" + _("Вы мастер?") + "</b>\n"
         + _("Создайте свой кабинет: услуги, график и личная ссылка для клиентов. Заявки приходят сюда, "
             "напоминания клиентам бот отправляет сам. Первые {days} бесплатно.",
-            days=plural(trial_days, "день", "дня", "дней")) + "\n\n"
-        + f"{E.person} <b>" + _("Я клиент") + "</b>\n"
-        + _("Откройте ссылку, которую прислал мастер, — по ней сразу откроется запись к нему.")
+            days=plural(trial_days, "день", "дня", "дней"))
     )
 
 
@@ -700,9 +700,10 @@ def demo_notice_note() -> str:
     return f"{E.robot} <i>" + _("Демо: такое уведомление получит мастер.") + "</i>\n\n"
 
 
-def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool = False, no_shows: int = 0) -> str:
-    """no_shows — сколько раз этот клиент уже не пришёл."""
-    if b.status == "pending" and not missed:
+def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool = False, no_shows: int = 0,
+                fresh: bool = False) -> str:
+    """no_shows — сколько раз этот клиент уже не пришёл. fresh — только что записался и подтверждён сразу."""
+    if fresh or b.status == "pending" and not missed:
         head = f"{E.megaphone} <b>" + _("Новая запись #{id}", id=b.id) + "</b>"
     else:
         head = f"{E.note} <b>" + _("Запись #{id}", id=b.id) + "</b>"
@@ -715,7 +716,7 @@ def master_card(b: Booking, today: date, demo_copy: bool = False, missed: bool =
         + ("💌 " + _("Бот позвал снова, и клиент записался") + "\n" if b.source == "return" else "")
         + ("📣 " + _("Из приглашения на свободное время") + "\n" if b.source == "fill" else "")
         + (f"{E.warning} " + _("Раньше не пришёл: {times}", times=plural(no_shows, "раз", "раза", "раз")) + "\n"
-           if no_shows and b.status == "pending" else "")
+           if no_shows and (fresh or b.status == "pending") else "")
         + master_prepay_line(b)
         + f"\n{status_line(b, missed)}"
     )
@@ -829,6 +830,13 @@ def subscription_state(state: dict) -> str:
 def cabinet_line(name: str) -> str:
     """Первая строка сообщения мастеру, у которого несколько кабинетов: о каком из них речь."""
     return f"{E.briefcase} <b>{esc(name)}</b>\n\n" if name else ""
+
+
+def chat_note(who: str, texts: list[str], more: int = 0) -> str:
+    """Новые сообщения в переписке. more — сколько ещё непрочитанных не поместилось."""
+    lines = [esc(x if len(x) <= 300 else x[:297] + "…") for x in texts]
+    return (f"{E.chat_ok} <b>{esc(who)}</b>\n\n" + (_("Ещё сообщений: {n}", n=more) + "\n\n" if more else "")
+            + "\n\n".join(lines))
 
 
 def admin_new_account(a: Account, state: dict, more: bool = False) -> str:

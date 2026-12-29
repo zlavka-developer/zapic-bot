@@ -1969,6 +1969,21 @@
     } catch (e) { btn.classList.remove('loading'); handleError(e); refreshTab('my'); }
   }
 
+  // включить или выключить одним нажатием; сумма и реквизиты остаются. Их ещё нет — сначала спросим
+  async function switchPrepay(on, el) {
+    const p = S.boot.account.prepay;
+    if (on && !(p.amount && p.details)) { el.checked = false; openPrepay(p.who); return false; }
+    haptic.select();
+    el.disabled = true;
+    try {
+      await api('/account/prepay', { method: 'PUT', body: { ...p, active: on } });
+      await loadBoot();
+    } catch (e) { el.disabled = false; el.checked = !on; handleError(e); return false; }
+    toast(on ? t('Предоплата включена') : t('Предоплата выключена'));
+    if (S.tab === 'cabinet') setTimeout(render, 250);
+    return true;
+  }
+
   // мастер настраивает: сколько, с кого и куда переводить
   function openPrepay(who) {
     haptic.tap();
@@ -1985,10 +2000,15 @@
           <div id="pp-view">${preview()}</div>` : ''}
         <p class="fine">${t('Клиент переводит деньги сразу вам, Zabook их не видит и ничего не берёт. Деньги пришли — нажмите «Деньги пришли», и запись подтвердится.')}</p>
         ${f.active && f.who !== 'all' ? `<p class="fine">${f.who === 'new' ? t('Попросим у тех, кто ещё не был у вас, и у тех, кто записался и не пришёл.') : t('Попросим только у тех, кого вы отметили «Не пришёл». Отметить можно в записи, когда визит начался.')}</p>` : ''}`);
-      sheet.set('foot', f.active || p.active ? `<button class="btn primary" data-act="prepay-save">${t('Сохранить')}</button>` : '');
+      sheet.set('foot', f.active ? `<button class="btn primary" data-act="prepay-save">${t('Сохранить')}</button>` : '');
     };
     sheet.el.addEventListener('change', (e) => {
-      if (e.target.id === 'pp-on') { f.active = e.target.checked; haptic.select(); setTimeout(draw, 220); }
+      if (e.target.id === 'pp-on') {
+        const saved = S.boot.account.prepay, on = f.active = e.target.checked;
+        if (on ? saved.amount && saved.details : saved.active) switchPrepay(on, e.target).then((ok) => { if (!ok) { f.active = !on; draw(); } });
+        else haptic.select();
+        setTimeout(draw, 220);
+      }
       if (e.target.id === 'pp-who') { f.who = e.target.value; haptic.select(); draw(); }
     });
     sheet.el.addEventListener('input', (e) => {
@@ -2720,7 +2740,9 @@
       <div class="group own menu">
         ${row('cabinet', 'data-kind="services"', 'scissors', t('Услуги и цены'), a.services.length)}
         ${row('cabinet', 'data-kind="paws"', 'paw', t('Карта с лапками'), a.paws.active ? `−${a.paws.percent} %` : t('Выключена'))}
-        ${row('prepay', '', 'card', t('Предоплата'), a.prepay.active ? money(a.prepay.amount) : t('Выключена'))}
+        <div class="row duo"><button class="row-go" data-act="prepay"><span class="role-ic">${icon('card')}</span>
+          <span class="row-main"><span class="row-title">${t('Предоплата')}</span><span class="row-sub">${a.prepay.active ? money(a.prepay.amount) : t('Выключена')}</span></span><span class="chev">${icon('chevron', 'ic-sm')}</span></button>
+          <label class="switch"><input type="checkbox" data-change="prepay" aria-label="${t('Просить предоплату')}" ${a.prepay.active ? 'checked' : ''}><span></span></label></div>
         ${sub.state === 'over' ? '' : row('story', '', 'window', t('Картинка для сторис'))}
         ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'))}
         ${earned() ? row('cabinet', 'data-kind="earned"', 'coin', t('Zabook вернул вам'), earned().sum ? money(earned().sum) : '') : ''}
@@ -3424,6 +3446,7 @@
 
   const CHANGES = {
     'paws': () => savePaws(),
+    'prepay': (el) => switchPrepay(el.checked, el),
     'brk-wd': () => breakFillStarts(),
     'brk-s': (el) => breakFillEnds(breakDay(), Number(el.value), Number(el.value) + 60),
     'brk-e': () => breakUpdateFoot(),

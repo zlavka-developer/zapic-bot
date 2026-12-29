@@ -264,6 +264,11 @@ body.sheet-open .tabbar { opacity: 0; transform: translateY(24px); pointer-event
 .seg button.on { background: var(--card); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); font-weight: 600; }
 [data-scheme="dark"] .seg button.on { background: rgba(118, 118, 128, 0.6); }
 
+.row.duo { padding: 0 16px 0 0; }
+.row-go { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 11px 0 11px 16px; text-align: left; }
+.row-go:active { opacity: 0.6; }
+.row-go :is(.row-title, .row-sub) { display: block; }
+
 .switch { position: relative; width: 58px; height: 28px; flex: none; }
 .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
 .switch span { position: absolute; inset: 0; border-radius: 14px; background: var(--fill); transition: background 0.25s; }

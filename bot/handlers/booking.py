@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from aiogram import F, Router
-from aiogram.filters import Command
+from aiogram.filters import Command, or_f
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
@@ -23,6 +23,7 @@ from ..slots import available_days, available_starts
 from ..ui import remove_reply_keyboard, show, today
 from ..utils import clean_name, fmt_price, normalize_phone
 from ..i18n import _, variants
+from .common import client_screen
 from .states import BookingForm
 
 router = Router(name="booking")
@@ -31,10 +32,10 @@ router = Router(name="booking")
 # ── экраны ───────────────────────────────────────────────────────────────
 
 
-async def show_services(event, state: FSMContext, salon: Salon) -> None:
+async def show_services(event, state: FSMContext, settings: Settings, salon: Salon) -> None:
     await state.set_state(None)
     if not salon.is_open:
-        return await show(event, T.booking_closed(salon), K.contacts_kb(salon))
+        return await show(event, T.booking_closed(salon), K.contacts_kb(settings, salon))
     selected = (await state.get_data()).get("service_ids", [])
     combo = salon.combo(selected)
     await show(event, T.step_service(combo), K.services_kb(salon, combo.ids if combo else []))
@@ -83,30 +84,69 @@ async def _context(state: FSMContext, salon: Salon, *keys: str) -> tuple[dict, C
     return data, combo
 
 
+# ── есть мини-приложение: в чате не записываем, зовём туда ─────────────────
+
+
+def in_app(_event, settings: Settings) -> bool:
+    return bool(settings.webapp_url)
+
+
+@router.message(Command("book"), in_app)
+async def cmd_book_in_app(message: Message, state: FSMContext, settings: Settings, salon: Salon) -> None:
+    await state.clear()
+    text, markup = client_screen(settings, salon, message.from_user.id)
+    await message.answer(text, reply_markup=markup)
+
+
+@router.callback_query(K.Rebook.filter(), in_app)
+async def on_rebook_in_app(cb: CallbackQuery, callback_data: K.Rebook, db: Database, settings: Settings, salon: Salon) -> None:
+    """Кнопка из старого сообщения: приложение откроется у того же мастера, с теми же услугами."""
+    booking = await db.get_booking(callback_data.id)
+    mine = booking is not None and booking.user_id == cb.from_user.id
+    if mine:
+        settings, salon = await follow(db, settings, salon, booking)
+    text, markup = client_screen(settings, salon, cb.from_user.id)
+    if mine and salon.is_open:
+        markup = K.kb([K.book_btn(settings, booking_id=booking.id)])
+    await show(cb, text, markup)
+    await cb.answer()
+
+
+@router.callback_query(or_f(K.Menu.filter(F.action == "book"), K.Svc.filter(), K.Day.filter(), K.Slot.filter(),
+                            K.Flow.filter()), in_app)
+async def on_step_in_app(cb: CallbackQuery, state: FSMContext, settings: Settings, salon: Salon) -> None:
+    """Кнопки записи из старых сообщений."""
+    await state.clear()
+    if settings.lobby:
+        return await cb.answer(_("Кнопка устарела — откройте меню заново: /start"), show_alert=True)
+    await show(cb, *client_screen(settings, salon, cb.from_user.id))
+    await cb.answer()
+
+
 # ── шаг 1: услуги ────────────────────────────────────────────────────────
 
 
 @router.callback_query(K.Menu.filter(F.action == "book"))
-async def on_book(cb: CallbackQuery, state: FSMContext, salon: Salon) -> None:
+async def on_book(cb: CallbackQuery, state: FSMContext, settings: Settings, salon: Salon) -> None:
     await state.set_data({})
-    await show_services(cb, state, salon)
+    await show_services(cb, state, settings, salon)
     await cb.answer()
 
 
 @router.callback_query(K.Flow.filter(F.action == "services"))
-async def on_back_to_services(cb: CallbackQuery, state: FSMContext, salon: Salon) -> None:
+async def on_back_to_services(cb: CallbackQuery, state: FSMContext, settings: Settings, salon: Salon) -> None:
     data = await state.get_data()
     await state.set_data({"service_ids": data.get("service_ids", [])})  # выбор услуг сохраняем
-    await show_services(cb, state, salon)
+    await show_services(cb, state, settings, salon)
     await cb.answer()
 
 
 @router.message(Command("book"))
-async def cmd_book(message: Message, state: FSMContext, salon: Salon) -> None:
+async def cmd_book(message: Message, state: FSMContext, settings: Settings, salon: Salon) -> None:
     if await state.get_state() == BookingForm.phone.state:
         await remove_reply_keyboard(message.bot, message.from_user.id)
     await state.clear()
-    await show_services(message, state, salon)
+    await show_services(message, state, settings, salon)
 
 
 @router.callback_query(K.Svc.filter())
@@ -126,7 +166,7 @@ async def on_toggle_service(cb: CallbackQuery, callback_data: K.Svc, state: FSMC
             return await cb.answer(T.too_long_visit(), show_alert=True)
         selected.append(service.id)
     await state.set_data({"service_ids": selected})
-    await show_services(cb, state, salon)
+    await show_services(cb, state, settings, salon)
     await cb.answer()
 
 
@@ -142,7 +182,7 @@ async def on_rebook(cb: CallbackQuery, callback_data: K.Rebook, state: FSMContex
     combo = salon.combo(booking.service_id.split(",")) if booking and salon.is_open else None
     await state.clear()
     if combo is None:
-        await show_services(cb, state, salon)
+        await show_services(cb, state, settings, salon)
     else:
         await show_days(cb, state, db, settings, salon, combo)
     await cb.answer()
@@ -155,7 +195,7 @@ async def on_rebook(cb: CallbackQuery, callback_data: K.Rebook, state: FSMContex
 async def on_days(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings, salon: Salon) -> None:
     _data, combo = await _context(state, salon)
     if combo is None:
-        await show_services(cb, state, salon)
+        await show_services(cb, state, settings, salon)
         return await cb.answer(_("Отметьте хотя бы одну услугу"))
     await show_days(cb, state, db, settings, salon, combo)
     await cb.answer()
@@ -299,11 +339,11 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
         )
     except TooMany as e:
         await state.clear()
-        await show(cb, T.too_many(settings.max_active_per_user), K.my_bookings_kb(e.upcoming))
+        await show(cb, T.too_many(settings.max_active_per_user), K.my_bookings_kb(settings, e.upcoming))
         return await cb.answer()
     except Closed:
         await state.clear()
-        await show(cb, T.booking_closed(salon), K.contacts_kb(salon))
+        await show(cb, T.booking_closed(salon), K.contacts_kb(settings, salon))
         return await cb.answer()
     except SlotTaken:
         await show_times(cb, state, db, settings, salon, combo, d, prefix=T.slot_taken())

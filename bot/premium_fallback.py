@@ -98,7 +98,19 @@ class PremiumFallbackMiddleware(BaseRequestMiddleware):
                     log.warning("Telegram отклонил премиум-иконки на кнопках (%s). "
                                 "Дальше кнопки будут с обычными эмодзи.", error)
                     return result
-            # 2) совсем без премиум-оформления
+            # 2) без премиум-эмодзи вообще, но кнопки остаются цветными
+            colored = degrade(method, buttons=True, text=True) if runtime.styles else None
+            if colored is not None:
+                try:
+                    result = await make_request(bot, colored)
+                except TelegramBadRequest:
+                    pass
+                else:
+                    runtime.buttons = runtime.text = False
+                    log.warning("Telegram отклонил премиум-эмодзи (%s). Дальше бот работает с обычными эмодзи. "
+                                "Проверьте, что у владельца бота активен Telegram Premium.", error)
+                    return result
+            # 3) и без цвета кнопок
             plain = degrade(method, buttons=True, text=True, styles=True)
             if plain is None:
                 raise

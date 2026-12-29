@@ -866,6 +866,18 @@ async def _own_booking(request: web.Request) -> Booking:
     return booking
 
 
+async def api_client_again(request: web.Request) -> web.Response:
+    """Кнопка «Записаться снова» в чате: открываем мастера этой записи и говорим, какие были услуги."""
+    ctx = _ctx(request)
+    booking = await ctx.db.get_booking(int(request.match_info["id"]))
+    if booking is None or booking.user_id != ctx.uid:
+        raise ApiError(404, _("Запись не найдена"))
+    if ctx.settings.accounts:
+        await ctx.db.set_place(ctx.uid, booking.salon_id)
+    await ctx.db.set_role(ctx.uid, "client")
+    return _json({"services": booking.service_id.split(",")})
+
+
 async def api_client_paid(request: web.Request) -> web.Response:
     """«Перевод сделан»: клиент отправил предоплату мастеру."""
     ctx, booking = _ctx(request), await _own_booking(request)
@@ -1186,6 +1198,7 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_delete(r"/api/client/waits/{id:\d+}", api_client_unwait)
     r.add_get("/api/client/bookings", api_client_bookings)
     r.add_post("/api/client/bookings", api_client_book)
+    r.add_post(r"/api/client/bookings/{id:\d+}/again", api_client_again)
     r.add_post(r"/api/client/bookings/{id:\d+}/paid", api_client_paid)
     r.add_post(r"/api/client/bookings/{id:\d+}/cancel", api_client_cancel)
     # мастер

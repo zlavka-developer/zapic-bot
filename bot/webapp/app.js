@@ -1974,8 +1974,23 @@
     btn.disabled = name.trim().length < 2 || digits.length < 10;
   }
 
+  // Кто открыл приложение по ссылке и не нажимал «Старт», тому бот писать не может. Спрашиваем один раз,
+  // иначе клиент не узнает ни ответ мастера, ни о напоминании
+  let mayWrite = null;
+  function askToWrite() {
+    if (mayWrite === null) mayWrite = !!((tg.initDataUnsafe || {}).user || {}).allows_write_to_pm;
+    if (mayWrite || !has('6.9')) return Promise.resolve();
+    return new Promise((done) => {
+      try { tg.requestWriteAccess((yes) => { mayWrite = !!yes; done(); }); } catch (e) { done(); }
+    });
+  }
+  const writeNote = () => (mayWrite === false && has('6.9')
+    ? `<div id="write-note"><p class="fine">${t('Сейчас бот не может вам написать: вы не узнаете, что ответил мастер.')}</p><button class="btn soft" data-act="cl-write">${t('Разрешить сообщения')}</button></div>`
+    : `<p class="fine" id="write-note">${t('Когда мастер подтвердит запись, бот пришлёт вам сообщение.')}</p>`);
+
   async function clSend(btn) {
     btn.classList.add('loading');
+    await askToWrite();
     try {
       const data = await api('/client/bookings', {
         method: 'POST',
@@ -2010,7 +2025,7 @@
         ${infoRow(t('Стоимость'), money(b.price, b.currency))}
         ${infoRow(t('Услуги'), esc(b.title), true)}
       </div>
-      <p class="fine">${t('Когда мастер подтвердит запись, бот пришлёт вам сообщение.')}</p>`;
+      ${writeNote()}`;
     openSheet({
       title: '',
       body,
@@ -2165,6 +2180,7 @@
     if (!canCall() && !$('#cl-name')) return askContacts(t('Лист ожидания'), t('Имя и телефон нужны, чтобы записать вас, когда время освободится.'), t('Сообщить, если освободится'), 'cl-wait');
     const p = typedContact();
     btn.classList.add('loading');
+    await askToWrite();
     try {
       await api('/client/waits', { method: 'POST', body: { services: [...C.services], day: C.day, name: p.name, phone: p.phone } });
       S.boot.profile = p;
@@ -2746,7 +2762,7 @@
 
   // карточка со ссылкой в своём цвете из настроек. Нажали на саму ссылку — тоже скопировалась
   const PAW = '<path d="M12 11.6c-3 0-5.6 3-5.6 5.6 0 2 1.4 3 3 3 1.1-.3 1.7-.6 2.6-.6s1.5.6 2.6.6c1.6 0 3-1 3-3 0-2.6-2.6-5.6-5.6-5.6z"/><ellipse cx="5" cy="11.2" rx="2" ry="2.7" transform="rotate(-24 5 11.2)"/><ellipse cx="9.2" cy="6.7" rx="2.1" ry="3" transform="rotate(-8 9.2 6.7)"/><ellipse cx="14.8" cy="6.7" rx="2.1" ry="3" transform="rotate(8 14.8 6.7)"/><ellipse cx="19" cy="11.2" rx="2" ry="2.7" transform="rotate(24 19 11.2)"/>';
-  const passUrl = (link) => `<button class="pass-url" data-act="copy-link">${bare(link).replace(/^(.+start=)(.+)$/, '$1<b>$2</b>')}</button>`;
+  const passUrl = (link) => `<button class="pass-url" data-act="copy-link">${bare(link).replace(/^(.+start(?:app)?=)(.+)$/, '$1<b>$2</b>')}</button>`;
   const passTop = (link, end) => `<svg class="pass-paw" viewBox="0 0 24 24" aria-hidden="true">${PAW}</svg><div class="pass-top"><button class="pass-face" data-act="wink" tabindex="-1" aria-hidden="true">${window.ZCat.face()}</button>
         <div class="pass-main"><div class="pass-name">${t('Ссылка для клиентов')}</div>${passUrl(link)}</div>${end}</div>`;
   // не выше карточки с кошкой; всегда открытые шаги (open) — только в конце регистрации
@@ -3475,6 +3491,7 @@
     'cl-time': (el) => openClientConfirm(Number(el.dataset.start)),
     'cl-other-phone': () => otherPhone(),
     'cl-send': (el) => clSend(el),
+    'cl-write': async () => { await askToWrite(); const box = $('#write-note'); if (box) box.outerHTML = writeNote(); },
     'cl-cancel': (el) => clCancel(Number(el.dataset.id), el),
     'cl-route': () => openRoute(),
     'cl-repeat': (el) => {
@@ -3636,19 +3653,22 @@
     // ссылка мастера вида t.me/бот?startapp=код открывает приложение сразу у него
     const code = tg.initDataUnsafe && tg.initDataUnsafe.start_param;
     if (code) await api('/place', { method: 'PUT', body: { to: code } }).catch((e) => handleError(e));
+    const query = new URLSearchParams(location.search);
+    // «Записаться снова» в чате: тот же мастер и те же услуги, что в прошлой записи
+    const again = query.get('again') && await api(`/client/bookings/${Number(query.get('again'))}/again`, { method: 'POST' }).catch(() => null);
     try {
       await loadBoot();
     } catch (e) {
       return handleError(e);
     }
     // режим: из ссылки (?role=…), иначе роль, выбранная раньше в боте или здесь
-    const query = new URLSearchParams(location.search);
     const want = query.get('role');
     let mode = want === 'client' || (want === 'master' && S.boot.can_master) ? want : S.boot.role;
     if (!S.boot.can_master) mode = 'client';
     if (S.boot.lobby) mode = null;
     if (mode) await setMode(mode, { sync: mode !== S.boot.role });
     else { renderTabbar(); render({ keepScroll: false }); }
+    if (again && S.mode === 'client') clStartWith(again.services);
     if (query.get('new') && canSignUp()) await openWizard();   // кнопка «Создать свой кабинет» в чате
     else if (query.get('new') && S.boot.mine && S.boot.mine.id !== S.boot.place) await openPlace('mine');
     if (query.get('sub') && S.boot.mine) {   // кнопка «Продлить» под итогом в чате

@@ -44,7 +44,7 @@ async def on_take(cb: CallbackQuery, callback_data: K.Fill, db: Database, settin
     except SlotTaken:
         left = await available_starts(db, settings, salon, combo, d, last.user_id)
         await show(cb, T.fill_offer(last, combo.title, salon, d, today(settings)) if left else T.fill_missed(),
-                   K.fill_kb(last.id, d, pick_times(left)))
+                   K.fill_kb(settings, last.id, d, pick_times(left)))
         return await cb.answer(_("Это время уже заняли"), show_alert=True)
     await show(cb, T.booking_sent(booking, today(settings), await prepay.details_of(db, booking)), K.sent_kb(booking))
     await cb.answer()

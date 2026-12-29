@@ -179,7 +179,7 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
             await db.mark(b.id, "return_asked")
             async with speaking_to(db, b.user_id):
                 local_today = now.astimezone(tz).date()
-                text, markup = T.return_ask(b, local_today), K.return_kb(b.id)
+                text, markup = T.return_ask(b, local_today), K.return_kb(settings, b.id)
             if await safe_send(bot, b.user_id, text, markup):
                 await db.add_return_call(b.salon_id, b.user_id)
                 sent += 1

@@ -137,7 +137,7 @@ async def decide(bot: Bot, db: Database, settings: Settings, salon: Salon, booki
                 if accept:
                     await safe_send(bot, booking.user_id, T.client_confirmed(booking, salon, d0), K.confirmed_kb(booking.id))
                 else:
-                    await safe_send(bot, booking.user_id, T.client_declined(booking, d0, salon), K.declined_kb(booking.id))
+                    await safe_send(bot, booking.user_id, T.client_declined(booking, d0, salon), K.declined_kb(settings, booking.id))
         if not accept:
             await offer_day(bot, db, settings, salon, booking.day, skip_user=booking.user_id)
     return changed
@@ -151,7 +151,7 @@ async def cancel_by_master(bot: Bot, db: Database, settings: Settings, salon: Sa
         booking = await db.get_booking(booking.id)
         async with speaking_to(db, booking.user_id):
             await safe_send(bot, booking.user_id, T.client_cancelled_by_master(booking, today(settings), salon),
-                            K.declined_kb(booking.id))
+                            K.declined_kb(settings, booking.id))
     if changed:
         await offer_day(bot, db, settings, salon, booking.day, skip_user=booking.user_id)
     return changed

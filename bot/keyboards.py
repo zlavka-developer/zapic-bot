@@ -268,8 +268,28 @@ def to_client_btn() -> InlineKeyboardButton:
 # ── экраны клиента ───────────────────────────────────────────────────────
 
 
-def client_menu(settings: Settings, user_id: int) -> InlineKeyboardMarkup:
+def book_btn(settings: Settings, text: str = "", booking_id: int = 0) -> InlineKeyboardButton:
+    """Запись идёт в мини-приложении, кнопка сразу его открывает. Без адреса приложения записываем в чате."""
+    text = text or _("Записаться")
+    if link := settings.booking_link(booking_id):
+        return ib(text, E.calendar, web_app=link, style="success")
+    return ib(text, E.calendar, cb=Rebook(id=booking_id) if booking_id else Menu(action="book"), style="primary")
+
+
+def app_kb(settings: Settings, user_id: int, is_open: bool = True) -> InlineKeyboardMarkup:
+    """Одна зелёная кнопка: запись, свои записи, цены и адрес — всё в мини-приложении."""
+    rows: list = [[book_btn(settings) if is_open else ib(_("Открыть приложение"), E.diamond, web_app=settings.booking_link())]]
+    if settings.demo_mode:
+        rows.append([ib(_("Что умеет бот"), E.bulb, cb=Menu(action="about"))])
+    if settings.can_open_panel(user_id):
+        rows.append([to_master_btn()])
+    return kb(*rows, *_own_cabinet_rows(settings))
+
+
+def client_menu(settings: Settings, user_id: int, is_open: bool = True) -> InlineKeyboardMarkup:
     """Меню клиента."""
+    if settings.webapp_url:
+        return app_kb(settings, user_id, is_open)
     rows: list = [
         [ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")],
         [ib(_("Мои записи"), E.checkbox, cb=Menu(action="my")),
@@ -279,8 +299,6 @@ def client_menu(settings: Settings, user_id: int) -> InlineKeyboardMarkup:
     ]
     if settings.demo_mode:
         rows.append([ib(_("Что умеет бот"), E.bulb, cb=Menu(action="about"))])
-    if webapp := settings.webapp_link("client"):
-        rows.append([ib(_("Записаться в приложении"), E.diamond, web_app=webapp)])
     if settings.can_open_panel(user_id):
         rows.append([to_master_btn()])
     rows += _own_cabinet_rows(settings)
@@ -369,13 +387,13 @@ def after_booking_kb() -> InlineKeyboardMarkup:
     )
 
 
-def my_bookings_kb(bookings: list[Booking]) -> InlineKeyboardMarkup:
+def my_bookings_kb(settings: Settings, bookings: list[Booking]) -> InlineKeyboardMarkup:
     rows: list = []
     for b in bookings:
         when = f"{fmt_date_short(b.day)}, {hm(b.start_min)}"
         rows += paid_btn(b, when)
         rows.append([ib(_("Отменить {when}", when=when), E.trash, cb=My(action="ask", id=b.id))])
-    rows.append([ib(_("Записаться ещё"), E.plus_circle, cb=Menu(action="book")), home_btn()])
+    rows.append([book_btn(settings, _("Записаться ещё")), home_btn()])
     return kb(*rows)
 
 
@@ -386,15 +404,15 @@ def cancel_confirm_kb(booking_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def empty_my_kb() -> InlineKeyboardMarkup:
-    return kb([ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")], [home_btn()])
+def empty_my_kb(settings: Settings) -> InlineKeyboardMarkup:
+    return kb([book_btn(settings)], [home_btn()])
 
 
-def services_info_kb() -> InlineKeyboardMarkup:
-    return kb([ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")], [home_btn()])
+def services_info_kb(settings: Settings) -> InlineKeyboardMarkup:
+    return kb([book_btn(settings)], [home_btn()])
 
 
-def contacts_kb(salon: Salon) -> InlineKeyboardMarkup:
+def contacts_kb(settings: Settings, salon: Salon) -> InlineKeyboardMarkup:
     rows: list = []
     if salon.latitude is not None:
         rows.append([ib(_("Показать на карте"), E.pin, cb=Menu(action="map"))])
@@ -408,22 +426,22 @@ def contacts_kb(salon: Salon) -> InlineKeyboardMarkup:
         links.append(ib("Instagram", E.camera, url=f"https://instagram.com/{salon.instagram}"))
     if links:
         rows.append(links)
-    rows.append([ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")])
+    rows.append([book_btn(settings)])
     rows.append([home_btn()])
     return kb(*rows)
 
 
-def about_kb(show_panel: bool) -> InlineKeyboardMarkup:
-    rows: list = [[ib(_("Попробовать записаться"), E.calendar, cb=Menu(action="book"), style="primary")]]
+def about_kb(settings: Settings, show_panel: bool) -> InlineKeyboardMarkup:
+    rows: list = [[book_btn(settings, _("Попробовать записаться"))]]
     if show_panel:
         rows.append([ib(_("Попробовать как мастер"), E.briefcase, cb=Role(role="master"))])
     rows.append([home_btn()])
     return kb(*rows)
 
 
-def declined_kb(booking_id: int) -> InlineKeyboardMarkup:
+def declined_kb(settings: Settings, booking_id: int) -> InlineKeyboardMarkup:
     return kb(
-        [ib(_("Выбрать другое время"), E.calendar, cb=Rebook(id=booking_id), style="primary")],
+        [book_btn(settings, _("Выбрать другое время"), booking_id)],
         [home_btn()],
     )
 
@@ -455,9 +473,10 @@ def hot_kb(wait_id: int, starts: list[int]) -> InlineKeyboardMarkup:
     return kb(*rows)
 
 
-def fill_kb(booking_id: int, d: date, starts: list[int]) -> InlineKeyboardMarkup:
+def fill_kb(settings: Settings, booking_id: int, d: date, starts: list[int]) -> InlineKeyboardMarkup:
     rows: list = chunk([ib(hm(m), cb=Fill(id=booking_id, day=d.isoformat(), m=m), style="success") for m in starts], 3)
-    rows.append([ib(_("Другой день"), E.calendar, cb=Rebook(id=booking_id)),
+    link = settings.booking_link(booking_id)   # время этого дня зелёное, другой день — обычная кнопка
+    rows.append([ib(_("Другой день"), E.calendar, web_app=link) if link else ib(_("Другой день"), E.calendar, cb=Rebook(id=booking_id)),
                  ib(_("Не напоминать"), E.cross, cb=Again(action="off", id=booking_id))])
     return kb(*rows)
 
@@ -471,23 +490,23 @@ def review_skip_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb([ib(_("Пропустить"), E.forward, cb=Rate(action="skip", id=booking_id))])
 
 
-def again_kb(booking_id: int) -> InlineKeyboardMarkup:
+def again_kb(settings: Settings, booking_id: int) -> InlineKeyboardMarkup:
     """После отзыва: записаться на те же услуги или в меню."""
     return kb(
-        [ib(_("Записаться снова"), E.calendar, cb=Rebook(id=booking_id), style="primary")],
+        [book_btn(settings, _("Записаться снова"), booking_id)],
         [home_btn()],
     )
 
 
-def return_kb(booking_id: int) -> InlineKeyboardMarkup:
+def return_kb(settings: Settings, booking_id: int) -> InlineKeyboardMarkup:
     return kb(
-        [ib(_("Записаться снова"), E.calendar, cb=Rebook(id=booking_id), style="primary")],
+        [book_btn(settings, _("Записаться снова"), booking_id)],
         [ib(_("Не напоминать"), E.cross, cb=Again(action="off", id=booking_id))],
     )
 
 
-def reviews_kb() -> InlineKeyboardMarkup:
-    return kb([ib(_("Записаться"), E.calendar, cb=Menu(action="book"), style="primary")], [home_btn()])
+def reviews_kb(settings: Settings) -> InlineKeyboardMarkup:
+    return kb([book_btn(settings)], [home_btn()])
 
 
 # ── мастер ───────────────────────────────────────────────────────────────

@@ -303,4 +303,4 @@ async def on_test_after_visit(cb: CallbackQuery, db: Database, settings: Setting
                     K.review_kb(b.id))
     await safe_send(cb.bot, cb.from_user.id,
                     T.demo_when_note(_("через несколько недель, когда пора обновить")) + T.return_ask(b, d0),
-                    K.return_kb(b.id))
+                    K.return_kb(settings, b.id))

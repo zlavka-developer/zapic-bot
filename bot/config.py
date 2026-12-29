@@ -92,6 +92,11 @@ class Settings:
             return self.webapp_url
         return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}role={role}"
 
+    def booking_link(self, booking_id: int = 0) -> str | None:
+        """Мини-приложение на записи. booking_id — к тому же мастеру и на те же услуги, что в этой записи."""
+        link = self.webapp_link("client")
+        return f"{link}&again={booking_id}" if link and booking_id else link
+
     def signup_link(self) -> str | None:
         """Адрес мини-приложения сразу на создании своего кабинета."""
         if not self.webapp_url or not self.accounts:

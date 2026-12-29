@@ -5,7 +5,7 @@ from __future__ import annotations
 from aiogram import F, Router
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from .. import keyboards as K
 from .. import texts as T
@@ -35,6 +35,14 @@ def _first_name(event: Message | CallbackQuery) -> str:
     return event.from_user.first_name or _("друг")
 
 
+def client_screen(settings: Settings, salon: Salon, uid: int, first_name: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    """Первый экран клиента. first_name — поздороваться."""
+    menu = K.client_menu(settings, uid, salon.is_open)
+    if settings.webapp_url:
+        return T.invite(salon, first_name, settings.demo_mode), menu
+    return T.welcome(salon, first_name, settings.demo_mode) if first_name else T.menu(salon), menu
+
+
 async def show_home(event: Message | CallbackQuery, db: Database, settings: Settings, salon: Salon,
                     greet: bool = False) -> None:
     """Главный экран своей роли: выбор роли, меню клиента или панель мастера."""
@@ -46,10 +54,8 @@ async def show_home(event: Message | CallbackQuery, db: Database, settings: Sett
         await show(event, T.role_choice(salon, _first_name(event), settings.demo_mode), K.role_kb(settings))
     elif role == MASTER:
         await render_panel(event, db, settings)
-    elif greet:
-        await show(event, T.welcome(salon, _first_name(event), settings.demo_mode), K.client_menu(settings, uid))
     else:
-        await show(event, T.menu(salon), K.client_menu(settings, uid))
+        await show(event, *client_screen(settings, salon, uid, _first_name(event) if greet else ""))
 
 
 @router.message(CommandStart())
@@ -157,7 +163,7 @@ async def on_role(cb: CallbackQuery, callback_data: K.Role, state: FSMContext,
         await render_panel(cb, db, settings)
         await cb.answer(_("Вы в режиме мастера"))
     else:
-        await show(cb, T.welcome(salon, _first_name(cb), settings.demo_mode), K.client_menu(settings, uid))
+        await show(cb, *client_screen(settings, salon, uid, _first_name(cb)))
         await cb.answer(_("Вы в режиме клиента"))
 
 
@@ -177,8 +183,8 @@ async def on_home(cb: CallbackQuery, state: FSMContext, db: Database, settings: 
 
 
 @router.callback_query(K.Menu.filter(F.action == "services"))
-async def on_services(cb: CallbackQuery, salon: Salon) -> None:
-    await show(cb, T.services_info(salon), K.services_info_kb())
+async def on_services(cb: CallbackQuery, settings: Settings, salon: Salon) -> None:
+    await show(cb, T.services_info(salon), K.services_info_kb(settings))
     await cb.answer()
 
 
@@ -197,7 +203,7 @@ async def on_where(cb: CallbackQuery, callback_data: K.Where, db: Database, sett
 
 async def _show_contacts(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon) -> None:
     schedule = await schedule_for(db, settings, salon, cb.from_user.id)
-    await show(cb, T.contacts(salon, schedule.lines()), K.contacts_kb(salon))
+    await show(cb, T.contacts(salon, schedule.lines()), K.contacts_kb(settings, salon))
     await cb.answer()
 
 
@@ -217,5 +223,5 @@ async def on_map(cb: CallbackQuery, salon: Salon) -> None:
 
 @router.callback_query(K.Menu.filter(F.action == "about"))
 async def on_about(cb: CallbackQuery, settings: Settings) -> None:
-    await show(cb, T.about(), K.about_kb(settings.can_open_panel(cb.from_user.id)))
+    await show(cb, T.about(), K.about_kb(settings, settings.can_open_panel(cb.from_user.id)))
     await cb.answer()

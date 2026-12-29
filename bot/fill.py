@@ -102,7 +102,7 @@ async def send(bot: Bot, db: Database, settings: Settings, salon: Salon, d: date
             b = invite.last
             async with speaking_to(db, b.user_id):
                 sent = await safe_send(bot, b.user_id, T.fill_offer(b, invite.combo.title, salon, d, today(settings)),
-                                       K.fill_kb(b.id, d, pick_times(invite.starts)))
+                                       K.fill_kb(settings, b.id, d, pick_times(invite.starts)))
             await db.mark(b.id, "return_asked")   # «пора снова к мастеру» отдельно уже не нужно
             if sent is not None:
                 await db.add_return_call(settings.salon_id, b.user_id, "fill")

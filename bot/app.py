@@ -24,7 +24,8 @@ from .scheduler import background_loop
 log = logging.getLogger(__name__)
 
 def create_bot(settings: Settings, session=None) -> Bot:
-    runtime.text = runtime.buttons = runtime.styles = settings.premium_emoji
+    runtime.text = runtime.buttons = settings.premium_emoji
+    runtime.styles = True   # цвет кнопок к Premium не относится
     bot = Bot(
         token=settings.bot_token,
         session=session,
@@ -53,6 +54,8 @@ async def on_startup(bot: Bot, dispatcher: Dispatcher, db: Database, settings: S
     me = await bot.get_me()
     log.info("Бот @%s запущен. Демо-режим: %s. Мастера (ADMIN_IDS): %s",
              me.username, "вкл" if settings.demo_mode else "выкл", ", ".join(map(str, settings.admin_ids)) or "—")
+    log.info("Ссылки мастеров открывают %s", "сразу мини-приложение" if me.has_main_web_app
+             else "чат с ботом: главное мини-приложение в BotFather не включено")
     if not settings.admin_ids:
         log.warning("ADMIN_IDS пуст: заявки получит только сам клиент (в демо-режиме). "
                     "Узнайте свой ID командой /id и впишите в .env")

@@ -57,12 +57,27 @@ def welcome(salon: Salon, first_name: str, demo: bool) -> str:
         + "\n" + _("Запишу вас к мастеру за минуту, без переписки в директе.") + "\n\n"
         + _welcome_steps()
     )
-    if demo:
-        text += (
-            f"\n\n{E.robot} <b>" + _("Это демо-бот, вы в режиме клиента.") + "</b> "
-            + _("Запишитесь, а потом нажмите «Перейти в режим мастера» — увидите, как ваша заявка выглядит у мастера.")
-        )
-    return text
+    return text + _demo_hint(demo)
+
+
+def _demo_hint(demo: bool) -> str:
+    if not demo:
+        return ""
+    return (
+        f"\n\n{E.robot} <b>" + _("Это демо-бот, вы в режиме клиента.") + "</b> "
+        + _("Запишитесь, а потом нажмите «Перейти в режим мастера» — увидите, как ваша заявка выглядит у мастера.")
+    )
+
+
+def invite(salon: Salon, first_name: str = "", demo: bool = False) -> str:
+    """Записываются в мини-приложении: сообщение короткое, под ним зелёная кнопка."""
+    text = hello(first_name) + "\n\n" if first_name else ""
+    text += f"{E.home} <b>{esc(_(salon.name))}</b>"
+    if salon.tagline:
+        text += f"\n{esc(_(salon.tagline))}"
+    if not salon.is_open:
+        return f"{text}\n\n" + booking_closed(salon)
+    return f"{text}\n\n" + _("Нажмите на кнопку, выберите услугу и время.") + _demo_hint(demo)
 
 
 def _welcome_steps() -> str:

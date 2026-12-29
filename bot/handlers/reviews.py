@@ -44,20 +44,21 @@ async def on_rate(cb: CallbackQuery, callback_data: K.Rate, state: FSMContext,
         await notify_masters(cb.bot, db, settings, booking, lambda: T.master_review(booking, rating, d0))
 
 
-async def _finish(event: Message | CallbackQuery, state: FSMContext, booking_id: int) -> None:
+async def _finish(event: Message | CallbackQuery, state: FSMContext, settings: Settings, booking_id: int) -> None:
     await state.clear()
     if isinstance(event, CallbackQuery):
-        await show(event, T.review_thanks(), K.again_kb(booking_id))
+        await show(event, T.review_thanks(), K.again_kb(settings, booking_id))
     else:
-        await event.answer(T.review_thanks(), reply_markup=K.again_kb(booking_id))
+        await event.answer(T.review_thanks(), reply_markup=K.again_kb(settings, booking_id))
 
 
 @router.callback_query(K.Rate.filter(F.action == "skip"))
-async def on_skip(cb: CallbackQuery, callback_data: K.Rate, state: FSMContext, db: Database) -> None:
+async def on_skip(cb: CallbackQuery, callback_data: K.Rate, state: FSMContext, db: Database,
+                  settings: Settings) -> None:
     booking = await db.get_booking(callback_data.id)
     if booking is None or booking.user_id != cb.from_user.id:
         return await cb.answer(_("Эта запись уже неактивна"), show_alert=True)
-    await _finish(cb, state, booking.id)
+    await _finish(cb, state, settings, booking.id)
     await cb.answer()
 
 
@@ -79,7 +80,7 @@ async def on_review_text(message: Message, state: FSMContext, db: Database, sett
         with contextlib.suppress(TelegramAPIError):
             await message.bot.edit_message_reply_markup(chat_id=message.chat.id, message_id=data["review_msg"],
                                                         reply_markup=None)
-    await _finish(message, state, booking.id)
+    await _finish(message, state, settings, booking.id)
     settings, _salon = await place_of(db, settings, salon, booking)
     await notify_masters(message.bot, db, settings, booking,
                          lambda: T.master_review_comment(booking, review.rating, text))
@@ -89,12 +90,12 @@ async def on_review_text(message: Message, state: FSMContext, db: Database, sett
 async def on_reviews(cb: CallbackQuery, db: Database, settings: Settings, salon: Salon) -> None:
     d0 = today(settings)
     found = await R.for_clients(db, settings, salon, cb.from_user.id, d0)
-    await show(cb, T.reviews_page(found.items, found.count, found.avg, d0), K.reviews_kb())
+    await show(cb, T.reviews_page(found.items, found.count, found.avg, d0), K.reviews_kb(settings))
     await cb.answer()
 
 
 @router.callback_query(K.Again.filter(F.action == "off"))
-async def on_return_off(cb: CallbackQuery, db: Database) -> None:
+async def on_return_off(cb: CallbackQuery, db: Database, settings: Settings) -> None:
     await db.set_no_return(cb.from_user.id)
-    await show(cb, T.return_off(), K.empty_my_kb())
+    await show(cb, T.return_off(), K.empty_my_kb(settings))
     await cb.answer()

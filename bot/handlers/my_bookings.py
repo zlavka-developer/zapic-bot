@@ -30,7 +30,7 @@ async def render_my(event: CallbackQuery | Message, db: Database, settings: Sett
     text = T.my_bookings(bookings, now.date(), await prepay.details_of(db, waiting) if waiting else "")
     if prefix:
         text = prefix + "\n\n" + text
-    await show(event, text, K.my_bookings_kb(bookings) if bookings else K.empty_my_kb())
+    await show(event, text, K.my_bookings_kb(settings, bookings) if bookings else K.empty_my_kb(settings))
 
 
 @router.message(Command("my"))

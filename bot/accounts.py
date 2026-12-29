@@ -373,8 +373,12 @@ async def enter(bot: Bot, db: Database, settings: Settings, user_id: int, raw_ke
 
 
 async def link(bot: Bot, account: Account) -> str:
-    """Личная ссылка, по которой клиенты записываются к этому мастеру."""
-    return f"https://t.me/{(await bot.me()).username}?start={account.code}"
+    """Личная ссылка, по которой клиенты записываются к этому мастеру.
+
+    Если у бота в BotFather включено главное мини-приложение (Main Mini App), ссылка открывает сразу его.
+    Иначе — чат с ботом, а там кнопка приложения."""
+    me = await bot.me()
+    return f"https://t.me/{me.username}?{'startapp' if me.has_main_web_app else 'start'}={account.code}"
 
 
 # ── подписка ─────────────────────────────────────────────────────────────

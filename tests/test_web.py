@@ -427,7 +427,7 @@ async def test_bot_offers_mini_app_when_url_is_set(env, client):
     assert button.text == "Открыть кабинет мастера" and button.web_app.url == "https://app.example.com?role=master"
     await client.press("Режим клиента")
     button = next(b for b in client.buttons() if b.web_app)
-    assert button.text == "Записаться в приложении" and button.web_app.url == "https://app.example.com?role=client"
+    assert button.text == "Записаться" and button.web_app.url == "https://app.example.com?role=client"
 
     await setup_menu_button(env["bot"], settings)       # кнопка «Приложение» у всех: режим выберет роль
     call = [c for c in env["session"].calls if isinstance(c, SetChatMenuButton)][-1]

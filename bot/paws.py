@@ -35,7 +35,7 @@ def count(card: PawCard, bookings: Iterable[Booking], now: tuple[str, int]) -> P
     paws, booked = 0, None
     for b in sorted(bookings, key=lambda b: (b.day, b.start_min)):
         past = (b.day, b.end_min) <= now
-        if b.day < card.since or (past and b.status != "confirmed"):   # без ответа мастера визита не было
+        if b.day < card.since or b.no_show or (past and b.status != "confirmed"):   # без ответа мастера визита не было
             continue
         if b.discount:
             if past:

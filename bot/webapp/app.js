@@ -106,6 +106,8 @@
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     bell: '<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
     note: '<path d="M5 3.5h14A1.5 1.5 0 0 1 20.5 5v9.5l-6 6H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5z"/><path d="M20.5 14.5h-4.5a1.5 1.5 0 0 0-1.5 1.5v4.5M7.5 8h9M7.5 12h5"/>',
+    card: '<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M2.5 10h19M6.5 15h4"/>',
+    horn: '<path d="M3.5 10.2 20 5v13L3.5 13.8Z"/><path d="M7 14.8v1.7a2.6 2.6 0 0 0 5.1.6l.2-.7"/>',
     window: '<path d="M5 21V10a7 7 0 0 1 14 0v11"/><path d="M12 3v18M5 12.5h14M3 21h18"/>',
     paw: '<path d="M12 12.2c-2.8 0-5 2.7-5 5 0 1.7 1.2 2.6 2.6 2.6.9-.2 1.6-.5 2.4-.5s1.5.3 2.4.5c1.4 0 2.6-.9 2.6-2.6 0-2.3-2.2-5-5-5z" fill="currentColor"/><path d="M5 9.3v1.8M9.3 5v2.2M14.7 5v2.2M19 9.3v1.8" stroke-width="3.4"/>',
     coin: '<circle cx="12" cy="12" r="9.2"/><g transform="translate(5.4 5) scale(0.55)" fill="currentColor" stroke="none"><path d="M12 11.6c-3 0-5.6 3-5.6 5.6 0 2 1.4 3 3 3 1.1-.3 1.7-.6 2.6-.6s1.5.6 2.6.6c1.6 0 3-1 3-3 0-2.6-2.6-5.6-5.6-5.6z"/><circle cx="5" cy="11" r="2.3"/><circle cx="9.2" cy="6.7" r="2.5"/><circle cx="14.8" cy="6.7" r="2.5"/><circle cx="19" cy="11" r="2.3"/></g>',
@@ -355,6 +357,7 @@
   const isOver = (b) => b.day < S.boot.today || (b.day === S.boot.today && (b.status === 'pending' ? b.start : b.end) <= nowMin());
   const overLabel = (b, noAnswer) => !isOver(b) ? '' : b.status === 'pending' ? noAnswer : b.status === 'confirmed' ? t('Визит прошёл') : '';
   function statusChip(b) {
+    if (b.no_show) return `<span class="chip red">${t('Не пришёл')}</span>`;
     const over = overLabel(b, t('Без ответа'));
     if (over) return `<span class="chip">${over}</span>`;
     if (b.status === 'confirmed' && b.answer === 'coming') return `<span class="chip green">${t('Придёт')}</span>`;
@@ -789,7 +792,8 @@
     }
     if (!nowShown) rows.push(`<div class="now"><span>${hm(now)}</span><i></i></div>`);
     const waiting = d.waiting && d.waiting.length ? `<p class="fine waiting">${icon('bell', 'ic-xs')}${t('Ждут, если освободится время: {names}', { names: esc(d.waiting.join(', ')) })}</p>` : '';
-    return head + `<div class="group timeline">${rows.join('')}</div>${waiting}`;
+    const call = d.free.length && S.boot.account && S.boot.account.subscription.state !== 'over' ? `<button class="btn soft call" data-act="fill" data-day="${d.day}">${icon('horn', 'ic-sm')}${t('Заполнить окошки')}</button>` : '';
+    return head + `<div class="group timeline">${rows.join('')}</div>${waiting}${call}`;
   }
 
   // строка дня, как в Календаре: время, цветная метка, кто и что
@@ -799,7 +803,7 @@
         <span class="ev-main"><span class="ev-name">${title}</span>${sub}</span>${side}</${tag}>`;
     if (it.kind === 'bk') {
       const b = it.b;
-      const state = b.sample ? `<span class="chip">${t('Пример')}</span>` : b.status === 'confirmed' && b.answer !== 'coming' && !isOver(b) ? '' : statusChip(b);
+      const state = b.sample ? `<span class="chip">${t('Пример')}</span>` : b.status === 'confirmed' && !b.no_show && b.answer !== 'coming' && !isOver(b) ? '' : statusChip(b);
       return line('button', `data-act="open-booking" data-id="${b.id}"`, b.start, b.end, b.status, esc(b.name) + (b.note ? icon('note', 'ic-xs ev-note') : ''),
         `<span class="ev-sub">${esc(b.title)}</span>${state}`, `<span class="ev-side">${money(b.price, b.currency)}</span>`);
     }
@@ -953,11 +957,16 @@
 
   // ── новая заявка ──────────────────────────────────────────────────────
 
+  // предоплата в заявке: деньги идут мастеру напрямую, поэтому «Деньги пришли» нажимает он сам
+  const needsPay = (b) => b.status === 'pending' && (b.prepay_state === 'asked' || b.prepay_state === 'sent');
+  const payText = (b) => (b.prepay ? { asked: t('Предоплата {sum}: ждём перевод', { sum: money(b.prepay, b.currency) }), sent: t('Клиент перевёл {sum}: проверьте деньги', { sum: money(b.prepay, b.currency) }), got: t('Предоплата {sum} получена', { sum: money(b.prepay, b.currency) }) }[b.prepay_state] : '');
+  const payLine = (b) => (needsPay(b) && b.prepay ? `<span class="req-pay ${b.prepay_state}">${icon('card', 'ic-xs')}${payText(b)}</span>` : '');
+
   function requestCard(b) {
     const actions = b.can_manage
       ? `<div class="btn-row">
           <button class="btn sm danger" data-act="decline" data-id="${b.id}">${t('Отклонить')}</button>
-          <button class="btn sm primary" data-act="confirm" data-id="${b.id}">${t('Подтвердить')}</button>
+          <button class="btn sm primary" data-act="confirm" data-id="${b.id}">${needsPay(b) ? t('Деньги пришли') : t('Подтвердить')}</button>
         </div>`
       : `<p class="fine in">${t('Это пример заявки, им управлять нельзя.')}</p>`;
     return `<article class="group req" id="req-${b.id}">
@@ -965,6 +974,7 @@
         <span class="req-when">${dayShort(b.day)}, ${range(b.start, b.end)}</span>
         <span class="req-line"><b>${esc(b.name)}</b><span>${money(b.price, b.currency)}</span></span>
         <span class="req-sub">${esc(b.title)}</span>
+        ${payLine(b)}${b.no_shows ? `<span class="req-pay red">${icon('warn', 'ic-xs')}${t('Раньше не пришёл: {times}', { times: plural(b.no_shows, t('раз|раза|раз')) })}</span>` : ''}
       </button>
       ${actions}
     </article>`;
@@ -979,7 +989,7 @@
     if (!list.length) {
       const a = S.boot.account, link = a && a.subscription.state !== 'over';
       return `<section class="page">${head}${catCard({ ...noClientsNote(), ...(link ? {} : { sub: '' }) })}${link ? linkCard(a.link) : `<p class="fine center">${t('Здесь появится каждый, кто запишется через бота или кого вы добавите сами.')}</p>`}
-        <button class="btn soft after" data-act="new-booking">${t('Записать клиента')}</button></section>`;
+        <button class="btn soft after" data-act="new-booking">${t('Записать клиента')}</button>${importButton()}</section>`;
     }
     return `<section class="page">${head}
       <div class="search">${peek()}<label>${icon('search', 'ic-sm')}<input id="q" type="search" placeholder="${t('Имя или телефон')}" value="${esc(S.query)}" autocomplete="off" enterkeyhint="search"></label></div>
@@ -998,7 +1008,93 @@
           <div class="row-sub">${c.sample ? t('Пример') : c.next ? whenShort(c.next.day, c.next.start) : c.visits ? plural(c.visits, t('визит|визита|визитов')) : t('нет визитов')}</div></div>
         <span class="chev">${icon('chevron', 'ic-sm')}</span>
       </button>`).join('')}</div>
-      <p class="fine center">${plural(list.length, t('клиент|клиента|клиентов'))}</p>`;
+      <p class="fine center">${plural(list.length, t('клиент|клиента|клиентов'))}</p>${q ? '' : importButton()}`;
+  }
+
+  // ── перенос клиентов из заметок ───────────────────────────────────────
+  // мастер вставляет список как есть; сервер сначала показывает, что понял, и только потом сохраняет
+
+  let importText = '';   // закрыли окно случайно — текст не пропадёт
+  const importButton = () => (S.boot.account && S.boot.account.subscription.state !== 'over' ? `<button class="btn soft after" data-act="import">${icon('note', 'ic-sm')}${t('Перенести из заметок')}</button>` : '');
+  function openImport() {
+    haptic.tap();
+    S.import = { sheet: openSheet({ title: t('Перенос клиентов'), body: '' }), service: '', rows: [] };
+    importEdit();
+  }
+  function importEdit() {
+    const { sheet } = S.import;
+    sheet.set('body', `<label class="group note import"><textarea id="im-text" maxlength="20000" placeholder="${esc(t('Аня, 15 января, 14:00, маникюр\nОля 16.01 в 12 педикюр 30 €\nКатя +357 99 123456, аллергия на лак'))}">${esc(importText)}</textarea></label>
+      <p class="fine">${t('Вставьте список как есть: из заметок, переписки или таблицы. Каждый клиент с новой строки. Бот сам найдёт имена, телефоны, даты и услуги.')}</p>`);
+    sheet.set('foot', `<button class="btn primary" id="im-check" data-act="import-check">${t('Проверить')}</button>`);
+    const el = $('#im-text', sheet.el), ready = () => { importText = el.value; $('#im-check', sheet.el).disabled = !importText.trim(); };
+    el.addEventListener('input', ready);
+    ready();
+  }
+  async function importCheck(btn, save = false) {
+    const im = S.import;
+    if (btn) btn.classList.add('loading');
+    try {
+      im.rows = (await api('/account/import', { method: 'POST', body: { text: importText, service: im.service, save } })).rows;
+    } catch (e) { if (btn) btn.classList.remove('loading'); return handleError(e); }
+    haptic.ok();
+    if (!save) return importShow();
+    importText = '';
+    closeSheet();
+    await reloadAll().catch(handleError);
+    openSheet({
+      title: t('Готово'),
+      body: `<p class="lead">${t('Клиенты в Zabook. Отправьте им ссылку: кто запишется по ней, тому бот сам напомнит о визите.')}</p>`,
+      foot: `<button class="btn primary" data-act="copy-link">${icon('copy', 'ic-sm')}<span>${t('Скопировать ссылку')}</span></button><button class="btn soft" data-act="close-sheet">${t('Готово')}</button>`,
+    });
+  }
+  function importShow() {
+    const { sheet, rows, service } = S.import;
+    const of = (kind) => rows.filter((r) => r.kind === kind && !r.problem);
+    const [visits, past, clients, same] = ['visit', 'past', 'client', 'same'].map(of), odd = rows.filter((r) => r.problem);
+    const line = (r) => `<div class="row"><div class="row-main"><div class="row-title">${esc(r.name)}</div>
+        <div class="row-sub">${[r.kind === 'visit' ? `${dayShort(r.day)}, ${hm(r.start)}` : r.kind === 'past' ? dm(r.day) : '', r.kind === 'client' ? esc(r.phone) : esc(r.title), esc(r.note)].filter(Boolean).join(' · ') || t('только имя')}</div></div>
+        ${r.kind === 'client' ? '' : `<span class="row-value">${money(r.price)}</span>`}</div>`;
+    const block = (title, list, draw = line) => (list.length ? `<div class="sec-title">${title} <span class="hint">${list.length}</span></div><div class="group">${list.map(draw).join('')}</div>` : '');
+    const guess = [...visits, ...past].some((r) => r.guessed)
+      ? `<div class="group">${pick(t('Если услуги нет в строке'), 'im-svc', S.boot.account.services.map((s) => `<option value="${s.id}" ${String(s.id) === service ? 'selected' : ''}>${esc(s.title)}</option>`).join(''))}</div>` : '';
+    const n = visits.length + past.length + clients.length + odd.filter((r) => r.kind === 'client').length;
+    sheet.set('body', `${guess}${block(t('Проверьте'), odd, (r) => `<div class="row"><div class="row-main"><div class="row-title wrap">${esc(r.line)}</div><div class="row-sub amber">${esc(r.problem)}</div></div></div>`)}
+      ${block(t('Будущие записи'), visits)}${block(t('Прошлые визиты'), past)}${block(t('Клиенты'), clients)}
+      ${same.length ? `<p class="fine">${t('Уже есть в Zabook: {names}', { names: esc(same.map((r) => r.name).join(', ')) })}</p>` : ''}
+      ${rows.length ? '' : emptyState('note', t('Клиентов не нашли'), t('Каждый клиент — с новой строки, имя обязательно.'))}`);
+    const back = `<button class="btn soft" data-act="import-edit">${t('Исправить')}</button>`;
+    sheet.set('foot', n ? `<div class="btn-row">${back}<button class="btn primary" data-act="import-save">${t('Перенести: {n}', { n })}</button></div>` : back);
+    const sel = $('#im-svc', sheet.el);
+    if (sel) sel.addEventListener('change', () => { S.import.service = sel.value; importCheck(); });
+  }
+
+  // ── «Заполнить окошки»: позвать на свободный день тех, кому пора ──────
+
+  async function openFill(day) {
+    haptic.tap();
+    const sheet = openSheet({ title: t('Заполнить окошки'), body: '<div class="sk" style="height:220px"></div>' });
+    let f;
+    try { f = await api(`/account/fill?day=${day}`); } catch (e) { closeSheet(); return handleError(e); }
+    const d = S.days.find((x) => x.day === day), n = f.clients.length;
+    if (!n) {
+      return sheet.set('body', emptyState('cat', t('Пока некого звать'), f.others ? t('Остальные клиенты были недавно, уже записаны или получали приглашение на этой неделе.') : t('Бот может написать тем, кто уже записывался по вашей ссылке. Здесь они появятся сами.'),
+        `<button class="btn soft" data-act="story">${icon('window', 'ic-sm')}${t('Показать окошки в сторис')}</button>`));
+    }
+    sheet.set('body', `<div class="when"><b>${dayLong(day)}</b><span>${t('свободно {times}', { times: d.free.map(([s, e]) => `<span class="nb">${range(s, e)}</span>`).join(', ') })}</span></div>
+      <div class="sec-title">${t('Кому пора прийти')} <span class="hint">${n}</span></div>
+      <div class="group people">${f.clients.map((c) => `<div class="row">${avatar(c.name)}<div class="row-main"><div class="row-title">${esc(c.name)}</div><div class="row-sub">${esc(c.title)}</div></div><span class="row-value">${dm(c.last)}</span></div>`).join('')}</div>
+      <p class="fine">${t('Бот пришлёт каждому свободное время с кнопками. Кто нажмёт, тот и записан, а вы подтвердите. Одному человеку пишем не чаще раза в неделю.')}</p>
+      ${f.awake ? '' : `<p class="fine amber">${t('Сейчас клиентам писать поздно. Нажмите между 9:00 и 21:00.')}</p>`}`);
+    sheet.set('foot', `<button class="btn primary" data-act="fill-send" data-day="${day}" ${f.awake ? '' : 'disabled'}>${icon('horn', 'ic-sm')}${t('Позвать {people}', { people: plural(n, t('клиента|клиентов|клиентов')) })}</button>`);
+  }
+  async function sendFill(btn) {
+    btn.classList.add('loading');
+    try {
+      const { sent } = await api('/account/fill', { method: 'POST', body: { day: btn.dataset.day } });
+      haptic.ok();
+      closeSheet();
+      toast(sent ? t('Приглашения отправлены: {n}. Ответы придут сюда и в бот.', { n: sent }) : t('Не получилось: клиенты не получают сообщения от бота.'));
+    } catch (e) { btn.classList.remove('loading'); handleError(e); }
   }
 
   // ── экран «График» ────────────────────────────────────────────────────
@@ -1170,7 +1266,10 @@
     if (b.answer === 'coming') notes.push(t('На напоминание клиент ответил «Приду».'));
     if (b.source === 'wait') notes.push(t('Клиент ждал этот день и записался, как только освободилось время.'));
     if (b.source === 'return') notes.push(t('Бот позвал клиента снова, и он записался.'));
-    if (b.manual) notes.push(t('Вы добавили эту запись сами. Бот клиенту ничего не присылает.'));
+    if (b.source === 'fill') notes.push(t('Клиент записался по вашему приглашению на свободное время.'));
+    if (b.no_shows && !b.no_show) notes.push(t('Раньше не пришёл: {times}', { times: plural(b.no_shows, t('раз|раза|раз')) }));
+    if (b.source === 'import') notes.push(t('Перенесена из ваших заметок. Бот клиенту ничего не присылает.'));
+    else if (b.manual) notes.push(t('Вы добавили эту запись сами. Бот клиенту ничего не присылает.'));
     else if (b.telegram && !b.sample && !missed && b.status === 'pending') notes.push(t('О вашем решении клиент узнает сразу, в Telegram.'));
 
     const body = `
@@ -1181,6 +1280,7 @@
         ${infoRow(t('Время'), range(b.start, b.end))}
         ${infoRow(t('Стоимость'), money(b.price, b.currency))}
         ${b.discount ? infoRow(t('Скидка по карте с лапками'), `${b.discount} %`) : ''}
+        ${b.prepay && (needsPay(b) || b.prepay_state === 'got') ? infoRow(t('Предоплата'), `<span class="chip ${{ sent: 'amber', got: 'green' }[b.prepay_state] || ''}">${money(b.prepay, b.currency)} · ${{ asked: t('ждём'), sent: t('клиент перевёл'), got: t('получена') }[b.prepay_state]}</span>`) : ''}
         ${infoRow(t('Статус'), statusChip(b))}
         ${infoRow(t('Услуги'), esc(b.title), true)}
       </div>
@@ -1190,9 +1290,13 @@
     if (b.can_manage && b.status === 'pending' && !missed) {
       foot = `<div class="btn-row">
         <button class="btn danger" data-act="decline" data-id="${b.id}">${t('Отклонить')}</button>
-        <button class="btn primary" data-act="confirm" data-id="${b.id}">${t('Подтвердить')}</button></div>`;
-    } else if (b.can_manage && b.status === 'confirmed' && future) {
-      foot = `<button class="btn danger" data-act="cancel" data-id="${b.id}">${t('Отменить запись')}</button>`;
+        <button class="btn primary" data-act="confirm" data-id="${b.id}">${needsPay(b) ? t('Деньги пришли') : t('Подтвердить')}</button></div>
+        ${needsPay(b) ? `<button class="btn soft" data-act="confirm-free" data-id="${b.id}">${t('Подтвердить без предоплаты')}</button>` : ''}`;
+    } else if (b.can_manage && b.status === 'confirmed') {
+      const started = b.day < S.boot.today || (b.day === S.boot.today && b.start <= nowMin());
+      foot = !started ? `<button class="btn danger" data-act="cancel" data-id="${b.id}">${t('Отменить запись')}</button>`
+        : b.no_show ? `<button class="btn soft" data-act="came" data-id="${b.id}">${t('Клиент всё-таки был')}</button>`
+          : `<button class="btn soft" data-act="no-show" data-id="${b.id}">${t('Клиент не пришёл')}</button>`;
     }
     enableNote(openSheet({ title: t('Запись #{id}', { id: b.id }), body, foot }));
   }
@@ -1215,14 +1319,17 @@
       decline: t('Отклонить заявку? Клиент получит уведомление и сможет выбрать другое время.'),
       cancel: t('Отменить запись? Время освободится, клиент получит уведомление.'),
     };
-    if (questions[action] && !(await confirmDialog(questions[action]))) return;
+    const paid = b && b.prepay && (b.prepay_state === 'sent' || b.prepay_state === 'got') ? ' ' + t('Клиент перевёл вам {sum}: верните их или договоритесь о другом времени.', { sum: money(b.prepay, b.currency) }) : '';
+    if (questions[action] && !(await confirmDialog(questions[action] + paid))) return;
     if (btn) btn.classList.add('loading');
     try {
       const data = await api(`/bookings/${id}/${action}`, { method: 'POST' });
       remember([data.booking]);
       S.boot.stats = data.stats;
       haptic.ok();
-      toast({ confirm: t('Запись подтверждена'), decline: t('Заявка отклонена'), cancel: t('Запись отменена') }[action]);
+      const asks = S.boot.account && S.boot.account.prepay;
+      if (action === 'no-show' && asks && !asks.active) setTimeout(offerPrepay, 350);
+      else toast({ confirm: t('Запись подтверждена'), 'confirm-free': t('Запись подтверждена'), decline: t('Заявка отклонена'), cancel: t('Запись отменена'), came: t('Исправлено'), 'no-show': asks ? t('Отмечено. В следующий раз попросим предоплату') : t('Отмечено') }[action]);
       const card = $(`#req-${id}`);
       if (card) card.classList.add('leaving');
       if (stack.length) closeSheet();
@@ -1286,10 +1393,10 @@
         ${c.last ? infoRow(t('Последний визит'), dm(c.last)) : ''}
         ${infoRow(t('Визитов'), c.visits)}
         ${infoRow(t('На сумму'), money(c.spent))}
+        ${c.no_shows ? infoRow(t('Не пришёл'), `<span class="chip red">${plural(c.no_shows, t('раз|раза|раз'))}</span>`) : ''}
         ${c.paws ? infoRow(t('Карта с лапками'), `${pawMarks(c.paws, 'mini')}${c.paws.ready || c.paws.booked ? `<span class="row-note">${pawText(c.paws)}</span>` : ''}`) : ''}
       </div>
-      <div class="sec-title">${t('История')}</div>
-      <div class="group">${history}</div>`;
+      ${history ? `<div class="sec-title">${t('История')}</div><div class="group">${history}</div>` : ''}`;
     const foot = c.sample ? '' : `<button class="btn primary" data-act="rebook" data-key="${esc(c.key)}">${t('Записать снова')}</button>`;
     enableNote(openSheet({ title: t('Клиент'), body, foot }));
   }
@@ -1764,14 +1871,17 @@
     C.start = start;
     const tot = clTotals();
     const card = S.boot.paws, cut = card && card.ready ? card.percent : 0;
+    const price = Math.round(tot.price * (100 - cut) / 100), ask = Math.min(S.boot.prepay || 0, price);
     const body = `
       <div class="when"><b>${dmLong(C.day)}, ${hm(start)}</b><span>${relDay(C.day) || WD_FULL()[weekday(C.day)]}, ${dur(tot.duration)}</span></div>
       <div class="group">
         ${infoRow(t('Услуги'), esc(tot.title), true)}
         ${S.boot.salon.address ? infoRow(t('Адрес'), esc(S.boot.salon.address), true) : ''}
         ${cut ? infoRow(t('Скидка по карте с лапками'), `${cut} %`) : ''}
-        ${infoRow(t('Стоимость'), cut ? `<s>${money(tot.price)}</s> <b>${money(Math.round(tot.price * (100 - cut) / 100))}</b>` : money(tot.price))}
+        ${infoRow(t('Стоимость'), cut ? `<s>${money(tot.price)}</s> <b>${money(price)}</b>` : money(price))}
+        ${ask ? infoRow(t('Из них предоплата'), money(ask)) : ''}
       </div>
+      ${ask ? `<p class="fine">${t('Куда перевести предоплату, покажем сразу после записи. Деньги идут мастеру.')}</p>` : ''}
       <div class="sec-title">${t('Ваши контакты')}</div>
       ${contactFields()}
       <p class="fine">${t('Когда мастер подтвердит запись, бот пришлёт сообщение. За сутки до визита он напомнит о нём.')}</p>`;
@@ -1820,7 +1930,8 @@
 
   function showBooked(b) {
     const body = `
-      ${catCard({ kind: 'party', once: true, b, top: `${icon('check', 'ic-sm')}${t('Заявка отправлена')}`, big: t('Ждём ответа'), sub: whenShort(b.day, b.start) })}
+      ${catCard({ kind: 'party', once: true, b, top: `${icon('check', 'ic-sm')}${t('Заявка отправлена')}`, big: b.prepay_state === 'asked' ? t('Осталась предоплата') : t('Ждём ответа'), sub: whenShort(b.day, b.start) })}
+      ${payBox(b)}
       <div class="group">
         ${infoRow(t('День'), dayLong(b.day))}
         ${infoRow(t('Время'), range(b.start, b.end))}
@@ -1833,6 +1944,67 @@
       body,
       foot: `<div class="btn-row"><button class="btn soft" data-act="close-sheet">${t('Готово')}</button>
         <button class="btn primary" data-act="goto-tab" data-tab="my">${t('Мои записи')}</button></div>`,
+    });
+  }
+
+  // ── предоплата: клиент переводит деньги сразу мастеру ─────────────────
+
+  function payBox(b, live = true) {
+    if (b.status !== 'pending' || !b.pay_to) return '';
+    const sum = money(b.prepay, b.currency);
+    if (b.prepay_state === 'sent') return `<div class="group paybox sent" data-pay="${b.id}"><b>${icon('check', 'ic-sm')}${t('Вы перевели {sum}', { sum })}</b><p>${t('Мастер проверит деньги и подтвердит запись.')}</p></div>`;
+    return `<div class="group paybox" data-pay="${b.id}"><div class="pay-top"><span>${t('Переведите мастеру')}</span><b>${sum}</b></div>
+        <${live ? 'button' : 'div'} class="pay-to" ${live ? `data-act="copy-pay" data-text="${esc(b.pay_copy)}" aria-label="${t('Скопировать')}"` : ''}><span>${esc(b.pay_to)}</span>${icon('copy', 'ic-sm')}</${live ? 'button' : 'div'}>
+        ${b.pay_link && live ? `<button class="btn soft" data-act="open-link" data-url="${esc(b.pay_link)}">${t('Открыть ссылку для перевода')}</button>` : ''}
+        ${live ? `<button class="btn primary" data-act="cl-paid" data-id="${b.id}">${t('Перевод сделан')}</button>` : `<span class="btn primary">${t('Перевод сделан')}</span>`}</div>`;
+  }
+  async function clPaid(id, btn) {
+    btn.classList.add('loading');
+    try {
+      const { booking } = await api(`/client/bookings/${id}/paid`, { method: 'POST' });
+      haptic.ok();
+      if (S.my) S.my.upcoming = S.my.upcoming.map((b) => (b.id === id ? booking : b));
+      $$(`[data-pay="${id}"]`).forEach((el) => { el.outerHTML = payBox(booking); });
+      if (!stack.length) render();
+    } catch (e) { btn.classList.remove('loading'); handleError(e); refreshTab('my'); }
+  }
+
+  // мастер настраивает: сколько, с кого и куда переводить
+  function openPrepay(who) {
+    haptic.tap();
+    const p = S.boot.account.prepay, f = { ...p, who: who || p.who, amount: p.amount || '', active: p.active || !!who };
+    const sheet = openSheet({ title: t('Предоплата'), body: '' });
+    S.prepay = f;
+    const preview = () => (f.amount && f.details.trim() ? `<div class="sec-title">${t('Так видит клиент')}</div>${payBox({ status: 'pending', prepay_state: 'asked', prepay: f.amount, pay_to: f.details.trim() }, false)}` : '');
+    const draw = () => {
+      sheet.set('body', `<div class="group"><div class="row"><div class="row-main"><div class="row-title">${t('Просить предоплату')}</div></div>
+            <label class="switch"><input type="checkbox" id="pp-on" ${f.active ? 'checked' : ''}><span></span></label></div>
+          ${f.active ? field(t('Сумма, {sign}', { sign: esc(S.boot.salon.currency) }), 'pp-sum', f.amount, 'inputmode="numeric" maxlength="7" placeholder="0"')
+            + pick(t('С кого'), 'pp-who', options(['all', 'new', 'risky'], f.who, (x) => ({ all: t('Со всех'), new: t('С новых'), risky: t('Кто не приходил') }[x]))) : ''}</div>
+        ${f.active ? `<div class="sec-title">${t('Куда переводить')}</div><label class="group note import pay"><textarea id="pp-to" rows="2" maxlength="200" placeholder="${t('Номер карты, телефон или ссылка')}">${esc(f.details)}</textarea></label>
+          <div id="pp-view">${preview()}</div>` : ''}
+        <p class="fine">${t('Клиент переводит деньги сразу вам, Zabook их не видит и ничего не берёт. Деньги пришли — нажмите «Деньги пришли», и запись подтвердится.')}</p>
+        ${f.active && f.who !== 'all' ? `<p class="fine">${f.who === 'new' ? t('Попросим у тех, кто ещё не был у вас, и у тех, кто записался и не пришёл.') : t('Попросим только у тех, кого вы отметили «Не пришёл». Отметить можно в записи, когда визит начался.')}</p>` : ''}`);
+      sheet.set('foot', f.active || p.active ? `<button class="btn primary" data-act="prepay-save">${t('Сохранить')}</button>` : '');
+    };
+    sheet.el.addEventListener('change', (e) => {
+      if (e.target.id === 'pp-on') { f.active = e.target.checked; haptic.select(); setTimeout(draw, 220); }
+      if (e.target.id === 'pp-who') { f.who = e.target.value; haptic.select(); draw(); }
+    });
+    sheet.el.addEventListener('input', (e) => {
+      if (e.target.id === 'pp-sum') f.amount = parsePrice(e.target.value) || '';
+      else if (e.target.id === 'pp-to') f.details = e.target.value;
+      else return;
+      $('#pp-view', sheet.el).innerHTML = preview();
+    });
+    draw();
+  }
+  const savePrepay = (btn) => accountCall('/account/prepay', 'PUT', { ...S.prepay, amount: S.prepay.amount || 0 }, btn, t('Сохранено'));
+  function offerPrepay() {
+    openSheet({
+      title: t('Отмечено'),
+      body: `<p class="lead">${t('Хотите, чтобы в следующий раз бот попросил у этого клиента предоплату? Деньги придут сразу вам.')}</p>`,
+      foot: `<button class="btn primary" data-act="prepay" data-who="risky">${t('Включить предоплату')}</button><button class="btn soft" data-act="close-sheet">${t('Не сейчас')}</button>`,
     });
   }
 
@@ -1923,6 +2095,7 @@
     cancelled: [t('Отменена'), 'red'],
   });
   function clientStatus(b) {
+    if (b.no_show) return `<span class="chip">${t('Визит пропущен')}</span>`;
     const over = overLabel(b, t('Мастер не ответил'));
     if (over) return `<span class="chip">${over}</span>`;
     if (b.status === 'confirmed' && b.answer === 'coming') return `<span class="chip green">${t('Вы придёте')}</span>`;
@@ -1944,7 +2117,9 @@
   }
 
   function myCard(b) {
-    const hint = b.status === 'pending' ? t('Мастер ещё не ответил. Когда подтвердит, бот пришлёт сообщение.') : t('За сутки до визита бот напомнит о нём.');
+    const paid = b.status === 'confirmed' && b.prepay_state === 'got' && b.prepay ? (b.price > b.prepay ? t('Предоплата {sum} получена, на месте останется {left}.', { sum: money(b.prepay, b.currency), left: money(b.price - b.prepay, b.currency) }) : t('Всё оплачено.')) + ' ' : '';
+    const hint = b.pay_to ? (b.prepay_state === 'asked' ? t('Деньги идут сразу мастеру. Когда он их получит, запись подтвердится.') : '')
+      : b.status === 'pending' ? t('Мастер ещё не ответил. Когда подтвердит, бот пришлёт сообщение.') : paid + t('За сутки до визита бот напомнит о нём.');
     return `<article class="my" id="my-${b.id}">
         <div class="group">
           <div class="my-head">
@@ -1955,7 +2130,7 @@
           ${hasRoute() ? `<button class="row" data-act="cl-route"><div class="row-title accent">${t('Маршрут')}</div></button>` : ''}
           <button class="row" data-act="cl-cancel" data-id="${b.id}"><div class="row-title red">${t('Отменить запись')}</div></button>
         </div>
-        <p class="fine">${hint}</p>
+        ${payBox(b)}${hint ? `<p class="fine">${hint}</p>` : ''}
       </article>`;
   }
 
@@ -1965,7 +2140,8 @@
     const question = when
       ? t('Отменить запись на {when}? Мастер получит уведомление, время освободится.', { when })
       : t('Отменить запись? Мастер получит уведомление, время освободится.');
-    if (!(await confirmDialog(question))) return;
+    const paid = b && b.prepay && (b.prepay_state === 'sent' || b.prepay_state === 'got');
+    if (!(await confirmDialog(question + (paid ? ' ' + t('О возврате предоплаты {sum} договоритесь с мастером.', { sum: money(b.prepay, b.currency) }) : '')))) return;
     btn.classList.add('loading');
     try {
       await api(`/client/bookings/${id}/cancel`, { method: 'POST' });
@@ -2406,14 +2582,14 @@
   function earnedBody() {
     const e = earned(), sub = S.boot.account.subscription;
     const row = (title, x) => (x.visits ? `<div class="row"><div class="row-main"><div class="row-title">${title}</div><div class="row-sub">${plural(x.visits, visitsWord())}</div></div><b class="row-value earned-sum">${money(x.sum)}</b></div>` : '');
-    const rows = row(t('Горящие окошки'), e.wait) + row(t('Бот позвал снова'), e.back) + row(t('Ещё впереди'), e.ahead) + (e.all.visits > e.visits ? row(t('За всё время'), e.all) : '');
+    const rows = row(t('Горящие окошки'), e.wait) + row(t('Бот позвал снова'), e.back) + row(t('Заполнили окошки'), e.fill) + row(t('Ещё впереди'), e.ahead) + (e.all.visits > e.visits ? row(t('За всё время'), e.all) : '');
     const how = `${t('Через несколько недель после визита бот сам зовёт клиента снова')}${S.boot.account.services.some((s) => s.repeat_days) ? '' : `. ${t('Включите это в услугах: «Позвать снова»')}`}`;
     return `<div class="group jarbox"><div class="jar-scene">${jar(e.visits)}${window.ZCat.cat()}</div>
         ${e.visits ? `<div class="jar-sum"><b class="num" data-sum="${e.sum}">${money(e.sum)}</b><p>${t('за последние 30 дней')}</p>${sub.state === 'free' ? '' : `<p class="jar-price">${t('Подписка на 30 дней: {price}', { price: esc(sub.price) })}</p>`}</div>`
           : `<div class="jar-sum"><h3>${t('Банка пока пустая')}</h3><p>${(isMono() ? t('Когда бот вернёт вам клиента, кот положит сюда монетку.') : t('Когда бот вернёт вам клиента, кошка положит сюда монетку.'))}</p></div>`}</div>
       ${rows ? `<div class="group">${rows}</div>` : ''}
       ${e.visits ? `<div class="sec-title">${t('Кого вернул Zabook')}</div><div class="group">${e.last.map((x) => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.name)}</div>
-          <div class="row-sub">${dm(x.day)} · ${x.source === 'wait' ? t('ждал свободное время') : t('бот позвал снова')}</div></div><span class="row-value">${money(x.price)}</span></div>`).join('')}</div>`
+          <div class="row-sub">${dm(x.day)} · ${{ wait: t('ждал свободное время'), fill: t('по приглашению на свободное время') }[x.source] || t('бот позвал снова')}</div></div><span class="row-value">${money(x.price)}</span></div>`).join('')}</div>`
         : `<div class="sec-title">${t('Как она наполняется')}</div>${steps([t('В занятый день клиент нажимает «Сообщить, если освободится». Кто-то отменил визит — бот сам отдаст это время'), how])}
           ${S.boot.account.services.some((s) => s.repeat_days) ? '' : `<button class="btn soft" data-act="cabinet" data-kind="services">${t('Открыть услуги')}</button>`}`}
       <p class="fine">${t('Одна монетка — один визит. Считаем только прошедшие визиты: клиент ждал и занял освободившееся время или записался сам за две недели после приглашения бота.')}</p>`;
@@ -2544,6 +2720,7 @@
       <div class="group own menu">
         ${row('cabinet', 'data-kind="services"', 'scissors', t('Услуги и цены'), a.services.length)}
         ${row('cabinet', 'data-kind="paws"', 'paw', t('Карта с лапками'), a.paws.active ? `−${a.paws.percent} %` : t('Выключена'))}
+        ${row('prepay', '', 'card', t('Предоплата'), a.prepay.active ? money(a.prepay.amount) : t('Выключена'))}
         ${sub.state === 'over' ? '' : row('story', '', 'window', t('Картинка для сторис'))}
         ${row('profile-edit', '', 'pin', t('Имя, адрес, телефон'))}
         ${earned() ? row('cabinet', 'data-kind="earned"', 'coin', t('Zabook вернул вам'), earned().sum ? money(earned().sum) : '') : ''}
@@ -2582,8 +2759,9 @@
     }[sub.state];
     const button = sub.state === 'free' || (sub.auto && sub.state === 'active') ? ''
       : `<button class="row" data-act="subscribe"><div class="row-title accent">${t('Продлить на 30 дней')}</div><div class="row-value">${esc(sub.price)}</div></button>`;
-    const back = earned() && earned().sum ? `<div class="group sub-sum"><div class="row"><div class="row-main"><div class="row-title">${t('Zabook вернул вам')}</div><div class="row-sub">${t('за последние 30 дней')}</div></div><b class="row-value earned-sum">${money(earned().sum)}</b></div></div>` : '';
-    return `${back}<div class="group"><div class="row"><div class="row-title">${label}</div><div class="row-value ${cls}">${value}</div></div>${button}</div>
+    const back = earned() && earned().sum ? `<div class="row"><div class="row-main"><div class="row-title">${t('Zabook вернул вам')}</div><div class="row-sub">${t('за последние 30 дней')}</div></div><b class="row-value earned-sum">${money(earned().sum)}</b></div>` : '';
+    const made = sub.made && sub.made.visits && sub.state !== 'free' ? `<div class="group sub-sum"><div class="row"><div class="row-main"><div class="row-title">${plural(sub.made.visits, t('запись|записи|записей'))}</div><div class="row-sub">${sub.made.trial ? t('за пробный период') : t('за последние 30 дней')}</div></div><b class="row-value earned-sum">${money(sub.made.sum)}</b></div>${back}</div>` : back && `<div class="group sub-sum">${back}</div>`;
+    return `${made}<div class="group"><div class="row"><div class="row-title">${label}</div><div class="row-value ${cls}">${value}</div></div>${button}</div>
       ${note ? `<p class="fine">${note}</p>` : ''}${button ? promoNote(sub.later_price) : ''}`;
   }
 
@@ -3177,6 +3355,19 @@
     'confirm': (el) => bookingAction(Number(el.dataset.id), 'confirm', el),
     'decline': (el) => bookingAction(Number(el.dataset.id), 'decline', el),
     'cancel': (el) => bookingAction(Number(el.dataset.id), 'cancel', el),
+    'confirm-free': (el) => bookingAction(Number(el.dataset.id), 'confirm-free', el),
+    'no-show': (el) => bookingAction(Number(el.dataset.id), 'no-show', el),
+    'came': (el) => bookingAction(Number(el.dataset.id), 'came', el),
+    'prepay': (el) => openPrepay(el.dataset.who),
+    'prepay-save': (el) => savePrepay(el),
+    'copy-pay': async (el) => { await copyText(el.dataset.text); haptic.ok(); toast(t('Скопировано')); },
+    'cl-paid': (el) => clPaid(Number(el.dataset.id), el),
+    'fill': (el) => openFill(el.dataset.day),
+    'fill-send': (el) => sendFill(el),
+    'import': () => openImport(),
+    'import-check': (el) => importCheck(el),
+    'import-edit': () => { haptic.tap(); importEdit(); },
+    'import-save': (el) => importCheck(el, true),
     'close-sheet': () => closeSheet(),
     'open-tg': (el) => {
       const url = el.dataset.url;
@@ -3315,6 +3506,10 @@
     else { renderTabbar(); render({ keepScroll: false }); }
     if (query.get('new') && canSignUp()) await openWizard();   // кнопка «Создать свой кабинет» в чате
     else if (query.get('new') && S.boot.mine && S.boot.mine.id !== S.boot.place) await openPlace('mine');
+    if (query.get('sub') && S.boot.mine) {   // кнопка «Продлить» под итогом в чате
+      if (S.boot.mine.id !== S.boot.place || S.mode !== 'master') await openPlace('mine');
+      openCabinet('subscription');
+    }
     if (query.get('enter') && canSignUp()) openEnter();   // кнопка «Войти по ключу» в чате
 
     // свежие данные, когда человек возвращается в приложение, и раз в минуту

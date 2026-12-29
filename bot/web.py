@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -23,11 +24,11 @@ from aiogram.types import BufferedInputFile
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
-from . import accounts, actions, gallery, paws, reviews, slots, waitlist
+from . import accounts, actions, fill, gallery, importer, paws, prepay, reviews, slots, waitlist
 from . import texts as T
 from .config import Settings
 from .db import ACTIVE, Booking, Database, SlotTaken, Wait
-from .earned import earned
+from .earned import earned, made
 from .emoji import by_name
 from .i18n import LANG_NAMES, LANGS, _, lang_from_code, reset_lang, set_lang, tr_title
 from .locale_mw import user_lang
@@ -76,6 +77,7 @@ class Ctx:
     salon: Salon
     bot: Bot
     notes: dict[str, str] = field(default_factory=dict)    # заметки мастера о клиентах; у клиента всегда пусто
+    no_shows: Counter[str] = field(default_factory=Counter)   # сколько раз клиент не пришёл; тоже только для мастера
 
     @property
     def sandbox(self) -> bool:
@@ -123,6 +125,8 @@ async def _body(request: web.Request) -> dict:
         data = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise ApiError(400, _("Неверный запрос")) from None
+    except web.HTTPRequestEntityTooLarge:
+        raise ApiError(400, _("Слишком длинный текст")) from None
     if not isinstance(data, dict):
         raise ApiError(400, _("Неверный запрос"))
     return data
@@ -157,6 +161,10 @@ def booking_json(b: Booking, ctx: Ctx) -> dict:
         "telegram": b.user_id > 0,
         "sample": b.is_demo_sample,
         "manual": b.is_manual,
+        "prepay": b.prepay if b.prepay_state in ("asked", "sent", "got") else 0,
+        "prepay_state": b.prepay_state,
+        "no_show": bool(b.no_show),
+        "no_shows": ctx.no_shows[_key(b)],
         "can_manage": actions.can_manage(ctx.settings, ctx.uid, b),
         "created_at": b.created_at,
     }
@@ -168,8 +176,8 @@ async def _week(ctx: Ctx, day: date) -> list[dict]:
     days = [(monday + timedelta(days=i)).isoformat() for i in range(7)]
     rows = [b for b in await ctx.db.bookings_between(days[0], days[-1], ctx.scope, salon_id=ctx.salon.id)
             if not unanswered(b, ctx.settings.tz)]
-    return [{"day": iso, "clients": sum(b.day == iso for b in rows),
-             "revenue": sum(b.price for b in rows if b.day == iso)} for iso in days]
+    return [{"day": iso, "clients": sum(b.day == iso and not b.no_show for b in rows),
+             "revenue": sum(b.income for b in rows if b.day == iso)} for iso in days]
 
 
 async def _stats(ctx: Ctx) -> dict:
@@ -267,6 +275,7 @@ def master_only(handler: Handler) -> Handler:
         if not ctx.can_master:
             raise ApiError(403, _("Кабинет доступен только мастеру"), "forbidden")
         ctx.notes = await ctx.db.notes(ctx.owner)
+        ctx.no_shows = Counter(client_key(*who) for who in await ctx.db.no_shows(ctx.salon.id))
         return await handler(request)
     return wrapper
 
@@ -333,6 +342,7 @@ async def api_bootstrap(request: web.Request) -> web.Response:
         "stats": await _stats(ctx) if ctx.can_master else None,
         "reviews": await _reviews_json(ctx),
         "paws": paws_json(await paws.paws_of(ctx.db, s, ctx.uid)),   # карта человека как клиента
+        "prepay": await prepay.amount_for(ctx.db, s, ctx.uid, profile.phone or "" if profile else "", prepay.MAX_AMOUNT),
     })
 
 
@@ -355,15 +365,19 @@ async def _account_json(ctx: Ctx) -> dict:
     """Кабинет мастера для него самого: ссылка, подписка, профиль и услуги без перевода — как он их написал."""
     account = await ctx.db.account(ctx.salon.id)
     card = await ctx.db.paw_card(account.id)
+    terms = await ctx.db.prepay(account.id)
     return {
         "link": await accounts.link(ctx.bot, account),
         "paws": {"active": bool(card and card.active), "goal": card.goal if card else 5,
                  "percent": card.percent if card else 10,
                  "goals": list(paws.GOALS), "percents": list(paws.PERCENTS)},
+        "prepay": {"active": bool(terms and terms.active), "who": terms.who if terms else "all",
+                   "amount": terms.amount if terms else 0, "details": terms.details if terms else ""},
         "story": await ctx.db.story_style(account.id),
         "subscription": {
             **accounts.subscription(ctx.settings, account),
             "auto": bool(ctx.settings.root.subscription_stars) and await ctx.db.has_payments(account.id),
+            "made": await made(ctx.db, ctx.settings, account, ctx.salon.currency),
         },
         "profile": {f: getattr(account, f) or "" for f in ctx.db.PROFILE_FIELDS},
         "services": await ctx.db.services(account.id),
@@ -582,6 +596,60 @@ async def api_paws(request: web.Request) -> web.Response:
     return _json({"ok": True})
 
 
+async def api_prepay(request: web.Request) -> web.Response:
+    """Предоплата: сумма, с кого и куда переводить."""
+    ctx = _ctx(request)
+    try:
+        terms = prepay.parse(await _body(request))
+    except ValueError as e:
+        raise ApiError(400, str(e)) from None
+    await ctx.db.set_prepay(ctx.salon.id, **terms)
+    return _json({"ok": True})
+
+
+# ── «Заполнить окошки» и перенос клиентов из заметок ─────────────────────
+
+
+async def api_fill(request: web.Request) -> web.Response:
+    """GET — кого можно позвать на этот день, POST — позвать."""
+    ctx = _ctx(request)
+    send = request.method == "POST"
+    d = _parse_day((await _body(request)).get("day") if send else request.query.get("day"), ctx)
+    if not send:
+        found = await fill.plan(ctx.db, ctx.settings, ctx.salon, d)
+        return _json({
+            "awake": fill.awake(ctx.settings), "others": found.others,
+            "clients": [{"name": i.last.client_name, "title": tr_title(i.combo.title), "last": i.last.day,
+                         "price": i.combo.price} for i in found.invites],
+        })
+    if not ctx.salon.is_open:
+        raise ApiError(402, _("Подписка закончилась — продлите её, чтобы звать клиентов"), "over")
+    if not fill.awake(ctx.settings):
+        raise ApiError(400, _("Сейчас поздно писать клиентам. Нажмите между 9:00 и 21:00"))
+    return _json({"sent": await fill.send(ctx.bot, ctx.db, ctx.settings, ctx.salon, d)})
+
+
+async def api_import(request: web.Request) -> web.Response:
+    """Список клиентов из заметок: сначала показываем, что поняли, и только с save=true сохраняем."""
+    ctx = _ctx(request)
+    body = await _body(request)
+    text, usual = body.get("text"), body.get("service")
+    if not isinstance(text, str) or not text.strip():
+        raise ApiError(400, _("Вставьте список клиентов"))
+    if len(text) > importer.MAX_TEXT:
+        raise ApiError(400, _("Слишком длинный список — перенесите его частями"))
+    rows = await importer.plan(ctx.db, ctx.settings, ctx.salon, text, usual if isinstance(usual, str) else None)
+    if body.get("save") is True:
+        if not ctx.salon.is_open:
+            raise ApiError(402, _("Подписка закончилась — продлите её, чтобы добавлять записи"), "over")
+        await importer.save(ctx.db, ctx.settings, ctx.salon, ctx.uid, rows, ctx.owner)
+    return _json({"rows": [{
+        "line": r.line, "kind": r.kind, "name": r.name, "phone": r.phone, "day": r.day, "start": r.start,
+        "title": tr_title(ctx.salon.combo(r.services).title) if r.services else "", "guessed": r.guessed,
+        "price": r.price, "note": r.note, "problem": r.problem,
+    } for r in rows]})
+
+
 # ── картинка для сторис ──────────────────────────────────────────────────
 
 
@@ -705,9 +773,13 @@ async def _save_contacts(ctx: Ctx, body: dict) -> tuple[str, str]:
     return name, phone
 
 
-def _client_booking(b: Booking) -> dict:
+async def _client_booking(ctx: Ctx, b: Booking) -> dict:
+    pay_to = await prepay.details_of(ctx.db, b) if b.status == "pending" else ""
     return {
         "discount": b.discount,
+        "prepay": b.prepay if b.prepay_state in ("asked", "sent", "got") else 0,
+        "prepay_state": b.prepay_state,
+        "pay_to": pay_to, "pay_copy": prepay.to_copy(pay_to), "pay_link": prepay.link_of(pay_to),
         "id": b.id, "day": b.day, "start": b.start_min, "end": b.end_min, "title": tr_title(b.service_title),
         "services": b.service_id.split(","), "price": b.price, "currency": currency_sign(b.currency),
         "duration": b.duration,
@@ -725,8 +797,8 @@ async def api_client_bookings(request: web.Request) -> web.Response:
         (upcoming if b.status in ACTIVE and (b.day, b.end_min) > key_now else history).append(b)
     upcoming.sort(key=lambda b: (b.day, b.start_min))
     return _json({
-        "upcoming": [_client_booking(b) for b in upcoming],
-        "history": [_client_booking(b) for b in history[:15]],
+        "upcoming": [await _client_booking(ctx, b) for b in upcoming],
+        "history": [await _client_booking(ctx, b) for b in history[:15]],
         "waits": [{"id": w.id, "day": w.day, "title": _wait_title(ctx, w)} for w in await _my_waits(ctx)],
         "paws": paws_json(await paws.paws_of(ctx.db, ctx.settings, ctx.uid)),
     })
@@ -759,17 +831,30 @@ async def api_client_book(request: web.Request) -> web.Response:
         raise ApiError(409, _("Сейчас мастер не принимает онлайн-запись"), "closed") from None
     except SlotTaken:
         raise ApiError(409, _("Это время только что заняли — выберите другое"), "slot_taken") from None
-    return _json({"booking": _client_booking(booking)})
+    return _json({"booking": await _client_booking(ctx, booking)})
 
 
-async def api_client_cancel(request: web.Request) -> web.Response:
+async def _own_booking(request: web.Request) -> Booking:
     ctx = _ctx(request)
     booking = await ctx.db.get_booking(int(request.match_info["id"]))
     if booking is None or booking.user_id != ctx.uid or booking.salon_id != ctx.salon.id:
         raise ApiError(404, _("Запись не найдена"))
+    return booking
+
+
+async def api_client_paid(request: web.Request) -> web.Response:
+    """«Перевод сделан»: клиент отправил предоплату мастеру."""
+    ctx, booking = _ctx(request), await _own_booking(request)
+    if not await actions.mark_paid(ctx.bot, ctx.db, ctx.settings, booking):
+        raise ApiError(409, _("Запись уже изменилась — обновите экран"))
+    return _json({"booking": await _client_booking(ctx, await ctx.db.get_booking(booking.id))})
+
+
+async def api_client_cancel(request: web.Request) -> web.Response:
+    ctx, booking = _ctx(request), await _own_booking(request)
     if not await actions.cancel_by_client(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking):
         raise ApiError(409, _("Эта запись уже неактивна"))
-    return _json({"booking": _client_booking(await ctx.db.get_booking(booking.id))})
+    return _json({"booking": await _client_booking(ctx, await ctx.db.get_booking(booking.id))})
 
 
 # ── кабинет мастера ──────────────────────────────────────────────────────
@@ -820,8 +905,8 @@ async def api_days(request: web.Request) -> web.Response:
             "blocked": [list(x) for x in blocked],
             "breaks": [list(x) for x in breaks],
             "free": [list(x) for x in free],
-            "clients": len(clients),
-            "revenue": sum(b.price for b in clients),
+            "clients": sum(not b.no_show for b in clients),
+            "revenue": sum(b.income for b in clients),
             "waiting": [w.name for w in waits if w.day == iso],
         })
     return _json({"days": days, "stats": await _stats(ctx)})
@@ -853,8 +938,12 @@ async def api_booking_action(request: web.Request) -> web.Response:
     if action == "seen":   # мастер посмотрел отмену: красная карточка больше не нужна
         await ctx.db.mark(booking.id, "cancel_seen")
         return _json({"ok": True})
-    if action in ("confirm", "decline"):
-        changed = await actions.decide(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking, action == "confirm")
+    if action in ("confirm", "confirm-free", "decline"):   # confirm-free — без предоплаты, хотя она просилась
+        changed = await actions.decide(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking, action != "decline",
+                                       prepaid=action == "confirm")
+    elif action in ("no-show", "came"):
+        changed = await actions.set_no_show(ctx.db, ctx.settings, booking, action == "no-show")
+        ctx.no_shows[_key(booking)] += {"no-show": 1, "came": -1}[action] * changed
     elif action == "cancel":
         changed = await actions.cancel_by_master(ctx.bot, ctx.db, ctx.settings, ctx.salon, booking)
     else:
@@ -922,13 +1011,16 @@ async def api_clients(request: web.Request) -> web.Response:
         c = clients.setdefault(key, {
             "key": key, "name": b.shown_name, "phone": b.phone, "username": b.username,
             "telegram": False, "visits": 0, "spent": 0, "last": None, "next": None, "sample": b.is_demo_sample,
-            "history": [], "note": ctx.notes.get(key, ""),
+            "history": [], "note": ctx.notes.get(key, ""), "no_shows": 0,
         })
         c["username"] = c["username"] or b.username
         c["telegram"] = c["telegram"] or b.user_id > 0
         if b.status in ACTIVE:
             visits.setdefault(key, []).append(b)
-        if b.status in ACTIVE and not unanswered(b, ctx.settings.tz):   # без ответа — визита не было
+        if b.no_show:
+            c["no_shows"] += 1
+            c["spent"] += b.income
+        elif b.status in ACTIVE and not unanswered(b, ctx.settings.tz):   # без ответа — визита не было
             c["visits"] += 1
             c["spent"] += b.price
             if b.day >= d0:
@@ -938,6 +1030,11 @@ async def api_clients(request: web.Request) -> web.Response:
                 c["last"] = b.day
         if len(c["history"]) < 20:
             c["history"].append(booking_json(b, ctx))
+    for key, (name, phone) in (await ctx.db.known_clients(ctx.salon.id)).items() if ctx.salon.id else ():
+        clients.setdefault(key, {   # перенесены из заметок, записей ещё не было
+            "key": key, "name": name, "phone": phone, "username": None, "telegram": False, "visits": 0, "spent": 0,
+            "last": None, "next": None, "sample": False, "history": [], "note": ctx.notes.get(key, ""), "no_shows": 0,
+        })
     if card:
         now = paws.now_key(ctx.settings)
         for key, c in clients.items():
@@ -1092,6 +1189,10 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_put(r"/api/account/services/{id:\d+}", account_only(api_service_update))
     r.add_delete(r"/api/account/services/{id:\d+}", account_only(api_service_delete))
     r.add_put("/api/account/paws", account_only(api_paws))
+    r.add_put("/api/account/prepay", account_only(api_prepay))
+    r.add_get("/api/account/fill", account_only(api_fill))
+    r.add_post("/api/account/fill", account_only(api_fill))
+    r.add_post("/api/account/import", account_only(api_import))
     r.add_post("/api/account/story", account_only(api_story))
     r.add_put("/api/account/story-style", account_only(api_story_style))
     # клиент
@@ -1100,6 +1201,7 @@ def create_web_app(bot: Bot, db: Database, settings: Settings, salon: Salon) -> 
     r.add_delete(r"/api/client/waits/{id:\d+}", api_client_unwait)
     r.add_get("/api/client/bookings", api_client_bookings)
     r.add_post("/api/client/bookings", api_client_book)
+    r.add_post(r"/api/client/bookings/{id:\d+}/paid", api_client_paid)
     r.add_post(r"/api/client/bookings/{id:\d+}/cancel", api_client_cancel)
     # мастер
     r.add_get("/api/days", master_only(api_days))

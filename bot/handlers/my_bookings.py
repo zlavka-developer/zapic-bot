@@ -8,8 +8,9 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as K
+from .. import prepay
 from .. import texts as T
-from ..actions import cancel_by_client
+from ..actions import cancel_by_client, mark_paid
 from ..config import Settings
 from ..db import ACTIVE, Database
 from ..places import follow
@@ -25,7 +26,8 @@ router = Router(name="my_bookings")
 async def render_my(event: CallbackQuery | Message, db: Database, settings: Settings, prefix: str = "") -> None:
     now = now_local(settings.tz)
     bookings = await db.user_upcoming(event.from_user.id, now.date().isoformat(), minutes_of(now), settings.salon_id)
-    text = T.my_bookings(bookings, now.date())
+    waiting = next((b for b in bookings if b.prepay_state == "asked"), None)
+    text = T.my_bookings(bookings, now.date(), await prepay.details_of(db, waiting) if waiting else "")
     if prefix:
         text = prefix + "\n\n" + text
     await show(event, text, K.my_bookings_kb(bookings) if bookings else K.empty_my_kb())
@@ -43,6 +45,21 @@ async def cmd_my(message: Message, state: FSMContext, db: Database, settings: Se
 async def on_my(cb: CallbackQuery, state: FSMContext, db: Database, settings: Settings) -> None:
     await state.clear()
     await render_my(cb, db, settings)
+    await cb.answer()
+
+
+@router.callback_query(K.Pay.filter())
+async def on_paid(cb: CallbackQuery, callback_data: K.Pay, db: Database, settings: Settings, salon: Salon) -> None:
+    """«Перевод сделан»: клиент отправил мастеру предоплату."""
+    booking = await db.get_booking(callback_data.id)
+    if booking is None or booking.user_id != cb.from_user.id:
+        return await cb.answer(_("Запись не найдена"), show_alert=True)
+    settings, _salon = await follow(db, settings, salon, booking)
+    if not await mark_paid(cb.bot, db, settings, booking):
+        await cb.answer(_("Мастер уже знает о переводе") if booking.prepay_state == "sent" and booking.status == "pending"
+                        else _("Эта запись уже неактивна"), show_alert=True)
+        return await render_my(cb, db, settings)
+    await show(cb, T.prepay_marked(booking, today(settings)), K.after_booking_kb())
     await cb.answer()
 
 

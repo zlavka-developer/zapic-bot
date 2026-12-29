@@ -60,8 +60,13 @@ CREATE TABLE IF NOT EXISTS bookings (
     salon_id      INTEGER NOT NULL DEFAULT 0,  -- чья запись: masters.id; 0 — салон из bot/salon.py (демо)
     currency      TEXT NOT NULL DEFAULT 'RUB', -- валюта цены на момент записи
     discount      INTEGER NOT NULL DEFAULT 0,  -- скидка в процентах по карте с лапками; price — уже со скидкой
-    source        TEXT,                        -- кого привёл бот (bot/earned.py): wait — из листа ожидания, return — позвали снова
-    photo_id      INTEGER                      -- не используется: были фото работ
+    source        TEXT,                        -- кого привёл бот (bot/earned.py): wait — из листа ожидания, return — позвали снова,
+                                               -- fill — «Заполнить окошки»; import — мастер перенёс из своих заметок
+    photo_id      INTEGER,                     -- не используется: были фото работ
+    prepay        INTEGER NOT NULL DEFAULT 0,  -- предоплата, которую просим у клиента (bot/prepay.py)
+    prepay_state  TEXT,                        -- asked — ждём перевод, sent — клиент отметил перевод, got — деньги у мастера, off — без неё
+    prepay_asked  INTEGER NOT NULL DEFAULT 0,  -- напомнили о предоплате
+    no_show       INTEGER NOT NULL DEFAULT 0   -- 1: клиент не пришёл
 );
 CREATE INDEX IF NOT EXISTS ix_bookings_day ON bookings(day, status);
 CREATE INDEX IF NOT EXISTS ix_bookings_user ON bookings(user_id, status);
@@ -229,9 +234,27 @@ CREATE TABLE IF NOT EXISTS return_calls (
     salon_id     INTEGER NOT NULL,
     user_id      INTEGER NOT NULL,
     last_booking INTEGER NOT NULL,          -- последняя запись в базе в этот момент: новые идут после неё
-    sent_at      TEXT NOT NULL
+    sent_at      TEXT NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'return'  -- return — «пора снова», fill — мастер нажал «Заполнить окошки»
 );
 CREATE INDEX IF NOT EXISTS ix_return_calls ON return_calls(salon_id, user_id);
+-- предоплата: сколько просить, с кого и куда переводить; деньги идут мастеру напрямую (bot/prepay.py)
+CREATE TABLE IF NOT EXISTS prepay (
+    salon_id INTEGER PRIMARY KEY,
+    who      TEXT NOT NULL,                 -- all — со всех, new — с новых, risky — с тех, кто не пришёл
+    amount   INTEGER NOT NULL,
+    details  TEXT NOT NULL,                 -- карта, телефон или ссылка
+    active   INTEGER NOT NULL DEFAULT 1
+);
+-- клиенты из старых заметок мастера, у которых ещё нет ни одной записи (bot/importer.py)
+CREATE TABLE IF NOT EXISTS known_clients (
+    salon_id   INTEGER NOT NULL,
+    client     TEXT NOT NULL,               -- ключ из utils.client_key
+    name       TEXT NOT NULL,
+    phone      TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (salon_id, client)
+);
 """
 
 
@@ -266,6 +289,17 @@ class Booking:
     discount: int = 0
     source: str | None = None
     photo_id: int | None = None
+    prepay: int = 0
+    prepay_state: str | None = None
+    prepay_asked: int = 0
+    no_show: int = 0
+
+    @property
+    def income(self) -> int:
+        """Сколько мастер заработал: если клиент не пришёл — только предоплата, если она была."""
+        if not self.no_show:
+            return self.price
+        return self.prepay if self.prepay_state == "got" else 0
 
     @property
     def is_manual(self) -> bool:
@@ -325,6 +359,17 @@ class PawCard:
     goal: int
     percent: int
     since: str
+    active: int
+
+
+@dataclass(frozen=True)
+class Prepay:
+    """Условия предоплаты у мастера."""
+
+    salon_id: int
+    who: str
+    amount: int
+    details: str
     active: int
 
 
@@ -426,7 +471,9 @@ class Database:
             await self.conn.execute("ALTER TABLE bookings ADD COLUMN salon_id INTEGER NOT NULL DEFAULT 0")
         if "currency" not in columns:
             await self.conn.execute("ALTER TABLE bookings ADD COLUMN currency TEXT NOT NULL DEFAULT 'RUB'")
-        for column, kind in (("discount", "INTEGER NOT NULL DEFAULT 0"), ("source", "TEXT"), ("photo_id", "INTEGER")):
+        number = "INTEGER NOT NULL DEFAULT 0"
+        for column, kind in (("discount", number), ("source", "TEXT"), ("photo_id", "INTEGER"), ("prepay", number),
+                             ("prepay_state", "TEXT"), ("prepay_asked", number), ("no_show", number)):
             if column not in columns:
                 await self.conn.execute(f"ALTER TABLE bookings ADD COLUMN {column} {kind}")
         await self.conn.execute("CREATE INDEX IF NOT EXISTS ix_bookings_salon ON bookings(salon_id, day, status)")
@@ -434,6 +481,9 @@ class Database:
             columns = {row[1] for row in await cur.fetchall()}
         if "salon_id" not in columns:   # чья запись открыта у человека; 0 — салон из bot/salon.py
             await self.conn.execute("ALTER TABLE users ADD COLUMN salon_id INTEGER NOT NULL DEFAULT 0")
+        async with self.conn.execute("PRAGMA table_info(return_calls)") as cur:
+            if "kind" not in {row[1] for row in await cur.fetchall()}:
+                await self.conn.execute("ALTER TABLE return_calls ADD COLUMN kind TEXT NOT NULL DEFAULT 'return'")
         async with self.conn.execute("PRAGMA table_info(masters)") as cur:
             if "key" not in {row[1] for row in await cur.fetchall()}:
                 await self.conn.execute("ALTER TABLE masters ADD COLUMN key TEXT")
@@ -818,25 +868,30 @@ class Database:
         currency: str = "RUB",
         discount: int = 0,
         source: str | None = None,
+        prepay: int = 0,
+        past: bool = False,
     ) -> int:
-        """Создаёт запись. Если время пересекается с другой активной записью — SlotTaken."""
+        """Создаёт запись. Если время пересекается с другой активной записью — SlotTaken.
+
+        past — прошедший визит из заметок мастера: он уже был, поэтому пересечения не проверяем.
+        """
         end_min = start_min + duration
         now = utc_now_iso()
         # Бот работает одним процессом, поэтому asyncio-блокировки достаточно:
         # проверка пересечения и вставка выполняются без вклинивания других записей.
         async with self._booking_lock:
-            for s, e in await self.busy_intervals(day, salon_id):
+            for s, e in [] if past else await self.busy_intervals(day, salon_id):
                 if overlaps(start_min, end_min, s, e):
                     raise SlotTaken
             cur = await self.conn.execute(
                 """INSERT INTO bookings(user_id, username, client_name, phone, service_id, service_title,
                                         price, duration, day, start_min, end_min, status, created_at,
                                         confirmed_at, updated_at, created_by, salon_id, currency,
-                                        discount, source)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        discount, source, prepay, prepay_state)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (user_id, username, client_name, phone, service_id, service_title, price, duration,
                  day, start_min, end_min, status, now, now if status == "confirmed" else None, now, created_by,
-                 salon_id, currency, discount, source),
+                 salon_id, currency, discount, source, prepay, "asked" if prepay else None),
             )
             booking_id = cur.lastrowid
         return int(booking_id)
@@ -861,6 +916,22 @@ class Database:
         )
         return cur.rowcount > 0
 
+    async def set_prepay_state(self, booking_id: int, state: str, *, from_states: tuple[str, ...]) -> bool:
+        """Отметка о предоплате. True — изменили."""
+        marks = ",".join("?" * len(from_states))
+        cur = await self.conn.execute(
+            f"UPDATE bookings SET prepay_state=?, updated_at=? WHERE id=? AND prepay_state IN ({marks})",
+            (state, utc_now_iso(), booking_id, *from_states),
+        )
+        return cur.rowcount > 0
+
+    async def set_no_show(self, booking_id: int, value: bool) -> bool:
+        cur = await self.conn.execute(
+            "UPDATE bookings SET no_show=?, updated_at=? WHERE id=? AND status='confirmed' AND no_show<>?",
+            (int(value), utc_now_iso(), booking_id, int(value)),
+        )
+        return cur.rowcount > 0
+
     async def set_client_answer(self, booking_id: int, answer: str) -> None:
         await self.conn.execute(
             "UPDATE bookings SET client_answer=?, updated_at=? WHERE id=?", (answer, utc_now_iso(), booking_id)
@@ -869,7 +940,7 @@ class Database:
     async def mark_reminded(self, booking_id: int) -> None:
         await self.conn.execute("UPDATE bookings SET reminded=1 WHERE id=?", (booking_id,))
 
-    FLAGS = ("reminded", "reminded_soon", "review_asked", "return_asked", "cancel_seen")
+    FLAGS = ("reminded", "reminded_soon", "review_asked", "return_asked", "cancel_seen", "prepay_asked")
 
     async def mark(self, booking_id: int, *flags: str) -> None:
         """Ставит отметки «уже отправлено» (из FLAGS)."""
@@ -950,7 +1021,7 @@ class Database:
         if flag not in ("review_asked", "return_asked"):
             raise ValueError(flag)
         return await self._select(
-            f"status='confirmed' AND {flag}=0 AND user_id>0 AND day BETWEEN ? AND ?", (day_from, day_to)
+            f"status='confirmed' AND no_show=0 AND {flag}=0 AND user_id>0 AND day BETWEEN ? AND ?", (day_from, day_to)
         )
 
     async def has_booking_after(self, b: Booking) -> bool:
@@ -962,26 +1033,42 @@ class Database:
         ) as cur:
             return await cur.fetchone() is not None
 
-    async def add_return_call(self, salon_id: int, user_id: int) -> None:
+    async def add_return_call(self, salon_id: int, user_id: int, kind: str = "return") -> None:
         await self.conn.execute(
-            """INSERT INTO return_calls(salon_id, user_id, last_booking, sent_at)
-               VALUES (?, ?, (SELECT COALESCE(MAX(id), 0) FROM bookings), ?)""", (salon_id, user_id, utc_now_iso()),
+            """INSERT INTO return_calls(salon_id, user_id, last_booking, sent_at, kind)
+               VALUES (?, ?, (SELECT COALESCE(MAX(id), 0) FROM bookings), ?, ?)""",
+            (salon_id, user_id, utc_now_iso(), kind),
         )
 
-    async def called_back(self, salon_id: int, user_id: int, since: str) -> bool:
-        """Бот недавно звал человека к этому мастеру, и он с тех пор ещё не записался."""
+    async def called_back(self, salon_id: int, user_id: int, since: str) -> str | None:
+        """Бот недавно звал человека к этому мастеру, и он с тех пор ещё не записался: как звали (return / fill)."""
         async with self.conn.execute(
-            """SELECT 1 FROM return_calls c WHERE c.salon_id=? AND c.user_id=? AND c.sent_at>=?
+            """SELECT c.kind FROM return_calls c WHERE c.salon_id=? AND c.user_id=? AND c.sent_at>=?
                    AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.salon_id=c.salon_id AND b.user_id=c.user_id
-                                   AND b.id>c.last_booking AND b.status IN ('pending','confirmed')) LIMIT 1""",
+                                   AND b.id>c.last_booking AND b.status IN ('pending','confirmed'))
+               ORDER BY c.id DESC LIMIT 1""",
             (salon_id, user_id, since),
         ) as cur:
-            return await cur.fetchone() is not None
+            row = await cur.fetchone()
+        return row[0] if row else None
+
+    async def last_calls(self, salon_id: int) -> dict[int, str]:
+        """Когда бот последний раз звал каждого клиента этого мастера: {user_id: время}."""
+        async with self.conn.execute(
+            "SELECT user_id, MAX(sent_at) FROM return_calls WHERE salon_id=? GROUP BY user_id", (salon_id,)
+        ) as cur:
+            return {row[0]: row[1] async for row in cur}
 
     async def brought(self, salon_id: int, currency: str) -> list[Booking]:
         """Подтверждённые записи, которые привёл бот: и прошедшие, и будущие."""
-        return await self._select("salon_id=? AND currency=? AND status='confirmed' AND source IN ('wait','return')",
+        return await self._select("salon_id=? AND currency=? AND status='confirmed' AND no_show=0"
+                                  " AND source IN ('wait','return','fill')",
                                   (salon_id, currency))
+
+    async def muted(self) -> set[int]:
+        """Кто попросил больше не звать."""
+        async with self.conn.execute("SELECT user_id FROM users WHERE no_return=1") as cur:
+            return {row[0] async for row in cur}
 
     async def no_return(self, user_id: int) -> bool:
         async with self.conn.execute("SELECT no_return FROM users WHERE user_id=?", (user_id,)) as cur:
@@ -994,6 +1081,63 @@ class Database:
                ON CONFLICT(user_id) DO UPDATE SET no_return=excluded.no_return""",
             (user_id, int(value), utc_now_iso()),
         )
+
+    async def made_since(self, salon_id: int, currency: str, since: str) -> list[Booking]:
+        """Записи, сделанные с этого времени и не отменённые: всё, кроме перенесённого из заметок."""
+        return await self._select("salon_id=? AND currency=? AND created_at>=? AND status='confirmed' AND no_show=0"
+                                  " AND COALESCE(source, '')<>'import'", (salon_id, currency, since))
+
+    # ── предоплата и «Не пришёл» ─────────────────────────────────────────
+
+    async def prepay(self, salon_id: int) -> Prepay | None:
+        async with self.conn.execute("SELECT * FROM prepay WHERE salon_id=?", (salon_id,)) as cur:
+            row = await cur.fetchone()
+        return Prepay(**dict(row)) if row else None
+
+    async def set_prepay(self, salon_id: int, *, who: str, amount: int, details: str, active: bool) -> None:
+        await self.conn.execute(
+            """INSERT INTO prepay(salon_id, who, amount, details, active) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(salon_id) DO UPDATE SET who=excluded.who, amount=excluded.amount, details=excluded.details,
+                   active=excluded.active""", (salon_id, who, amount, details, int(active)),
+        )
+
+    async def telegram_visits(self, salon_id: int, since: str) -> list[Booking]:
+        """Записи тех, кому бот может написать: последние сверху."""
+        return await self._select("salon_id=? AND user_id>0 AND day>=? AND status IN ('pending','confirmed')",
+                                  (salon_id, since), order="day DESC, start_min DESC")
+
+    async def visits_of(self, salon_id: int, user_id: int, phone: str) -> list[Booking]:
+        """Подтверждённые записи одного человека, по Telegram или по телефону, последние сверху."""
+        return await self._select(
+            "salon_id=? AND status='confirmed' AND ((user_id>0 AND user_id=?) OR (phone<>'' AND phone=?))",
+            (salon_id, user_id, phone), order="day DESC, start_min DESC",
+        )
+
+    async def no_shows(self, salon_id: int) -> list[tuple[str, str]]:
+        """Кто не пришёл: (имя, телефон) на каждый такой визит."""
+        async with self.conn.execute("SELECT client_name, phone FROM bookings WHERE salon_id=? AND no_show=1",
+                                     (salon_id,)) as cur:
+            return [(row[0], row[1]) async for row in cur]
+
+    async def prepay_waiting(self, day: str) -> list[Booking]:
+        """Заявки без ответа мастера, где клиент ещё не отметил перевод и о нём не напоминали."""
+        return await self._select("status='pending' AND prepay_state='asked' AND prepay_asked=0 AND user_id>0 AND day>=?",
+                                  (day,))
+
+    # ── клиенты из заметок мастера ───────────────────────────────────────
+
+    async def add_known_client(self, salon_id: int, client: str, name: str, phone: str) -> bool:
+        cur = await self.conn.execute(
+            "INSERT OR IGNORE INTO known_clients(salon_id, client, name, phone, created_at) VALUES (?, ?, ?, ?, ?)",
+            (salon_id, client, name, phone, utc_now_iso()),
+        )
+        return cur.rowcount > 0
+
+    async def known_clients(self, salon_id: int) -> dict[str, tuple[str, str]]:
+        """{ключ: (имя, телефон)}."""
+        async with self.conn.execute("SELECT client, name, phone FROM known_clients WHERE salon_id=? ORDER BY rowid",
+                                     (salon_id,)) as cur:
+            return {row[0]: (row[1], row[2]) async for row in cur}
 
     # ── заметки о клиентах ───────────────────────────────────────────────
 

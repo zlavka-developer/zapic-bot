@@ -11,13 +11,13 @@ from zoneinfo import ZoneInfo
 
 from aiogram import Bot
 
-from . import backup
+from . import backup, prepay
 from . import keyboards as K
 from . import texts as T
 from .config import Settings
 from .accounts import subscription
 from .db import Booking, Database, SlotTaken, Wait
-from .earned import earned
+from .earned import earned, made
 from .paws import paws_of
 from .places import open_account
 from .salon import Salon
@@ -28,6 +28,8 @@ from .utils import fmt_price, free_starts, now_local, start_dt
 from .waitlist import offer
 
 log = logging.getLogger(__name__)
+
+SOON_DAYS = 2   # за столько дней до конца подписки присылаем итог
 
 DEMO_NAMES = ("Мария", "Ольга", "Екатерина", "Светлана", "Дарья", "Ирина", "Наталья", "Алина", "Виктория")
 
@@ -186,6 +188,29 @@ async def send_after_visit(bot: Bot, db: Database, settings: Settings, salon: Sa
     return sent
 
 
+async def send_prepay_nudges(bot: Bot, db: Database, settings: Settings, salon: Salon,
+                             now: datetime | None = None) -> int:
+    """Клиент записался, а перевод не отметил: один раз напоминаем, куда перевести предоплату."""
+    now = now or now_local(settings.tz)
+    places = _Places(db, settings, salon)
+    sent = 0
+    for b in await db.prepay_waiting((now.date() - timedelta(days=1)).isoformat()):
+        place = await places.of(b)
+        if place is None or now - datetime.fromisoformat(b.created_at) < timedelta(hours=prepay.NUDGE_AFTER_HOURS):
+            continue
+        tz = place[1]
+        if start_dt(b.day, b.start_min, tz) - now < timedelta(hours=1):
+            await db.mark(b.id, "prepay_asked")
+            continue
+        if not _awake(now.astimezone(tz)):
+            continue
+        await db.mark(b.id, "prepay_asked")
+        async with speaking_to(db, b.user_id):
+            text = T.prepay_nudge(b, now.astimezone(tz).date(), await prepay.details_of(db, b))
+            sent += await safe_send(bot, b.user_id, text, K.sent_kb(b)) is not None
+    return sent
+
+
 async def check_waitlist(bot: Bot, db: Database, settings: Settings, salon: Salon,
                          now: datetime | None = None) -> int:
     """Время могло появиться и без отмены: мастер открыл день или добавил часы. Отмены пишут сами, сразу."""
@@ -202,7 +227,7 @@ async def check_waitlist(bot: Bot, db: Database, settings: Settings, salon: Salo
 
 async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
                                     now: datetime | None = None) -> int:
-    """Мастеру: подписка скоро закончится (за 3 дня) и закончилась. Каждое сообщение — один раз."""
+    """Мастеру: подписка скоро закончится (за 2 дня, с итогом) и закончилась. Каждое сообщение — один раз."""
     if not settings.accounts:
         return 0
     now = now or now_local(settings.tz)
@@ -214,7 +239,7 @@ async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
         state = subscription(place, account, now)
         if state["state"] == "over":
             kind = "over"
-        elif state["state"] in ("trial", "active") and state["days_left"] <= 3:
+        elif state["state"] in ("trial", "active") and state["days_left"] <= SOON_DAYS:
             kind = "soon"
         else:
             continue
@@ -224,10 +249,11 @@ async def send_subscription_notices(bot: Bot, db: Database, settings: Settings,
             continue   # подписка в Stars продлевается сама
         await db.set_warned(account.id, kind)
         back = await earned(db, place, salon.currency)
-        money = fmt_price(back["sum"], salon.currency) if back["sum"] else ""
+        total = await made(db, place, account, salon.currency)
+        total["money"] = fmt_price(back["sum"], salon.currency) if back["sum"] else ""
         async with speaking_to(db, account.user_id):
-            text = T.subscription_over(state, money) if kind == "over" else T.subscription_soon(state, money)
-            markup = K.my_cabinet_kb(settings)
+            text = (T.subscription_over if kind == "over" else T.subscription_soon)(state, total, salon.currency)
+            markup = K.extend_kb(settings)
         if await safe_send(bot, account.user_id, text, markup):
             sent += 1
     return sent
@@ -273,6 +299,7 @@ async def background_loop(bot: Bot, db: Database, settings: Settings, salon: Sal
             await send_due_reminders(bot, db, settings, salon)
             await send_after_visit(bot, db, settings, salon)
             await check_waitlist(bot, db, settings, salon)
+            await send_prepay_nudges(bot, db, settings, salon)
             await send_subscription_notices(bot, db, settings)
         except asyncio.CancelledError:
             raise

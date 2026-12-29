@@ -23,7 +23,8 @@ LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical",
 SKIP_FILES = {"locales/en.py", "locales/uk.py", "salon.py", "emoji.py",
               "config.py", "db.py"}  # ошибки настройки — для разработчика
 SKIP_NAMES = {"SCHEMA", "TIMEZONES", "DEMO_NAMES", "WEEKDAYS_SHORT", "WEEKDAYS_FULL", "MONTHS_GEN",
-              "MONTHS_SHORT", "LANG_NAMES", "SETTINGS_LABEL", "_LATIN", "_RU_KEYS"}
+              "MONTHS_SHORT", "LANG_NAMES", "SETTINGS_LABEL", "_LATIN", "_RU_KEYS",
+              "_MONTHS", "_WEEKDAYS", "_NEAR", "_MONEY", "_HOUR", "_NOISE", "_TITLES", "_LETTERS"}  # слова, которые ищем в заметках
 
 
 def _files() -> list[Path]:

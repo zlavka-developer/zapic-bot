@@ -104,6 +104,10 @@ class Settings:
             return None
         return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}enter=1"
 
+    def subscription_link(self) -> str | None:
+        """Адрес мини-приложения сразу на подписке в своём кабинете."""
+        return f"{self.webapp_url}{'&' if '?' in self.webapp_url else '?'}sub=1" if self.webapp_url else None
+
 
 def _webapp_url() -> str | None:
     """Адрес кабинета: WEBAPP_URL или домен, который Railway выдал сервису."""

@@ -207,7 +207,7 @@ async def test_manual_booking_uses_the_card_by_phone(env, api):
 def test_discounted_visit_starts_a_new_card():
     class B:
         def __init__(self, day, discount=0, status="confirmed"):
-            self.day, self.discount, self.status, self.start_min, self.end_min = day, discount, status, 600, 660
+            self.day, self.discount, self.status, self.start_min, self.end_min, self.no_show = day, discount, status, 600, 660, 0
     card = PawCard(1, 3, 10, "2026-01-01", 1)
     now = ("2026-03-01", 700)
     done = [B("2026-01-02"), B("2026-01-03"), B("2026-01-04")]

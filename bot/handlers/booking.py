@@ -10,6 +10,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as K
+from .. import prepay
 from .. import texts as T
 from ..actions import Closed, TooMany, book_as_client
 from ..config import Settings
@@ -20,7 +21,7 @@ from ..salon import Combo, Salon
 from ..schedule import schedule_for
 from ..slots import available_days, available_starts
 from ..ui import remove_reply_keyboard, show, today
-from ..utils import clean_name, normalize_phone
+from ..utils import clean_name, fmt_price, normalize_phone
 from ..i18n import _, variants
 from .states import BookingForm
 
@@ -59,11 +60,13 @@ async def show_summary(event, state: FSMContext, db: Database, settings: Setting
     data = await state.get_data()
     combo = salon.combo(data.get("service_ids", []))
     percent = await discount_for(db, settings, event.from_user.id)
+    price = with_discount(combo.price, percent)
     details = T.booking_details(
-        combo.title, with_discount(combo.price, percent), combo.duration, data["day"], data["start"],
+        combo.title, price, combo.duration, data["day"], data["start"],
         today(settings), data["name"], data["phone"], combo.currency, percent,
     )
-    await show(event, T.summary(details), K.summary_kb())
+    ask = await prepay.amount_for(db, settings, event.from_user.id, data["phone"], price)
+    await show(event, T.summary(details, fmt_price(ask, combo.currency) if ask else ""), K.summary_kb())
 
 
 async def expired(cb: CallbackQuery, state: FSMContext, salon: Salon) -> None:
@@ -307,7 +310,7 @@ async def on_confirm(cb: CallbackQuery, state: FSMContext, db: Database, setting
         return await cb.answer()
 
     await state.clear()
-    await show(cb, T.booking_sent(T.details_of(booking, today(settings))), K.after_booking_kb())
+    await show(cb, T.booking_sent(booking, today(settings), await prepay.details_of(db, booking)), K.sent_kb(booking))
     await cb.answer(_("Заявка отправлена мастеру"))
 
 

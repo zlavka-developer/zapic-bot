@@ -523,7 +523,7 @@ async def test_launch_price(env, api):
     await signup(api, ANNA, "Анна")
     state = (await promo.get("/bootstrap"))["account"]["subscription"]
     assert (state["price"], state["later_price"]) == ("750 ⭐", "1000 ⭐")
-    assert "1000 ⭐" in T.subscription_soon(state)
+    assert "1000 ⭐" in T.subscription_soon(state, {"visits": 0, "sum": 0, "trial": True, "money": ""}, "EUR")
 
 
 async def test_pay_support(env, client):

@@ -77,12 +77,17 @@ def master_recipients(settings: Settings, booking: Booking) -> list[tuple[int, b
     return result
 
 
+async def no_shows_of(db: Database, booking: Booking) -> int:
+    """Сколько раз этот клиент уже не пришёл к этому мастеру."""
+    return sum(b.no_show for b in await db.visits_of(booking.salon_id, booking.user_id, booking.phone))
+
+
 async def send_master_cards(bot: Bot, db: Database, settings: Settings, booking: Booking) -> None:
-    d = today(settings)
+    d, missed_before = today(settings), await no_shows_of(db, booking)
     for chat_id, is_demo in master_recipients(settings, booking):
         async with speaking_to(db, chat_id):
-            msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo),
-                                  K.master_card_kb(booking.id))
+            msg = await safe_send(bot, chat_id, T.master_card(booking, d, demo_copy=is_demo, no_shows=missed_before),
+                                  K.master_card_kb(booking))
         if msg is not None:
             await db.add_master_card(booking.id, chat_id, msg.message_id, is_demo)
     if not settings.admin_ids and not settings.demo_mode:
@@ -94,15 +99,15 @@ async def refresh_master_cards(bot: Bot, db: Database, settings: Settings, booki
     booking = await db.get_booking(booking_id)
     if booking is None:
         return
-    d = today(settings)
+    d, missed_before = today(settings), await no_shows_of(db, booking)
     missed = unanswered(booking, settings.tz)
     for chat_id, message_id, is_demo in await db.master_cards(booking_id):
         try:
             async with speaking_to(db, chat_id):
                 await bot.edit_message_text(
-                    T.master_card(booking, d, demo_copy=is_demo, missed=missed),
+                    T.master_card(booking, d, demo_copy=is_demo, missed=missed, no_shows=missed_before),
                     chat_id=chat_id, message_id=message_id,
-                    reply_markup=K.master_card_kb(booking.id) if booking.status == "pending" and not missed else None,
+                    reply_markup=K.master_card_kb(booking) if booking.status == "pending" and not missed else None,
                 )
         except TelegramAPIError as e:
             if "not modified" not in str(e).lower():

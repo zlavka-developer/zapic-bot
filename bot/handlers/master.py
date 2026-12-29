@@ -31,7 +31,7 @@ router = Router(name="master")
 
 
 def _status_icon(b: Booking) -> str:
-    return str(E.verified if b.status == "confirmed" else E.pending)
+    return str(E.cross if b.no_show else E.verified if b.status == "confirmed" else E.pending)
 
 
 def _booking_line(b: Booking, compact: bool = False) -> str:
@@ -55,7 +55,7 @@ async def render_panel(event: CallbackQuery | Message, db: Database, settings: S
     d0 = today(settings)
     week = [b for b in await db.bookings_between(d0.isoformat(), (d0 + timedelta(days=6)).isoformat(), scope,
                                                     salon_id=settings.salon_id)
-            if not unanswered(b, settings.tz)]
+            if not unanswered(b, settings.tz) and not b.no_show]
     today_list = [b for b in week if b.day == d0.isoformat()]
     pending = await open_requests(db, settings, scope)
     revenue = sum(b.price for b in week)
@@ -181,9 +181,9 @@ async def render_pending(cb: CallbackQuery, db: Database, settings: Settings, pr
             parts.append(
                 f"<b>#{b.id} · {fmt_date(b.day, d0)}, {hm(b.start_min)}–{hm(b.end_min)}</b>\n"
                 f"{E.brush} {esc(tr_title(b.service_title))} · {fmt_price(b.price, b.currency)}\n"
-                f"{E.person_circle} {T.client_link(b)} · {esc(b.phone)}"
+                f"{E.person_circle} {T.client_link(b)} · {esc(b.phone)}\n" + T.master_prepay_line(b)
             )
-        text = "\n\n".join(parts)
+        text = "\n\n".join(p.rstrip() for p in parts)
     if prefix:
         text = prefix + "\n\n" + text
     await show(cb, text, K.master_pending_kb(pending))
@@ -197,7 +197,7 @@ async def on_pending(cb: CallbackQuery, db: Database, settings: Settings) -> Non
     await cb.answer()
 
 
-@router.callback_query(K.Master.filter(F.action.in_({"accept", "decline"})))
+@router.callback_query(K.Master.filter(F.action.in_({"accept", "free", "decline"})))
 async def on_decide(cb: CallbackQuery, callback_data: K.Master, db: Database, settings: Settings, salon: Salon) -> None:
     booking = await db.get_booking(callback_data.id)
     here = settings.salon_id
@@ -206,11 +206,11 @@ async def on_decide(cb: CallbackQuery, callback_data: K.Master, db: Database, se
     if booking is None or not can_manage(settings, cb.from_user.id, booking):
         return await cb.answer(_("Недостаточно прав для этой заявки"), show_alert=True)
 
-    accept = callback_data.action == "accept"
+    accept = callback_data.action != "decline"
     cards = await db.master_cards(booking.id)
     is_card = any(chat == cb.message.chat.id and mid == cb.message.message_id for chat, mid, _kind in cards) \
         if cb.message else False
-    changed = await decide(cb.bot, db, settings, salon, booking, accept)
+    changed = await decide(cb.bot, db, settings, salon, booking, accept, prepaid=callback_data.action == "accept")
 
     if not changed:
         await cb.answer(_("Время этой записи уже прошло") if unanswered(booking, settings.tz)

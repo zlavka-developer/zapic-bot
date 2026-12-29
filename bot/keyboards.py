@@ -60,7 +60,8 @@ class My(CallbackData, prefix="my"):
 
 
 class Master(CallbackData, prefix="ms"):
-    action: str  # panel | today | week | pending | accept | decline | reviews | link | remind | after
+    # panel | today | week | pending | accept | free (без предоплаты) | decline | reviews | link | remind | after
+    action: str
     id: int = 0
 
 
@@ -95,12 +96,26 @@ class Hot(CallbackData, prefix="hot"):
     m: int = -1  # выбранное время, минуты
 
 
+class Fill(CallbackData, prefix="fl"):
+    """«Есть свободное время»: мастер позвал на этот день, клиент выбрал время."""
+
+    id: int      # прошлый визит: из него услуги, имя и телефон
+    day: str
+    m: int
+
+
 class Rate(CallbackData, prefix="rv"):
     """Отзыв после визита."""
 
     action: str  # rate | skip
     id: int
     n: int = 0   # оценка 1–5
+
+
+class Pay(CallbackData, prefix="pay"):
+    """Предоплата: клиент отметил, что перевёл деньги мастеру."""
+
+    id: int
 
 
 class Again(CallbackData, prefix="ag"):
@@ -210,6 +225,12 @@ def _own_cabinet_rows(settings: Settings) -> list[list[InlineKeyboardButton]]:
 def my_cabinet_kb(settings: Settings) -> InlineKeyboardMarkup:
     """Под сообщениями о подписке: сразу в свой кабинет."""
     return kb([ib(_("Мой кабинет"), E.briefcase, cb=Menu(action="mine"), style="primary")])
+
+
+def extend_kb(settings: Settings) -> InlineKeyboardMarkup:
+    """Под итогом перед концом подписки: сразу на «Продлить»."""
+    url = settings.subscription_link()
+    return kb([ib(_("Продлить"), E.check, web_app=url, style="success")]) if url else my_cabinet_kb(settings)
 
 
 def restore_kb() -> InlineKeyboardMarkup:
@@ -325,6 +346,18 @@ def summary_kb() -> InlineKeyboardMarkup:
     )
 
 
+def paid_btn(b: Booking, when: str = "") -> list[list[InlineKeyboardButton]]:
+    """«Перевод сделан» — пока мастер ждёт предоплату."""
+    if b.prepay_state != "asked" or b.status != "pending":
+        return []
+    return [[ib(_("Перевод сделан") + (f" · {when}" if when else ""), E.check, cb=Pay(id=b.id), style="success")]]
+
+
+def sent_kb(b: Booking) -> InlineKeyboardMarkup:
+    """Под «Заявка отправлена»."""
+    return kb(*paid_btn(b), *after_booking_kb().inline_keyboard)
+
+
 def after_booking_kb() -> InlineKeyboardMarkup:
     return kb(
         [ib(_("Мои записи"), E.checkbox, cb=Menu(action="my")), home_btn()],
@@ -332,10 +365,11 @@ def after_booking_kb() -> InlineKeyboardMarkup:
 
 
 def my_bookings_kb(bookings: list[Booking]) -> InlineKeyboardMarkup:
-    rows: list = [
-        [ib(_("Отменить {when}", when=f"{fmt_date_short(b.day)}, {hm(b.start_min)}"), E.trash, cb=My(action="ask", id=b.id))]
-        for b in bookings
-    ]
+    rows: list = []
+    for b in bookings:
+        when = f"{fmt_date_short(b.day)}, {hm(b.start_min)}"
+        rows += paid_btn(b, when)
+        rows.append([ib(_("Отменить {when}", when=when), E.trash, cb=My(action="ask", id=b.id))])
     rows.append([ib(_("Записаться ещё"), E.plus_circle, cb=Menu(action="book")), home_btn()])
     return kb(*rows)
 
@@ -416,6 +450,13 @@ def hot_kb(wait_id: int, starts: list[int]) -> InlineKeyboardMarkup:
     return kb(*rows)
 
 
+def fill_kb(booking_id: int, d: date, starts: list[int]) -> InlineKeyboardMarkup:
+    rows: list = chunk([ib(hm(m), cb=Fill(id=booking_id, day=d.isoformat(), m=m), style="success") for m in starts], 3)
+    rows.append([ib(_("Другой день"), E.calendar, cb=Rebook(id=booking_id)),
+                 ib(_("Не напоминать"), E.cross, cb=Again(action="off", id=booking_id))])
+    return kb(*rows)
+
+
 def review_kb(booking_id: int) -> InlineKeyboardMarkup:
     return kb([ib(str(n), E.star_filled, cb=Rate(action="rate", id=booking_id, n=n),
                   style="success" if n == 5 else None) for n in range(1, 6)])
@@ -447,7 +488,14 @@ def reviews_kb() -> InlineKeyboardMarkup:
 # ── мастер ───────────────────────────────────────────────────────────────
 
 
-def master_card_kb(booking_id: int) -> InlineKeyboardMarkup:
+def master_card_kb(b: Booking) -> InlineKeyboardMarkup:
+    booking_id = b.id
+    if b.prepay_state in ("asked", "sent"):
+        return kb(
+            [ib(_("Деньги пришли, подтвердить"), E.check, cb=Master(action="accept", id=booking_id), style="success")],
+            [ib(_("Без предоплаты"), E.forward, cb=Master(action="free", id=booking_id)),
+             ib(_("Отклонить"), E.cross, cb=Master(action="decline", id=booking_id), style="danger")],
+        )
     return kb(
         [ib(_("Подтвердить"), E.check, cb=Master(action="accept", id=booking_id), style="success"),
          ib(_("Отклонить"), E.cross, cb=Master(action="decline", id=booking_id), style="danger")],
@@ -491,7 +539,8 @@ def master_pending_kb(bookings: list[Booking]) -> InlineKeyboardMarkup:
     rows: list = []
     for b in bookings:
         rows.append([
-            ib(f"#{b.id} {fmt_date_short(b.day)} {hm(b.start_min)}", E.check,
+            ib(f"#{b.id} " + (_("деньги пришли") if b.prepay_state in ("asked", "sent")
+                              else f"{fmt_date_short(b.day)} {hm(b.start_min)}"), E.check,
                cb=Master(action="accept", id=b.id), style="success"),
             ib(_("Отклонить"), E.cross, cb=Master(action="decline", id=b.id), style="danger"),
         ])

@@ -1,4 +1,4 @@
-/* Кошка — талисман: белая со стрелками, а в чёрном оформлении — чёрный кот с белыми глазами. Обе шубки ровные, без бликов и теней. Движение — в app.css (.cw). Используют виджет в приложении и аватарка. */
+/* Кошка — талисман: белая со стрелками, а в чёрном оформлении — чёрный кот с белыми глазами и светом на спинке. Движение — в app.css (.cw). Используют виджет в приложении и аватарка. */
 (() => {
   'use strict';
   const WHITE = { edge: '#bbc0d4', fur: '#fff', ink: '#06071d', ear: '#f2deee', lid: '#06071d', slit: '#3f8fe6', iris: ['#5596e6', '#78c6fb', '#b2ecfe'] };
@@ -17,6 +17,9 @@
   // контур рисуем под заливкой: так части сливаются в одну фигуру
   const edge = (d) => `<path class="c-edge" d="${d}" fill="none" stroke="${K.edge}" stroke-width="24" stroke-linejoin="round"/>`;
   const fill = (d) => `<path class="c-fur" d="${d}" fill="${K.fur}"/>`;
+  // свет на спинке чёрного кота: ярче у края, к бокам и хвосту сходит на нет, поэтому границы с хвостом нет
+  const BACK = 'M489 572C573 446 683 400 771 453C803 472 824 498 850 552C871 595 876 603 881 613V690H470Z';
+  const glow = (id) => (K.tom ? `<path d="${BACK}" fill="url(#${id}-glow)"/>` : '');
   const tail = (inside) => `<g class="c-tail">${inside}</g>`;
   const lady = (i, id) => `<g class="c-eye"><path d="${EYE[i]}" fill="${K.ink}"/><g clip-path="url(#${id}-iris${i})"><path d="${IRIS[i]}" fill="url(#${id}-blue)"/>
       <g class="c-pupil"><path d="${SLIT[i]}" fill="none" stroke="${K.slit}" stroke-opacity="0.75" stroke-width="15"/><path d="${SLIT[i]}" fill="${K.ink}"/></g></g><path d="${IRIS[i]}" fill="none" stroke="${K.ink}" stroke-width="1.6"/><path d="${SPOT[i]}" fill="#fff"/></g>`;
@@ -28,12 +31,13 @@
   const lids = () => `<path d="M264 748C296 792 382 806 432 776M676 748C644 792 558 806 508 776${K.tom ? '' : 'M284 772L262 786M318 791L304 810M656 772L678 786M622 791L636 810'}" fill="none" stroke="${K.lid}" stroke-width="13" stroke-linecap="round"/>`;
 
   const defs = (id) => `<defs><linearGradient id="${id}-blue" gradientUnits="userSpaceOnUse" x1="0" y1="716" x2="0" y2="820"><stop offset="0" stop-color="${K.iris[0]}"/><stop offset="0.45" stop-color="${K.iris[1]}"/><stop offset="1" stop-color="${K.iris[2]}"/></linearGradient>
-      <clipPath id="${id}-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="${id}-iris1"><path d="${IRIS[1]}"/></clipPath></defs>`;
+      <clipPath id="${id}-iris0"><path d="${IRIS[0]}"/></clipPath><clipPath id="${id}-iris1"><path d="${IRIS[1]}"/></clipPath>${K.tom ? `
+      <radialGradient id="${id}-glow" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(690 690) scale(330 268)"><stop offset="0.66" stop-color="#b9b9c4" stop-opacity="0"/><stop offset="0.8" stop-color="#b9b9c4" stop-opacity="0.2"/><stop offset="0.92" stop-color="#c4c4ce" stop-opacity="0.5"/><stop offset="1" stop-color="#d2d2da" stop-opacity="0.78"/></radialGradient>` : ''}</defs>`;
 
   // глаза есть и открытые, и закрытые: какие видно, решает класс sleep / awake у карточки (app.css)
   // рамка с запасом под поднятый хвост: Safari обрезает анимацию, которая вышла за рамку
   const cat = (id = 'c') => `<svg class="cat" viewBox="0 0 900 740" aria-hidden="true">${defs(id)}<g transform="translate(-212 -312)">
-    <g class="c-body">${tail(edge(TAIL))}${edge(BODY)}${tail(fill(TAIL))}${fill(BODY)}</g>
+    <g class="c-body">${tail(edge(TAIL))}${edge(BODY)}${tail(fill(TAIL))}${fill(BODY)}${glow(id)}</g>
     <g class="c-head"><g class="c-nod">${edge(HEAD)}${fill(HEAD)}<path d="${EARS}" fill="${K.ear}"/><g class="c-open">${eye(0, id)}${eye(1, id)}</g><g class="c-lids">${lids()}</g></g></g>
   </g></svg>`;
 
